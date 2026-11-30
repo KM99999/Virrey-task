@@ -234,9 +234,13 @@ const laser = async () => {
   const r = await caja('[data-testid="laser"]');
   const objetivo = await pag.getAttribute('[data-testid="laser"]', "data-laser-objetivo");
   const opacidad = await pag.$eval('[data-testid="laser"]', (e) => getComputedStyle(e).opacity);
-  return { ...centro(r), objetivo, visible: Number(opacidad) > 0.5 };
+  return { ...centro(r), punta: r.y, objetivo, visible: Number(opacidad) > 0.5 };
 };
 const dentro = (p, r, margen = 3) => p.x >= r.x - margen && p.x <= r.x + r.width + margen && p.y >= r.y - margen && p.y <= r.y + r.height + margen;
+// El puntero SEÑALA un término desde DEBAJO: centrado en horizontal sobre él, con la
+// punta pegada a su borde inferior y SIN tapar nada de su caja (pedido del cliente).
+const senala = (l, r, margen = 3) =>
+  l.x >= r.x - margen && l.x <= r.x + r.width + margen && l.punta >= r.y + r.height - 0.5 && l.punta <= r.y + r.height + 8;
 const voz = () => pag.evaluate(() => ({ habladas: [...window.__voz.habladas], cancelaciones: window.__voz.cancelaciones }));
 const asentar = () => pag.waitForTimeout(700); // la transición del láser dura 450 ms
 
@@ -265,7 +269,7 @@ await pag.evaluate(() => window.__empezar());
 await asentar();
 let l = await laser();
 const exprPaso0 = await caja('[data-paso-expr="0"] .katex-html');
-check("al EMPEZAR el audio, el láser señala la expresión del paso 1", l.objetivo === "paso:0" && l.visible && dentro(l, exprPaso0, 40), JSON.stringify(l));
+check("al EMPEZAR el audio, el láser señala la expresión del paso 1", l.objetivo === "paso:0" && l.visible && senala(l, exprPaso0, 40), JSON.stringify(l));
 check("hay dos términos tocables en el paso 1", (await pag.locator('[data-paso-expr="0"] .katex-html .pzt-0, [data-paso-expr="0"] .katex-html .pzt-1').count()) === 2);
 
 // 2) Pasa al término 0.
@@ -278,7 +282,7 @@ await pag.evaluate(() => window.__empezar());
 await asentar();
 l = await laser();
 const t0 = await caja('[data-paso-expr="0"] .katex-html .pzt-0');
-check("al empezar, el láser aterriza DENTRO de la caja del término «1/2»", l.objetivo === "termino:0:0" && dentro(l, t0, 3), `láser ${JSON.stringify(l)} · término ${JSON.stringify(t0)}`);
+check("al empezar, el láser señala el término «1/2» desde debajo, sin taparlo", l.objetivo === "termino:0:0" && senala(l, t0, 3), `láser ${JSON.stringify(l)} · término ${JSON.stringify(t0)}`);
 check("…y el término queda resaltado", (await pag.locator(".pz-activo").count()) === 1);
 
 // 3) Pausar: el láser se queda; un onend tardío no avanza.
@@ -289,7 +293,7 @@ check("pausar cancela la voz", v.cancelaciones > antesPausa.cancelaciones);
 check("la pizarra marca «pausado»", (await pag.getAttribute('[data-testid="estado"]', "data-estado")) === "pausado");
 await asentar();
 l = await laser();
-check("el láser SE QUEDA en el término mientras está en pausa", l.objetivo === "termino:0:0" && dentro(l, t0, 3));
+check("el láser SE QUEDA en el término mientras está en pausa", l.objetivo === "termino:0:0" && senala(l, t0, 3));
 const hablabaAntes = (await voz()).habladas.length;
 await pag.evaluate(() => window.__terminar()); // el `onend` tardío del audio cancelado
 v = await voz();
@@ -302,7 +306,7 @@ check("reanudar vuelve a decir el MISMO segmento desde el principio", v.habladas
 await pag.evaluate(() => window.__empezar());
 await asentar();
 l = await laser();
-check("…y el láser reempieza con él, en el mismo término", l.objetivo === "termino:0:0" && dentro(l, t0, 3));
+check("…y el láser reempieza con él, en el mismo término", l.objetivo === "termino:0:0" && senala(l, t0, 3));
 
 // 5) Repetir.
 const n = (await voz()).habladas.length;
@@ -316,7 +320,7 @@ await pag.evaluate(() => window.__empezar());
 await asentar();
 l = await laser();
 const t1 = await caja('[data-paso-expr="0"] .katex-html .pzt-1');
-check("el láser se mueve al término «1/3» cuando se nombra", l.objetivo === "termino:0:1" && dentro(l, t1, 3) && !dentro(l, t0, 0), JSON.stringify(l));
+check("el láser se mueve al término «1/3» cuando se nombra", l.objetivo === "termino:0:1" && senala(l, t1, 3) && !senala(l, t0, 0), JSON.stringify(l));
 
 // 7) Tocar un término.
 const indiceAntes = await pag.getAttribute('[data-testid="estado"]', "data-indice");
@@ -326,7 +330,7 @@ check("tocar el término «1/2» dice SU explicación", v.habladas[v.habladas.le
 await pag.evaluate(() => window.__empezar());
 await asentar();
 l = await laser();
-check("…señalándolo con el láser", l.objetivo === "termino:0:0" && dentro(l, t0, 3));
+check("…señalándolo con el láser", l.objetivo === "termino:0:0" && senala(l, t0, 3));
 check("…y la leyenda muestra lo que se está diciendo", (await pag.textContent('[data-testid="leyenda"]')).includes("Medio."));
 await pag.evaluate(() => window.__terminar());
 check("al acabar se queda en pausa SIN mover la posición de la narración", (await pag.getAttribute('[data-testid="estado"]', "data-estado")) === "pausado" && (await pag.getAttribute('[data-testid="estado"]', "data-indice")) === indiceAntes);
@@ -344,7 +348,7 @@ await pag.evaluate(() => window.__empezar());
 await asentar();
 l = await laser();
 const exprPaso1 = await caja('[data-paso-expr="1"] .katex-html');
-check("…el láser baja a la expresión del paso 2", l.objetivo === "paso:1" && dentro(l, exprPaso1, 40));
+check("…el láser baja a la expresión del paso 2", l.objetivo === "paso:1" && senala(l, exprPaso1, 40));
 await pag.click('[data-testid="alternar"]'); // pausa para no seguir narrando
 
 // 9) Pistas y respuestas.

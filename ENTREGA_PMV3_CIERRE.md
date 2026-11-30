@@ -102,3 +102,12 @@ Ver [`ENTREGA_PMV3_HITO5A_FICHAS.md`](ENTREGA_PMV3_HITO5A_FICHAS.md) y su amplia
 - `npm test`: **33 baterías, las 33 terminan sin fallos** (PMV 1, 2 y 3, incluidas `pmv3-h3a-analogia`, `pmv3-h3b-profesor`, `pmv3-h4-habilidades` y `pmv3-h5b-consumo`), con la app en marcha sin `GEMINI_API_KEY`.
 - `pmv3-h5b-consumo` con `QA_CONSUMO_REAL=1` y Gemini real: **14/14**.
 - `npm run build` (producción): **compila sin errores**. La pizarra carga 205 kB de JavaScript inicial: three.js y React Three Fiber **no** van en él (se piden bajo demanda).
+
+---
+
+## Correcciones tras la prueba del cliente en el Preview (29-nov-2026)
+
+| Fallo reportado | Causa | Corrección | Prueba |
+| --- | --- | --- | --- |
+| **El puntero láser tapa los términos en KaTeX** (H3A): el punto rojo se colocaba sobre el centro del número o del signo. | El láser se dibujaba, a propósito, en el centro de la caja del término. | Ahora es una **punta de flecha debajo del término**, centrada y apuntándolo hacia arriba. El término se resalta con un **halo rojo translúcido** que deja leer el texto. El rayo del profesor llega a la base de esa flecha, no al término. | `pmv3-hito3`, `pmv3-h3a-analogia` y `pmv3-h3b-profesor` comprueban que el puntero está **debajo** de la caja del término, centrado sobre él, y que **no la solapa**, también al pausar, repetir y redimensionar. |
+| **La voz cambia a mitad de la explicación** (H3A/H3B): una voz al empezar y otra distinta a los ~5 s. | Chrome carga la lista de voces después de abrir la página. La primera frase salía con la voz por defecto («Google español») y la siguiente con la primera voz española de la lista, que solía ser otra. Además, se elegía de nuevo en cada frase. | Se espera **una vez** a que haya voces (con tope de 1,5 s). Se elige la voz con el mismo criterio que el tutor de la lección (`public/tts.js`) y queda **fijada para toda la página**: narración, términos, pistas y veredictos usan esa misma voz. | `pmv3-pizarra-sincronia`: la lista de voces llega tarde y después cambia, y todas las frases salen con la misma voz. |

@@ -1483,21 +1483,27 @@
 .pizarra-interactiva .katex [class*="pzt-"]:hover {
   background-color: hsl(var(--primary) / 0.12);
 }
+/* El término señalado: halo rojo TRANSLÚCIDO, el texto se lee entero. */
 .pizarra-interactiva .katex .pz-activo {
-  background-color: hsl(var(--primary) / 0.2);
-  outline: 2px solid hsl(var(--primary) / 0.6);
+  background-color: rgba(255, 42, 42, 0.1);
+  box-shadow: 0 0 0 2px rgba(255, 42, 42, 0.55), 0 0 8px 2px rgba(255, 42, 42, 0.25);
+  border-radius: 3px;
 }
+/* El puntero láser: una punta de flecha roja DEBAJO del término, apuntándolo
+   hacia arriba. Nunca encima: antes era un punto en el centro del término y
+   tapaba los números y signos que el profesor estaba explicando. */
 .pizarra-interactiva .pz-laser {
   position: absolute;
-  width: 16px;
-  height: 16px;
-  /* Centrado con transform (no con márgenes): ningún estilo heredado del
-     contenedor puede desplazarlo. */
-  transform: translate(-50%, -50%);
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-bottom: 12px solid #ff2a2a;
+  /* `left`/`top` marcan la PUNTA: centrada en horizontal, y hacia abajo desde ahí.
+     Con transform (no con márgenes): ningún estilo heredado puede desplazarla. */
+  transform: translate(-50%, 0);
   margin: 0;
-  border-radius: 9999px;
-  background: #ff2a2a;
-  box-shadow: 0 0 10px 4px rgba(255, 42, 42, 0.65);
+  filter: drop-shadow(0 2px 3px rgba(255, 42, 42, 0.6));
   pointer-events: none;
   transition: left 0.45s cubic-bezier(0.4, 0, 0.2, 1), top 0.45s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s;
   z-index: 5;
