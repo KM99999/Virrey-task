@@ -13,11 +13,13 @@
  * LOS MODOS (propuesta del proyecto, a confirmar con el cliente):
  *
  *   EXPLICACION      el tutor presenta el procedimiento: se puede revelar todo.
- *   PRACTICA_GUIADA  el alumno resuelve paso a paso con ayuda graduada. NUNCA se
- *                    entrega la solución completa de golpe: a lo sumo el paso
- *                    siguiente, y sólo tras intentar y recibir pistas.
- *   PRACTICA_LIBRE   el alumno resuelve a su ritmo; la solución completa llega
- *                    tras agotar las pistas.
+ *   PRACTICA_GUIADA  acompañamiento ACTIVO del tutor: una pregunta guía en cada
+ *                    paso, el error explicado, pistas graduadas y «Explícamelo».
+ *                    NUNCA se entrega la solución completa de golpe: a lo sumo el
+ *                    paso siguiente, y sólo tras intentar y recibir pistas.
+ *   PRACTICA_LIBRE   entrenamiento AUTÓNOMO, sin andamiaje: sólo se valida cada
+ *                    línea (✓ o un error breve), sin preguntas, pistas ni
+ *                    explicaciones. «Ver solución» la muestra y TERMINA la práctica.
  *   EVALUACION       sin ayudas ni explicaciones: sólo se registra.
  */
 
@@ -37,6 +39,7 @@ export type Accion =
   | "PISTA"
   | "MOSTRAR_PASO"
   | "MOSTRAR_SOLUCION"
+  | "VALIDAR"
   | "CONTINUAR"
   | "REGISTRAR"
   | "NEGAR";
@@ -62,7 +65,11 @@ export type Razon =
   | "EVALUACION_SE_REGISTRA"
   | "EXPLICACION_SOLICITADA"
   | "MODO_EXPLICACION_POR_QUE_CADA_PASO"
-  | "SOLUCION_YA_EN_PANTALLA";
+  | "SOLUCION_YA_EN_PANTALLA"
+  | "PASO_CORRECTO_PREGUNTA_GUIA"
+  | "PRACTICA_LIBRE_SOLO_VALIDA"
+  | "PRACTICA_LIBRE_SIN_AYUDAS"
+  | "PRACTICA_LIBRE_VER_SOLUCION_Y_TERMINAR";
 
 export interface Entrada {
   modo: ModoAprendizaje;
@@ -96,10 +103,8 @@ export const UMBRALES = {
   fallosParaMostrarPaso: 4,
   /** Guiada: pistas dadas en un paso antes de que pedir ayuda muestre el paso. */
   pistasParaMostrarPaso: 2,
-  /** Guiada/libre: fallos+pistas necesarios en el paso para que «quiero la solución» muestre algo más que una pista. */
+  /** Guiada: fallos+pistas necesarios en el paso para que «quiero la solución» muestre algo más que una pista. */
   intentosParaSolucion: 3,
-  /** Libre: pistas totales para dar la solución completa. */
-  pistasParaSolucionLibre: 2,
 } as const;
 
 const decision = (accion: Accion, revelaHasta: Revela, razon: Razon, motivo: string, nivelAyuda: 0 | 1 | 2 = 0): Decision => ({
@@ -119,7 +124,7 @@ const siguienteNivel = (pistasEnPaso: number): 1 | 2 => (pistasEnPaso >= 1 ? 2 :
  */
 export function decidir(e: Entrada): Decision {
   const { modo, evento } = e;
-  const { fallosEnPaso, pistasEnPaso, pistasTotales } = e.intentos;
+  const { fallosEnPaso, pistasEnPaso } = e.intentos;
 
   // ── EXPLICACION: el tutor presenta la solución UNA vez y explica cada paso ──
   // (Revisión del cliente: antes, los tres botones devolvían la misma solución
@@ -149,18 +154,36 @@ export function decidir(e: Entrada): Decision {
     return decision("REGISTRAR", "nada", "EVALUACION_SE_REGISTRA", "En una evaluación sólo se registra la respuesta, sin explicarla.");
   }
 
-  // ── Comunes a las dos prácticas ──────────────────────────────────────────
+  // ── PRACTICA_LIBRE: entrenamiento autónomo, sin andamiaje del tutor ───────
+  // (Revisión del cliente: guiada y libre se veían y respondían igual.) Sólo se
+  // valida cada línea; sin preguntas, pistas ni explicaciones. «Ver solución» es
+  // para cuando el alumno decide terminar: la muestra completa y cierra.
+  if (modo === "PRACTICA_LIBRE") {
+    if (evento === "PIDE_SOLUCION") {
+      return decision("MOSTRAR_SOLUCION", "solucion", "PRACTICA_LIBRE_VER_SOLUCION_Y_TERMINAR", "Práctica libre: el alumno decide terminar y ve la solución completa; la práctica queda cerrada.");
+    }
+    if (evento === "PIDE_PISTA" || evento === "PIDE_EXPLICACION") {
+      return decision("NEGAR", "nada", "PRACTICA_LIBRE_SIN_AYUDAS", "Práctica libre: entrenamiento autónomo, sin pistas ni explicaciones.");
+    }
+    if (evento === "PASO_CORRECTO") {
+      return decision("VALIDAR", "nada", "PASO_CORRECTO_SE_AVANZA", "Práctica libre: la línea es algebraicamente correcta (✓).");
+    }
+    if (evento === "PASO_INCORRECTO") {
+      return decision("VALIDAR", "nada", "PRACTICA_LIBRE_SOLO_VALIDA", "Práctica libre: la línea no es correcta; sólo se indica el error, sin explicarlo.");
+    }
+    return decision("VALIDAR", "nada", "PRACTICA_LIBRE_SOLO_VALIDA", "Práctica libre: se comprueba cada línea, sin preguntas guía.");
+  }
+
+  // ── PRACTICA_GUIADA: acompañamiento activo del tutor ─────────────────────
   if (evento === "INICIO_PASO") {
-    return decision("PREGUNTAR", "nada", "INICIO_DE_PASO_SE_PREGUNTA", "Se plantea el paso y se pregunta al alumno cuál sería el siguiente.");
+    return decision("PREGUNTAR", "nada", "INICIO_DE_PASO_SE_PREGUNTA", "Se plantea el paso con una pregunta guía.");
   }
   if (evento === "PASO_CORRECTO") {
-    return decision("CONTINUAR", "nada", "PASO_CORRECTO_SE_AVANZA", "El paso es correcto: se continúa con el siguiente.");
+    return decision("CONTINUAR", "nada", "PASO_CORRECTO_PREGUNTA_GUIA", "El paso es correcto: se avanza y se plantea el siguiente con una pregunta guía.");
   }
   if (evento === "PIDE_EXPLICACION") {
     return decision("EXPLICAR", "pista", "EXPLICACION_SOLICITADA", "El alumno pide una explicación: se explica el concepto sin dar el paso.");
   }
-
-  const guiada = modo === "PRACTICA_GUIADA";
 
   if (evento === "PASO_INCORRECTO") {
     if (fallosEnPaso <= 1) {
@@ -184,33 +207,24 @@ export function decidir(e: Entrada): Decision {
     return decision("PISTA", "pista", "PISTA_SOLICITADA", `El alumno pide ayuda: pista de nivel ${nivel}.`, nivel);
   }
 
-  // PIDE_SOLUCION
+  // PIDE_SOLUCION: en guiada NUNCA la solución completa.
   const esfuerzo = fallosEnPaso + pistasEnPaso;
-  if (guiada) {
-    if (esfuerzo < UMBRALES.intentosParaSolucion) {
-      // La «ayuda prevista por la política»: no se da la solución, se da la
-      // siguiente pista de la escalera.
-      if (pistasEnPaso >= UMBRALES.pistasParaMostrarPaso) {
-        return decision("MOSTRAR_PASO", "paso", "SOLUCION_COMPLETA_PROHIBIDA_EN_GUIADA", "Práctica guiada: no se entrega la solución completa; se muestra sólo el paso.");
-      }
-      const nivel = siguienteNivel(pistasEnPaso);
-      return decision(
-        "PISTA",
-        "pista",
-        "SOLUCION_NO_PERMITIDA_AUN_SE_DA_PISTA",
-        `Pidió la solución en práctica guiada con ${fallosEnPaso} fallo(s) y ${pistasEnPaso} pista(s): aún no corresponde; se da la pista de nivel ${nivel}.`,
-        nivel,
-      );
+  if (esfuerzo < UMBRALES.intentosParaSolucion) {
+    // La «ayuda prevista por la política»: no se da la solución, se da la
+    // siguiente pista de la escalera.
+    if (pistasEnPaso >= UMBRALES.pistasParaMostrarPaso) {
+      return decision("MOSTRAR_PASO", "paso", "SOLUCION_COMPLETA_PROHIBIDA_EN_GUIADA", "Práctica guiada: no se entrega la solución completa; se muestra sólo el paso.");
     }
-    return decision("MOSTRAR_PASO", "paso", "SOLUCION_COMPLETA_PROHIBIDA_EN_GUIADA", "Práctica guiada: tras intentar y recibir pistas se muestra el paso siguiente, nunca la solución completa.");
+    const nivel = siguienteNivel(pistasEnPaso);
+    return decision(
+      "PISTA",
+      "pista",
+      "SOLUCION_NO_PERMITIDA_AUN_SE_DA_PISTA",
+      `Pidió la solución en práctica guiada con ${fallosEnPaso} fallo(s) y ${pistasEnPaso} pista(s): aún no corresponde; se da la pista de nivel ${nivel}.`,
+      nivel,
+    );
   }
-
-  // PRACTICA_LIBRE
-  if (pistasTotales >= UMBRALES.pistasParaSolucionLibre || fallosEnPaso >= UMBRALES.intentosParaSolucion) {
-    return decision("MOSTRAR_SOLUCION", "solucion", "SOLUCION_TRAS_INTENTAR_Y_PISTAS", "Práctica libre: tras intentarlo y agotar las pistas se muestra la solución.");
-  }
-  const nivel = siguienteNivel(pistasEnPaso);
-  return decision("PISTA", "pista", "SOLUCION_NO_PERMITIDA_AUN_SE_DA_PISTA", "Pidió la solución sin haber agotado las pistas: se da una pista.", nivel);
+  return decision("MOSTRAR_PASO", "paso", "SOLUCION_COMPLETA_PROHIBIDA_EN_GUIADA", "Práctica guiada: tras intentar y recibir pistas se muestra el paso siguiente, nunca la solución completa.");
 }
 
 // ── La política de revelación ────────────────────────────────────────────────

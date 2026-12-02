@@ -33,6 +33,8 @@ export interface VistaPractica {
   paso: { indice: number; total: number };
   resuelta: boolean;
   solucionMostrada: boolean;
+  /** Ya no admite pasos: resuelta, o (práctica libre) el alumno pidió ver la solución. */
+  terminada: boolean;
 }
 
 export interface Respuesta {
@@ -69,8 +71,13 @@ function vista(p: Practica): VistaPractica {
     paso: { indice: aceptados.length, total: aceptados.length + restantes.length },
     resuelta: p.resuelta,
     solucionMostrada: p.solucionMostrada,
+    terminada: terminada(p),
   };
 }
+
+/** En práctica libre, «Ver solución» es para terminar: tras verla no se sigue. */
+const terminada = (p: Practica) => p.resuelta || (p.modo === "PRACTICA_LIBRE" && p.solucionMostrada);
+const CERRADA = "Esta práctica ya terminó: viste la solución. Empieza otra para seguir entrenando.";
 
 /** La entrada del orquestador, leída del estado guardado. */
 function entradaDe(p: Practica, evento: Evento): Entrada {
@@ -162,6 +169,7 @@ export async function enviarPaso(estudianteId: string, id: string, pasoDelAlumno
     const p = await tx.practicaGuiada.findFirst({ where: { id, estudianteId } });
     if (!p) return { ok: false as const, status: 404 as const, error: "Esa práctica no existe." };
     if (p.resuelta) return { ok: false as const, status: 409 as const, error: "Esta práctica ya está resuelta." };
+    if (terminada(p)) return { ok: false as const, status: 409 as const, error: CERRADA };
 
     const veredicto = validarTransformacion(p.pasoActual, paso);
 
@@ -257,6 +265,7 @@ export async function pedirAyuda(estudianteId: string, id: string, tipo: TipoAyu
     const p = await tx.practicaGuiada.findFirst({ where: { id, estudianteId } });
     if (!p) return { ok: false as const, status: 404 as const, error: "Esa práctica no existe." };
     if (p.resuelta) return { ok: false as const, status: 409 as const, error: "Esta práctica ya está resuelta." };
+    if (terminada(p)) return { ok: false as const, status: 409 as const, error: CERRADA };
 
     const { decision, salida } = await resolverDecision(tx, p, EVENTO_DE_AYUDA[tipo], null);
     const actualizada = await aplicarEfectos(tx, p, decision);

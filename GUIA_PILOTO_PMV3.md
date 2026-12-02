@@ -100,6 +100,8 @@ Esta guía permite comprobar **a mano**, punto por punto, lo que pide el documen
     - Escribe `2x+8 = 3x-1`: ✅ se **acepta**.
     - Escribe `2x+4 = 3x-1`: ✅ se **rechaza** y el tutor explica el error (no se ha multiplicado el 4).
     - ✅ Sigue hasta *¡Resuelta!*: la solución no se revela antes de tiempo.
+    - En **Práctica guiada**, el tutor hace una pregunta guía al empezar y tras cada acierto, y tienes **Pista**, **Explícamelo** y **Quiero la solución**.
+    - En **Práctica libre** sólo están **Comprobar paso** y **Ver solución**: cada línea recibe ✓ o un error breve, sin preguntas ni explicaciones. **Ver solución** termina la práctica.
 
 ---
 

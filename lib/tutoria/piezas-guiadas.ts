@@ -1,4 +1,4 @@
-import { CONCEPTO_DEL_PASO, type PasoModelo, type VeredictoPaso } from "../matematicas/pasos-alumno.ts";
+import { CONCEPTO_DEL_PASO, type Causa, type PasoModelo, type VeredictoPaso } from "../matematicas/pasos-alumno.ts";
 import type { Decision, Pieza } from "./orquestador.ts";
 
 /**
@@ -22,17 +22,42 @@ export interface ContextoPiezas {
 
 const habla = (texto: string) => ({ tipo: "hablar" as const, texto });
 
+/**
+ * Práctica libre: el error en UNA frase corta (qué tipo de error), sin explicar
+ * por qué ni cómo corregirlo. La explicación completa es de la práctica guiada.
+ */
+const ERROR_BREVE: Record<Causa, string> = {
+  DISTRIBUTIVA_INCOMPLETA: "error al quitar el paréntesis",
+  SIGNO_AL_DISTRIBUIR: "error de signo al quitar el paréntesis",
+  TRANSPOSICION_SIN_CAMBIAR_SIGNO: "error de signo al pasar un término de lado",
+  LADO_CAMBIADO: "un lado ya no vale lo mismo",
+  CAMBIA_LA_SOLUCION: "no es equivalente a la ecuación anterior",
+  NO_EQUIVALENTE: "no es equivalente a la ecuación anterior",
+  CAMBIA_DE_TIPO: "tiene que seguir siendo una ecuación",
+  NO_LEGIBLE: "no se puede leer",
+};
+
+/** La pregunta guía del paso (práctica guiada): la primera pista, que es una pregunta. */
+const preguntaGuia = (c: ContextoPiezas) => c.siguiente?.pistas[0] ?? "¿Cuál sería el siguiente paso?";
+
 export function armarPiezas(d: Decision, c: ContextoPiezas): Pieza[] {
   switch (d.accion) {
-    case "PREGUNTAR":
-      return [
-        {
-          revela: "nada",
-          texto: "¿Cuál sería el siguiente paso? Escríbelo.",
-          audio: "¿Cuál sería el siguiente paso? Escríbelo.",
-          lsg: [{ tipo: "preguntar", texto: "¿Cuál sería el siguiente paso?" }],
-        },
-      ];
+    case "PREGUNTAR": {
+      // Práctica guiada: la pregunta guía de ESTE paso (no dice qué escribir).
+      const q = preguntaGuia(c);
+      const t = `${q} Escribe el siguiente paso.`;
+      return [{ revela: "nada", texto: t, audio: t, lsg: [{ tipo: "preguntar", texto: q }] }];
+    }
+    case "VALIDAR": {
+      // Práctica libre: sólo ✓ o un error breve. Sin preguntas ni explicaciones.
+      const v = c.veredicto;
+      const t = !v
+        ? "Práctica libre: escribe tus pasos y se comprobará cada línea."
+        : v.ok
+          ? "✓ Correcto."
+          : `✗ Incorrecto: ${ERROR_BREVE[v.causa ?? "NO_EQUIVALENTE"]}.`;
+      return [{ revela: "nada", texto: t }];
+    }
     case "EXPLICAR": {
       // Modo explicación: POR QUÉ se hace cada paso de la solución ya mostrada.
       if (d.razon === "MODO_EXPLICACION_POR_QUE_CADA_PASO") {
@@ -93,13 +118,21 @@ export function armarPiezas(d: Decision, c: ContextoPiezas): Pieza[] {
       const t =
         d.razon === "SOLUCION_YA_EN_PANTALLA"
           ? "La solución completa ya está en el recuadro. Pulsa «Explícamelo» para ver por qué se hace cada paso."
-          : "En una evaluación no hay pistas ni soluciones. Escribe tu mejor intento.";
+          : d.razon === "PRACTICA_LIBRE_SIN_AYUDAS"
+            ? "En la práctica libre no hay pistas ni explicaciones: sólo se comprueba cada línea."
+            : "En una evaluación no hay pistas ni soluciones. Escribe tu mejor intento.";
       return [{ revela: "nada", texto: t, audio: t }];
     }
     case "REGISTRAR":
       return [{ revela: "nada", texto: "Respuesta registrada." }];
-    case "CONTINUAR":
-      return [{ revela: "nada", texto: "Correcto. Sigue con el siguiente paso.", audio: "Correcto. Sigue con el siguiente paso." }];
+    case "CONTINUAR": {
+      // Práctica guiada: tras un acierto, la pregunta guía del paso siguiente.
+      const t =
+        d.razon === "PASO_CORRECTO_PREGUNTA_GUIA" && c.siguiente
+          ? `Correcto. ${preguntaGuia(c)}`
+          : "Correcto. Sigue con el siguiente paso.";
+      return [{ revela: "nada", texto: t, audio: t }];
+    }
     default:
       return [];
   }

@@ -94,7 +94,11 @@ check("guiada: PIDE LA SOLUCIÓN sin haber intentado → recibe una PISTA (la ay
 check("…el motivo queda escrito en palabras", /aún no corresponde/.test(sol0.motivo));
 check("guiada: pide la solución tras fallar y recibir pistas → MOSTRAR_PASO, jamás MOSTRAR_SOLUCION", ["MOSTRAR_PASO"].includes(d("PRACTICA_GUIADA", "PIDE_SOLUCION", 3, 2).accion) && [0, 1, 2, 3, 4, 8].every((f) => [0, 1, 2, 5].every((p) => d("PRACTICA_GUIADA", "PIDE_SOLUCION", f, p, p + 5).accion !== "MOSTRAR_SOLUCION")));
 check("guiada: pedir pista a voluntad sube de nivel y a la 3.ª muestra el paso", d("PRACTICA_GUIADA", "PIDE_PISTA", 0, 0).nivelAyuda === 1 && d("PRACTICA_GUIADA", "PIDE_PISTA", 0, 1).nivelAyuda === 2 && d("PRACTICA_GUIADA", "PIDE_PISTA", 0, 2).accion === "MOSTRAR_PASO");
-check("libre: la solución completa llega tras agotar las pistas", d("PRACTICA_LIBRE", "PIDE_SOLUCION", 0, 0, 0).accion === "PISTA" && d("PRACTICA_LIBRE", "PIDE_SOLUCION", 0, 2, UMBRALES.pistasParaSolucionLibre).accion === "MOSTRAR_SOLUCION");
+// Revisión del cliente: guiada y libre tienen que comportarse distinto desde el inicio.
+check("libre: sin andamiaje — inicio, acierto y fallo sólo se VALIDAN (sin preguntas, pistas ni explicaciones)", ["INICIO_PASO", "PASO_CORRECTO"].every((ev) => d("PRACTICA_LIBRE", ev).accion === "VALIDAR") && [1, 2, 3, 4, 8].every((f) => { const x = d("PRACTICA_LIBRE", "PASO_INCORRECTO", f); return x.accion === "VALIDAR" && x.revelaHasta === "nada"; }));
+check("libre: «Pista» y «Explícamelo» se NIEGAN (no hay ayudas)", ["PIDE_PISTA", "PIDE_EXPLICACION"].every((ev) => { const x = d("PRACTICA_LIBRE", ev, 0, 0); return x.accion === "NEGAR" && x.razon === "PRACTICA_LIBRE_SIN_AYUDAS" && x.revelaHasta === "nada"; }));
+check("libre: «Ver solución» la muestra completa en cuanto el alumno decide terminar", (() => { const x = d("PRACTICA_LIBRE", "PIDE_SOLUCION", 0, 0, 0); return x.accion === "MOSTRAR_SOLUCION" && x.razon === "PRACTICA_LIBRE_VER_SOLUCION_Y_TERMINAR"; })());
+check("guiada y libre deciden distinto en todos los eventos del alumno", ["INICIO_PASO", "PASO_CORRECTO", "PASO_INCORRECTO", "PIDE_PISTA", "PIDE_SOLUCION", "PIDE_EXPLICACION"].every((ev) => d("PRACTICA_GUIADA", ev, 1).accion !== d("PRACTICA_LIBRE", ev, 1).accion));
 check("explicación: al empezar se revela todo", d("EXPLICACION", "INICIO_PASO").revelaHasta === "solucion" && d("EXPLICACION", "INICIO_PASO").accion === "MOSTRAR_SOLUCION");
 check("explicación: «Pista» y «Quiero la solución» NO repiten la solución (ya está en pantalla)", ["PIDE_PISTA", "PIDE_SOLUCION"].every((ev) => { const x = d("EXPLICACION", ev); return x.accion === "NEGAR" && x.razon === "SOLUCION_YA_EN_PANTALLA" && x.revelaHasta === "nada"; }));
 check("explicación: «Explícamelo» explica POR QUÉ cada paso; un paso mal, su error", d("EXPLICACION", "PIDE_EXPLICACION").razon === "MODO_EXPLICACION_POR_QUE_CADA_PASO" && d("EXPLICACION", "PASO_INCORRECTO", 1).accion === "EXPLICAR");
@@ -125,6 +129,18 @@ check("…y no escribe el paso del alumno", !/2x \+ 8/.test(tExplica));
 check("«Pista» (1.ª) es una pista REAL, no la pregunta socrática", !tPista1.includes("¿") && /multiplica/i.test(tPista1), tPista1);
 check("«Pista» (2.ª) es concreta, con los números del alumno, sin el resultado", /2·x y 2·4/.test(tPista2) && !/2x \+ 8/.test(tPista2), tPista2);
 check("los tres textos son distintos entre sí", new Set([tExplica, tPista1, tPista2]).size === 3);
+// Guiada: preguntas guía paso a paso. Libre: sólo ✓ o un error breve.
+const tInicioG = textoDe(d("PRACTICA_GUIADA", "INICIO_PASO"));
+const ctx2 = { siguiente: pasos[1], restantes: pasos.slice(1), veredicto: { ok: true, causa: null, explicacion: "" } };
+const tAciertoG = textoDe(d("PRACTICA_GUIADA", "PASO_CORRECTO"), ctx2);
+check("guiada: al empezar, la PREGUNTA GUÍA del paso (¿hay algún paréntesis…?)", /¿Hay algún paréntesis/.test(tInicioG), tInicioG);
+check("guiada: tras un acierto, «Correcto» + la pregunta guía del paso siguiente", /^Correcto\. ¿/.test(tAciertoG) && tAciertoG.includes(pasos[1].pistas[0]), tAciertoG);
+const vErr = validar(P, "2x+4=3x-1");
+const tErrL = textoDe(d("PRACTICA_LIBRE", "PASO_INCORRECTO", 1), { ...ctx, veredicto: vErr });
+const tErrG = textoDe(d("PRACTICA_GUIADA", "PASO_INCORRECTO", 1), { ...ctx, veredicto: vErr });
+check("libre: un error se indica BREVE (✗ + tipo de error), sin explicarlo ni preguntar", /^✗ Incorrecto: error al quitar el paréntesis\.$/.test(tErrL) && !tErrL.includes("¿") && tErrL.length < 60, tErrL);
+check("…mientras que en guiada el mismo error se EXPLICA", /multiplica a TODOS/.test(tErrG) && tErrG !== tErrL);
+check("libre: un acierto es sólo «✓ Correcto.»; al empezar no hay pregunta", textoDe(d("PRACTICA_LIBRE", "PASO_CORRECTO"), ctx2) === "✓ Correcto." && !textoDe(d("PRACTICA_LIBRE", "INICIO_PASO"), { ...ctx, veredicto: null }).includes("¿"));
 const ev = aplicarPoliticaRevelacion(d("EVALUACION", "PIDE_PISTA"), [...armarPiezas({ ...decGuiada, accion: "PISTA", nivelAyuda: 1 }, ctx)]);
 check("en evaluación ninguna pista sale", ev.texto.length === 0 && ev.retenidas === 1);
 
@@ -220,12 +236,27 @@ const evPaso = await json(await post(A.api, `/api/estudiante/practica-guiada/${i
 check("evaluación: el paso se registra SIN decir si estaba bien ni explicarlo", evPaso.decision?.accion === "REGISTRAR" && evPaso.valido === undefined && !/signo|multiplica/.test(JSON.stringify(evPaso.salida)));
 const evAyuda = await json(await post(A.api, `/api/estudiante/practica-guiada/${idE}/ayuda`, { tipo: "PISTA" }));
 check("evaluación: una pista se NIEGA", evAyuda.decision?.accion === "NEGAR" && evAyuda.decision.razon === "EVALUACION_SIN_AYUDAS");
-const rLibre = await json(await post(A.api, "/api/estudiante/practica-guiada", { enunciado: "3x+2=14", modo: "PRACTICA_LIBRE" }));
+// Práctica libre: entrenamiento autónomo (revisión del cliente).
+const rLibre = await json(await post(A.api, "/api/estudiante/practica-guiada", { enunciado: P, modo: "PRACTICA_LIBRE" }));
 const idL = rLibre.practica?.id;
 const lAy = (t) => post(A.api, `/api/estudiante/practica-guiada/${idL}/ayuda`, { tipo: t }).then(json);
-await lAy("PISTA"); await lAy("PISTA"); await lAy("PISTA");
+const lPaso = (t) => post(A.api, `/api/estudiante/practica-guiada/${idL}/paso`, { paso: t }).then(json);
+check("práctica libre: al empezar NO hay pregunta guía", rLibre.decision?.accion === "VALIDAR" && !JSON.stringify(rLibre.salida?.texto).includes("¿"), JSON.stringify(rLibre.salida?.texto));
+const lMal = [];
+for (let i = 0; i < 4; i++) lMal.push(await lPaso("2x+4=3x-1"));
+check("práctica libre: un paso mal → «✗» y un error breve; ni explicación, ni pista, ni paso mostrado (aunque falle 4 veces)", lMal.every((x) => x.valido === false && x.decision?.accion === "VALIDAR" && /^✗ Incorrecto: /.test(x.salida?.texto?.[0] ?? "") && !/multiplica a TODOS|¿/.test(JSON.stringify(x.salida)) && x.salida.lsg.length === 0), JSON.stringify(lMal.map((x) => x.salida?.texto)));
+const lBien = await lPaso("2x+8=3x-1");
+check("práctica libre: un paso bien → «✓ Correcto.» sin pregunta del tutor", lBien.valido === true && lBien.salida?.texto?.[0] === "✓ Correcto.", JSON.stringify(lBien.salida?.texto));
+const lPis = await lAy("PISTA");
+const lExp = await lAy("EXPLICACION");
+check("práctica libre: «Pista» y «Explícamelo» no dan ayuda (NEGAR)", [lPis, lExp].every((x) => x.decision?.accion === "NEGAR" && x.decision.razon === "PRACTICA_LIBRE_SIN_AYUDAS" && x.salida.lsg.length === 0 && !/2x - 3x|x = 9/.test(JSON.stringify(x.salida))), JSON.stringify(lPis.salida));
 const lSol = await lAy("SOLUCION");
-check("práctica libre: tras agotar las pistas, pedir la solución SÍ la entrega", lSol.decision?.accion === "MOSTRAR_SOLUCION" && /x = 4/.test(lSol.salida?.texto?.[0] ?? "") && lSol.practica?.solucionMostrada === true);
+check("práctica libre: «Ver solución» la entrega completa (x = 9 una vez) y TERMINA la práctica", lSol.decision?.accion === "MOSTRAR_SOLUCION" && /x = 9/.test(lSol.salida?.texto?.[0] ?? "") && lSol.salida.lsg.filter((i) => /x = 9/.test(i.texto)).length === 1 && lSol.practica?.solucionMostrada === true && lSol.practica.terminada === true && lSol.practica.resuelta === false, JSON.stringify(lSol.practica));
+const lTras = await post(A.api, `/api/estudiante/practica-guiada/${idL}/paso`, { paso: "x=9" });
+check("…y después ya no admite pasos (409): no cuenta como resuelta", lTras.status === 409);
+const rGuiada = await json(await post(A.api, "/api/estudiante/practica-guiada", { enunciado: P, modo: "PRACTICA_GUIADA" }));
+const gBien = await json(await post(A.api, `/api/estudiante/practica-guiada/${rGuiada.practica?.id}/paso`, { paso: "2x+8=3x-1" }));
+check("práctica guiada: empieza con una pregunta guía y tras cada acierto plantea la siguiente", /¿Hay algún paréntesis/.test(rGuiada.salida?.texto?.[0] ?? "") && /^Correcto\. ¿/.test(gBien.salida?.texto?.[0] ?? ""), JSON.stringify([rGuiada.salida?.texto, gBien.salida?.texto]));
 const rExp = await json(await post(A.api, "/api/estudiante/practica-guiada", { enunciado: "3x+2=14", modo: "EXPLICACION" }));
 check("modo explicación: la solución se muestra completa AL EMPEZAR, cada línea una vez", rExp.decision?.accion === "MOSTRAR_SOLUCION" && /x = 4/.test(rExp.salida?.texto?.[0] ?? "") && rExp.salida.lsg.filter((i) => /x = 4/.test(i.texto)).length === 1 && rExp.practica?.solucionMostrada === true, JSON.stringify(rExp.salida?.lsg));
 const exAy = (t) => post(A.api, `/api/estudiante/practica-guiada/${rExp.practica?.id}/ayuda`, { tipo: t }).then(json);
@@ -235,8 +266,8 @@ check("modo explicación: «Quiero la solución» y «Pista» NO repiten la solu
 const exExp = await exAy("EXPLICACION");
 check("modo explicación: «Explícamelo» explica POR QUÉ se hace cada paso (texto distinto)", exExp.decision?.accion === "EXPLICAR" && /Por qué/.test(exExp.salida?.texto?.[0] ?? "") && /divide los dos lados/.test(exExp.salida.texto[0]) && exExp.salida.texto[0] !== rExp.salida.texto[0], JSON.stringify(exExp.salida?.texto));
 
-// Revisión del cliente: «Explícamelo» y «Pista» responden distinto en guiada y libre.
-for (const modoB of ["PRACTICA_GUIADA", "PRACTICA_LIBRE"]) {
+// Revisión del cliente: en guiada «Explícamelo» y «Pista» responden distinto.
+for (const modoB of ["PRACTICA_GUIADA"]) {
   const rB = await json(await post(A.api, "/api/estudiante/practica-guiada", { enunciado: P, modo: modoB }));
   const ay = (t) => post(A.api, `/api/estudiante/practica-guiada/${rB.practica?.id}/ayuda`, { tipo: t }).then(json);
   const ex = (await ay("EXPLICACION")).salida?.texto?.[0] ?? "";
