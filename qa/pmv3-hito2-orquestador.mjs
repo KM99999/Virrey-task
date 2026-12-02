@@ -95,7 +95,9 @@ check("…el motivo queda escrito en palabras", /aún no corresponde/.test(sol0.
 check("guiada: pide la solución tras fallar y recibir pistas → MOSTRAR_PASO, jamás MOSTRAR_SOLUCION", ["MOSTRAR_PASO"].includes(d("PRACTICA_GUIADA", "PIDE_SOLUCION", 3, 2).accion) && [0, 1, 2, 3, 4, 8].every((f) => [0, 1, 2, 5].every((p) => d("PRACTICA_GUIADA", "PIDE_SOLUCION", f, p, p + 5).accion !== "MOSTRAR_SOLUCION")));
 check("guiada: pedir pista a voluntad sube de nivel y a la 3.ª muestra el paso", d("PRACTICA_GUIADA", "PIDE_PISTA", 0, 0).nivelAyuda === 1 && d("PRACTICA_GUIADA", "PIDE_PISTA", 0, 1).nivelAyuda === 2 && d("PRACTICA_GUIADA", "PIDE_PISTA", 0, 2).accion === "MOSTRAR_PASO");
 check("libre: la solución completa llega tras agotar las pistas", d("PRACTICA_LIBRE", "PIDE_SOLUCION", 0, 0, 0).accion === "PISTA" && d("PRACTICA_LIBRE", "PIDE_SOLUCION", 0, 2, UMBRALES.pistasParaSolucionLibre).accion === "MOSTRAR_SOLUCION");
-check("explicación: se revela todo", d("EXPLICACION", "PIDE_SOLUCION").revelaHasta === "solucion");
+check("explicación: al empezar se revela todo", d("EXPLICACION", "INICIO_PASO").revelaHasta === "solucion" && d("EXPLICACION", "INICIO_PASO").accion === "MOSTRAR_SOLUCION");
+check("explicación: «Pista» y «Quiero la solución» NO repiten la solución (ya está en pantalla)", ["PIDE_PISTA", "PIDE_SOLUCION"].every((ev) => { const x = d("EXPLICACION", ev); return x.accion === "NEGAR" && x.razon === "SOLUCION_YA_EN_PANTALLA" && x.revelaHasta === "nada"; }));
+check("explicación: «Explícamelo» explica POR QUÉ cada paso; un paso mal, su error", d("EXPLICACION", "PIDE_EXPLICACION").razon === "MODO_EXPLICACION_POR_QUE_CADA_PASO" && d("EXPLICACION", "PASO_INCORRECTO", 1).accion === "EXPLICAR");
 check("evaluación: pistas y soluciones se NIEGAN; las respuestas sólo se registran", ["PIDE_PISTA", "PIDE_SOLUCION", "PIDE_EXPLICACION"].every((ev) => d("EVALUACION", ev).accion === "NEGAR") && d("EVALUACION", "PASO_INCORRECTO", 3).accion === "REGISTRAR");
 check("toda decisión lleva motivo y razón", ["EXPLICACION", "PRACTICA_GUIADA", "PRACTICA_LIBRE", "EVALUACION"].every((m) => ["INICIO_PASO", "PASO_CORRECTO", "PASO_INCORRECTO", "PIDE_PISTA", "PIDE_SOLUCION", "PIDE_EXPLICACION"].every((ev) => { const x = d(m, ev, 2, 1); return x.motivo.length > 10 && x.razon.length > 5; })));
 
@@ -108,8 +110,21 @@ const salida = aplicarPoliticaRevelacion(decGuiada, solucionPieza);
 check("aunque el armado meta la SOLUCIÓN por error, la política la retiene (texto, audio y LSG)", salida.texto.length === 0 && salida.audio === null && salida.lsg.length === 0 && salida.retenidas === 1);
 const conTodo = aplicarPoliticaRevelacion(decGuiada, [...armarPiezas({ ...decGuiada, accion: "MOSTRAR_SOLUCION" }, ctx), ...armarPiezas({ ...decGuiada, accion: "MOSTRAR_PASO" }, ctx), ...armarPiezas({ ...decGuiada, accion: "PISTA", nivelAyuda: 1 }, ctx)]);
 check("con pista + paso + solución, en una petición de «pista» sólo pasa la pista", conTodo.texto.length === 1 && conTodo.retenidas === 2 && !conTodo.texto.join(" ").includes("-x = -9"));
-const todo = aplicarPoliticaRevelacion(d("EXPLICACION", "PIDE_SOLUCION"), armarPiezas(d("EXPLICACION", "PIDE_SOLUCION"), ctx));
+const todo = aplicarPoliticaRevelacion(d("EXPLICACION", "INICIO_PASO"), armarPiezas(d("EXPLICACION", "INICIO_PASO"), ctx));
 check("en modo explicación la solución sí sale: texto, audio y LSG", /x = 9/.test(todo.texto[0]) && Boolean(todo.audio) && todo.lsg.some((i) => i.tipo === "resultado" && /x = 9/.test(i.texto)) && todo.retenidas === 0);
+check("…y en el recuadro cada línea sale UNA vez (x = 9 no se repite)", todo.lsg.filter((i) => /x = 9/.test(i.texto)).length === 1 && new Set(todo.lsg.map((i) => i.texto)).size === todo.lsg.length, JSON.stringify(todo.lsg));
+
+// Revisión del cliente: cada botón responde según su función.
+const decG = (ev, f = 0, p = 0) => d("PRACTICA_GUIADA", ev, f, p);
+const textoDe = (dec, c = ctx) => aplicarPoliticaRevelacion(dec, armarPiezas(dec, c)).texto.join(" ");
+const tExplica = textoDe(decG("PIDE_EXPLICACION"));
+const tPista1 = textoDe(decG("PIDE_PISTA", 0, 0));
+const tPista2 = textoDe(decG("PIDE_PISTA", 0, 1));
+check("«Explícamelo» explica el CONCEPTO (la regla y un ejemplo), no hace una pregunta", /propiedad distributiva/i.test(tExplica) && /5\(a - 3\) = 5a - 15/.test(tExplica) && !tExplica.includes("¿"), tExplica);
+check("…y no escribe el paso del alumno", !/2x \+ 8/.test(tExplica));
+check("«Pista» (1.ª) es una pista REAL, no la pregunta socrática", !tPista1.includes("¿") && /multiplica/i.test(tPista1), tPista1);
+check("«Pista» (2.ª) es concreta, con los números del alumno, sin el resultado", /2·x y 2·4/.test(tPista2) && !/2x \+ 8/.test(tPista2), tPista2);
+check("los tres textos son distintos entre sí", new Set([tExplica, tPista1, tPista2]).size === 3);
 const ev = aplicarPoliticaRevelacion(d("EVALUACION", "PIDE_PISTA"), [...armarPiezas({ ...decGuiada, accion: "PISTA", nivelAyuda: 1 }, ctx)]);
 check("en evaluación ninguna pista sale", ev.texto.length === 0 && ev.retenidas === 1);
 
@@ -212,8 +227,33 @@ await lAy("PISTA"); await lAy("PISTA"); await lAy("PISTA");
 const lSol = await lAy("SOLUCION");
 check("práctica libre: tras agotar las pistas, pedir la solución SÍ la entrega", lSol.decision?.accion === "MOSTRAR_SOLUCION" && /x = 4/.test(lSol.salida?.texto?.[0] ?? "") && lSol.practica?.solucionMostrada === true);
 const rExp = await json(await post(A.api, "/api/estudiante/practica-guiada", { enunciado: "3x+2=14", modo: "EXPLICACION" }));
-const exSol = await json(await post(A.api, `/api/estudiante/practica-guiada/${rExp.practica?.id}/ayuda`, { tipo: "SOLUCION" }));
-check("modo explicación: la solución se explica completa", exSol.decision?.accion === "MOSTRAR_SOLUCION" && /x = 4/.test(exSol.salida.texto[0]));
+check("modo explicación: la solución se muestra completa AL EMPEZAR, cada línea una vez", rExp.decision?.accion === "MOSTRAR_SOLUCION" && /x = 4/.test(rExp.salida?.texto?.[0] ?? "") && rExp.salida.lsg.filter((i) => /x = 4/.test(i.texto)).length === 1 && rExp.practica?.solucionMostrada === true, JSON.stringify(rExp.salida?.lsg));
+const exAy = (t) => post(A.api, `/api/estudiante/practica-guiada/${rExp.practica?.id}/ayuda`, { tipo: t }).then(json);
+const exSol = await exAy("SOLUCION");
+const exPis = await exAy("PISTA");
+check("modo explicación: «Quiero la solución» y «Pista» NO repiten la solución", [exSol, exPis].every((x) => x.decision?.accion === "NEGAR" && x.decision.razon === "SOLUCION_YA_EN_PANTALLA" && !/x = 4/.test(JSON.stringify(x.salida)) && x.salida.lsg.length === 0), JSON.stringify(exSol.salida));
+const exExp = await exAy("EXPLICACION");
+check("modo explicación: «Explícamelo» explica POR QUÉ se hace cada paso (texto distinto)", exExp.decision?.accion === "EXPLICAR" && /Por qué/.test(exExp.salida?.texto?.[0] ?? "") && /divide los dos lados/.test(exExp.salida.texto[0]) && exExp.salida.texto[0] !== rExp.salida.texto[0], JSON.stringify(exExp.salida?.texto));
+
+// Revisión del cliente: «Explícamelo» y «Pista» responden distinto en guiada y libre.
+for (const modoB of ["PRACTICA_GUIADA", "PRACTICA_LIBRE"]) {
+  const rB = await json(await post(A.api, "/api/estudiante/practica-guiada", { enunciado: P, modo: modoB }));
+  const ay = (t) => post(A.api, `/api/estudiante/practica-guiada/${rB.practica?.id}/ayuda`, { tipo: t }).then(json);
+  const ex = (await ay("EXPLICACION")).salida?.texto?.[0] ?? "";
+  const p1 = (await ay("PISTA")).salida?.texto?.[0] ?? "";
+  const p2 = (await ay("PISTA")).salida?.texto?.[0] ?? "";
+  check(`${modoB}: «Explícamelo» explica el concepto; «Pista» da pistas reales; los tres textos son distintos`, /propiedad distributiva/i.test(ex) && !ex.includes("¿") && !p1.includes("¿") && /2·x y 2·4/.test(p2) && new Set([ex, p1, p2]).size === 3, JSON.stringify({ ex, p1, p2 }));
+}
+
+// Revisión del cliente: «8 + 1 = x» no cierra el ejercicio en NINGÚN modo.
+for (const modoC of ["PRACTICA_LIBRE", "EVALUACION", "EXPLICACION"]) {
+  const rC = await json(await post(A.api, "/api/estudiante/practica-guiada", { enunciado: P, modo: modoC }));
+  const pc = (t) => post(A.api, `/api/estudiante/practica-guiada/${rC.practica?.id}/paso`, { paso: t }).then(json);
+  await pc("2x+8=3x-1");
+  const c1 = await pc("8 + 1 = x");
+  const c2 = await pc("9 = x");
+  check(`${modoC}: 8 + 1 = x se acepta como paso pero NO cierra; 9 = x sí`, c1.practica?.pasoActual === "8 + 1 = x" && c1.practica.resuelta === false && c2.practica?.resuelta === true, JSON.stringify([c1.practica, c2.practica]));
+}
 
 const B = await alumno("b");
 check("otro alumno no ve ni toca mi práctica (404)", (await B.api(`/api/estudiante/practica-guiada/${id}`)).status === 404 && (await post(B.api, `/api/estudiante/practica-guiada/${id}/ayuda`, { tipo: "SOLUCION" })).status === 404);

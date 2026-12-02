@@ -427,6 +427,84 @@ export interface PasoModelo {
   explicacion: string;
   /** Dos pistas de menos a más concreta, que no escriben el paso. */
   pistas: [string, string];
+  /**
+   * La pista CONCRETA de ESTE paso: nombra los números y términos de la ecuación
+   * del alumno (qué multiplicar, qué pasar de lado, entre qué dividir), sin
+   * escribir el resultado.
+   */
+  concreta: string;
+}
+
+/**
+ * EL CONCEPTO DE CADA TIPO DE PASO, para el botón «Explícamelo»: qué regla se usa,
+ * por qué funciona y un ejemplo con OTRAS letras y números (no los del alumno),
+ * para que la explicación no le resuelva el paso. Es distinto de una pista (qué
+ * hacer ahora) y de la solución (el paso escrito).
+ */
+export const CONCEPTO_DEL_PASO: Record<PasoModelo["tipo"], string> = {
+  distributiva:
+    "La propiedad distributiva: un número que multiplica a un paréntesis multiplica a CADA uno de sus términos. Por ejemplo, 5(a - 3) = 5a - 15. Se quitan los paréntesis primero para poder juntar y mover los términos.",
+  simplificar:
+    "Simplificar un lado es hacer ya las operaciones que se pueden hacer: los términos con la incógnita se suman entre sí y los números entre sí. Por ejemplo, 4 + 7 se escribe 11 y 6y - 2y se escribe 4y. Así la ecuación queda más corta y se ve qué falta.",
+  agrupar:
+    "Transponer términos: lo que suma en un lado pasa al otro restando, y lo que resta pasa sumando. Es lo mismo que hacer la misma operación en los dos lados, y por eso la igualdad se mantiene. Por ejemplo, en a + 5 = 12 el 5 pasa como -5: a = 12 - 5. El objetivo es dejar la incógnita en un lado y los números en el otro.",
+  reducir:
+    "Reducir términos semejantes: los términos con la incógnita se juntan sumando sus coeficientes (7y - 3y = 4y) y los números se juntan haciendo la cuenta (10 - 4 = 6). Al final, cada lado queda con un solo término.",
+  dividir:
+    "Despejar la incógnita: si está multiplicada por un número, se dividen los dos lados entre ese número, que es la operación inversa. Por ejemplo, en 4a = 20 se divide entre 4 y queda a = 5. Lo que se hace en un lado se hace en el otro, y la igualdad se mantiene.",
+  resultado:
+    "Si al reducir desaparece la incógnita, queda una igualdad entre números: si es verdadera (como 0 = 0), cualquier valor es solución; si es falsa (como 0 = 5), la ecuación no tiene solución.",
+};
+
+/** Los términos de una suma/resta, con su signo: (x - 2) → [x, -2]. */
+function terminosDeSuma(n: Nodo, signo = 1): string[] {
+  if (n.tipo === "suma") return [...terminosDeSuma(n.izq, signo), ...terminosDeSuma(n.der, signo)];
+  if (n.tipo === "resta") return [...terminosDeSuma(n.izq, signo), ...terminosDeSuma(n.der, -signo)];
+  const t = escribir(n);
+  return [signo < 0 ? (t.startsWith("-") ? t.slice(1) : `-${t}`) : t];
+}
+
+/** Cada paréntesis que hay que quitar, dicho con los números del alumno. */
+function describirDistributivas(n: Nodo, fuera: string[] = []): string[] {
+  const conSigno = (t: string) => (t.startsWith("-") ? `(${t})` : t);
+  switch (n.tipo) {
+    case "producto": {
+      const [factor, suma] = esSuma(n.der) && !esSuma(n.izq) ? [n.izq, n.der] : esSuma(n.izq) && !esSuma(n.der) ? [n.der, n.izq] : [null, null];
+      if (factor && suma) {
+        const f = escribir(factor);
+        const productos = terminosDeSuma(suma).map((t) => `${conSigno(f)}·${conSigno(t)}`);
+        fuera.push(`multiplica el ${f} por cada término del paréntesis (${escribir(suma)}): ${productos.join(" y ")}`);
+        return fuera;
+      }
+      describirDistributivas(n.izq, fuera);
+      return describirDistributivas(n.der, fuera);
+    }
+    case "negacion":
+      if (esSuma(n.arg)) {
+        fuera.push(`el signo menos delante de (${escribir(n.arg)}) cambia el signo de cada término de dentro`);
+        return fuera;
+      }
+      return describirDistributivas(n.arg, fuera);
+    case "suma":
+    case "resta":
+    case "cociente":
+      describirDistributivas(n.izq, fuera);
+      return describirDistributivas(n.der, fuera);
+    default:
+      return fuera;
+  }
+}
+
+const mayuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** «Reducir», dicho sólo de los lados que aún tienen cuentas pendientes. */
+function concretaReducir(izq: string, der: string, izqFinal: string, derFinal: string): string {
+  const quitar = (t: string) => t.replace(/\s/g, "");
+  const pendientes = [
+    quitar(izq) !== quitar(izqFinal) ? `en el lado izquierdo, ${izq}` : null,
+    quitar(der) !== quitar(derFinal) ? `en el lado derecho, ${der}` : null,
+  ].filter(Boolean);
+  return pendientes.length > 0 ? `Haz la cuenta ${pendientes.join("; y ")}.` : "Junta los términos semejantes de cada lado.";
 }
 
 const tieneParentesis = (n: Nodo): boolean => variantesErroneas(n).length > 0 || contieneProductoSobreSuma(n);
@@ -469,6 +547,11 @@ export function resolverPorPasos(ecuacion: string): PasoModelo[] | null {
   const formaCompacta = `${ladoEscrito(l.ec.izq, iz)} = ${ladoEscrito(l.ec.der, de)}`;
   if (sinEspacios(formaCompacta) !== actual) {
     const conParentesis = tieneParentesis(l.ec.izq) || tieneParentesis(l.ec.der);
+    const distributivas = [...describirDistributivas(l.ec.izq), ...describirDistributivas(l.ec.der)];
+    const lados = [
+      sinEspacios(ladoEscrito(l.ec.izq, iz)) !== sinEspacios(l.ec.izqTexto) ? `del lado izquierdo (${l.ec.izqTexto})` : null,
+      sinEspacios(ladoEscrito(l.ec.der, de)) !== sinEspacios(l.ec.derTexto) ? `del lado derecho (${l.ec.derTexto})` : null,
+    ].filter(Boolean);
     pasos.push(
       conParentesis
         ? {
@@ -479,16 +562,21 @@ export function resolverPorPasos(ecuacion: string): PasoModelo[] | null {
               "¿Hay algún paréntesis que puedas quitar antes de mover términos?",
               "Usa la propiedad distributiva: el número de fuera multiplica a CADA término del paréntesis.",
             ],
+            concreta: distributivas.length > 0 ? `${mayuscula(distributivas.join("; y "))}.` : "Multiplica el número de fuera por cada término del paréntesis.",
           }
         : {
             tipo: "simplificar",
             texto: formaCompacta,
             explicacion: "Reduce cada lado: suma los términos semejantes.",
             pistas: ["¿Puedes simplificar cada lado por separado?", "Junta los términos con x entre sí y los números entre sí, en cada lado."],
+            concreta: lados.length > 0 ? `Haz las cuentas ${lados.join(" y ")} hasta que quede un solo término de cada clase.` : "Haz las cuentas de cada lado.",
           },
     );
     actual = sinEspacios(formaCompacta);
   }
+  // Cómo están escritos los lados en cada momento (para la pista concreta de «reducir»).
+  let ladoIzq = ladoEscrito(l.ec.izq, iz);
+  let ladoDer = ladoEscrito(l.ec.der, de);
 
   // 2. Agrupar: las x a la izquierda, los números a la derecha.
   const A = iz.a - de.a;
@@ -500,6 +588,10 @@ export function resolverPorPasos(ecuacion: string): PasoModelo[] | null {
     const izqTxt = iz.a === 0 && de.a !== 0 ? `${de.a > 0 ? "-" : ""}${parteX(Math.abs(de.a))}` : izq;
     const der = iz.b !== 0 ? `${num(de.b)} ${iz.b > 0 ? "-" : "+"} ${num(Math.abs(iz.b))}` : num(de.b);
     const agrupada = `${izqTxt} = ${der}`;
+    const mover = [
+      de.a !== 0 ? `el término ${parteX(de.a)} está a la derecha: pásalo a la izquierda como ${parteX(-de.a)}` : null,
+      iz.b !== 0 ? `el ${num(iz.b)} está a la izquierda: pásalo a la derecha como ${num(-iz.b)}` : null,
+    ].filter(Boolean);
     pasos.push({
       tipo: "agrupar",
       texto: agrupada,
@@ -508,7 +600,10 @@ export function resolverPorPasos(ecuacion: string): PasoModelo[] | null {
         "¿Qué términos tienen la x y cuáles son solo números? Hay que separarlos.",
         "Pasa los términos con x al lado izquierdo y los números al derecho. Al cambiar de lado, cambian de signo.",
       ],
+      concreta: `${mayuscula(mover.join("; y "))}.`,
     });
+    ladoIzq = izqTxt;
+    ladoDer = der;
     actual = sinEspacios(agrupada);
   }
 
@@ -520,6 +615,7 @@ export function resolverPorPasos(ecuacion: string): PasoModelo[] | null {
       texto: reducida,
       explicacion: B === 0 ? "Los dos lados son siempre iguales: hay infinitas soluciones." : "Es imposible: la ecuación no tiene solución.",
       pistas: ["Reduce los términos con x: ¿qué queda?", "Los términos con x se cancelan. Mira qué queda a cada lado."],
+      concreta: `Haz la cuenta de los términos con ${v}: ${ladoIzq}. ¿Qué queda?`,
     });
     return pasos;
   }
@@ -530,6 +626,7 @@ export function resolverPorPasos(ecuacion: string): PasoModelo[] | null {
       texto: reducida,
       explicacion: "Reduce: suma los términos semejantes de cada lado.",
       pistas: ["¿Puedes juntar los términos semejantes de cada lado?", "Calcula el coeficiente de x (resta los de x) y el número del otro lado."],
+      concreta: concretaReducir(ladoIzq, ladoDer, parteX(A), num(B)),
     });
     actual = sinEspacios(reducida);
   }
@@ -543,6 +640,7 @@ export function resolverPorPasos(ecuacion: string): PasoModelo[] | null {
       texto: resultado,
       explicacion: `Despeja ${v}: divide los dos lados entre ${num(A)}.`,
       pistas: [`¿Qué número multiplica a ${v}? Hay que deshacerlo.`, `Divide los dos lados entre el coeficiente de ${v}.`],
+      concreta: A === -1 ? `-${v} es lo mismo que (-1)·${v}: divide los dos lados entre -1 (o cámbiales el signo a los dos).` : `${v} está multiplicada por ${num(A)}: divide los dos lados entre ${num(A)}.`,
     });
   }
   return pasos;

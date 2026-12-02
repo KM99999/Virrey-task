@@ -60,7 +60,9 @@ export type Razon =
   | "SOLUCION_TRAS_INTENTAR_Y_PISTAS"
   | "EVALUACION_SIN_AYUDAS"
   | "EVALUACION_SE_REGISTRA"
-  | "EXPLICACION_SOLICITADA";
+  | "EXPLICACION_SOLICITADA"
+  | "MODO_EXPLICACION_POR_QUE_CADA_PASO"
+  | "SOLUCION_YA_EN_PANTALLA";
 
 export interface Entrada {
   modo: ModoAprendizaje;
@@ -119,12 +121,24 @@ export function decidir(e: Entrada): Decision {
   const { modo, evento } = e;
   const { fallosEnPaso, pistasEnPaso, pistasTotales } = e.intentos;
 
-  // ── EXPLICACION: el tutor explica; se puede revelar todo ─────────────────
+  // ── EXPLICACION: el tutor presenta la solución UNA vez y explica cada paso ──
+  // (Revisión del cliente: antes, los tres botones devolvían la misma solución
+  // que ya estaba en pantalla.)
   if (modo === "EXPLICACION") {
+    if (evento === "INICIO_PASO") {
+      return decision("MOSTRAR_SOLUCION", "solucion", "MODO_EXPLICACION_REVELA_TODO", "En modo explicación el tutor presenta el procedimiento completo.");
+    }
     if (evento === "PASO_CORRECTO") {
       return decision("CONTINUAR", "nada", "PASO_CORRECTO_SE_AVANZA", "El paso es correcto: se continúa con el siguiente.");
     }
-    return decision("MOSTRAR_SOLUCION", "solucion", "MODO_EXPLICACION_REVELA_TODO", "En modo explicación el tutor presenta el procedimiento completo.");
+    if (evento === "PASO_INCORRECTO") {
+      return decision("EXPLICAR", "pista", "PRIMER_FALLO_SE_EXPLICA_EL_ERROR", "Modo explicación: se explica el error del paso; la solución ya está en pantalla.");
+    }
+    if (evento === "PIDE_EXPLICACION") {
+      return decision("EXPLICAR", "solucion", "MODO_EXPLICACION_POR_QUE_CADA_PASO", "Modo explicación: se explica por qué se hace cada paso de la solución mostrada.");
+    }
+    // Pista o solución: la solución completa YA está en pantalla; no se repite.
+    return decision("NEGAR", "nada", "SOLUCION_YA_EN_PANTALLA", "Modo explicación: la solución completa ya está en pantalla; no se repite.");
   }
 
   // ── EVALUACION: sin ayudas ───────────────────────────────────────────────

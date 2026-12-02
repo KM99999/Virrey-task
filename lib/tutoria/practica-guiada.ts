@@ -141,7 +141,9 @@ export async function crearPractica(estudianteId: string, enunciado: string, mod
   return prisma.$transaction(async (tx) => {
     const p = await tx.practicaGuiada.create({ data: { estudianteId, enunciado: texto, modo, pasoActual: texto } });
     const { decision, salida } = await resolverDecision(tx, p, "INICIO_PASO", null);
-    return { ok: true as const, respuesta: { practica: vista(p), decision: resumenDecision(decision), salida } };
+    // En modo explicación la solución sale ya al empezar: queda anotada como mostrada.
+    const actualizada = await aplicarEfectos(tx, p, decision);
+    return { ok: true as const, respuesta: { practica: vista(actualizada), decision: resumenDecision(decision), salida } };
   });
 }
 

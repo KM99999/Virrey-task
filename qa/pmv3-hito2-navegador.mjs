@@ -139,5 +139,26 @@ await ev.pag.getByTestId("enunciado").waitFor();
 check("en evaluación los botones de ayuda están desactivados", (await ev.pag.getByRole("button", { name: "Pista" }).isDisabled()) && (await ev.pag.getByRole("button", { name: "Quiero la solución" }).isDisabled()));
 await ev.ctx.close();
 
+// ── Explicación: la solución UNA vez, y un solo botón que explica cada paso ──
+// (revisión del cliente: botones repetían la solución y «x = 9» salía dos veces)
+console.log("\n · Modo explicación");
+const ex = await sesionDe({ width: 1280, height: 900 });
+await ex.pag.goto(`${BASE}/estudiante/practica-guiada`, { waitUntil: "networkidle" });
+await ex.pag.getByLabel("Modo").selectOption("EXPLICACION");
+await ex.pag.getByRole("button", { name: "Empezar" }).click();
+await ex.pag.getByTestId("pizarra-tutor").waitFor();
+const lineas = await ex.pag.getByTestId("pizarra-tutor").locator("p").allInnerTexts();
+const conX9 = lineas.filter((t) => /x\s*=\s*9/.test(t.replace(/\s+/g, " ")));
+check("el recuadro muestra la solución con cada línea UNA vez (x = 9 no se repite)", lineas.length >= 3 && conX9.length === 1 && new Set(lineas).size === lineas.length, JSON.stringify(lineas));
+check("…y el resultado está destacado como resultado", (await ex.pag.getByTestId("resultado-tutor").count()) === 1);
+check("no hay «Pista» ni «Quiero la solución» (la solución ya está en pantalla)", (await ex.pag.getByRole("button", { name: "Pista" }).count()) === 0 && (await ex.pag.getByRole("button", { name: "Quiero la solución" }).count()) === 0);
+await ex.pag.getByTestId("explicame").click();
+await ex.pag.waitForFunction(() => /Por qué se hace cada paso/.test(document.querySelector('[data-testid="tutor"]')?.textContent ?? ""));
+check("«Explícamelo paso a paso» explica por qué se hace cada paso", /divide los dos lados/.test(await ex.pag.getByTestId("tutor").innerText()));
+check("…se desactiva tras usarlo (no repite lo mismo) y el recuadro con la solución sigue ahí", (await ex.pag.getByTestId("explicame").isDisabled()) && (await ex.pag.getByTestId("pizarra-tutor").locator("p").count()) === lineas.length);
+await ex.pag.screenshot({ path: "qa/evidencia/practica-explicacion-escritorio.png", fullPage: true });
+check("sin errores de consola en modo explicación", ex.errores.length === 0, ex.errores.slice(0, 2).join(" | "));
+await ex.ctx.close();
+
 await nav.close();
 salir();

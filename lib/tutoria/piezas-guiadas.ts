@@ -1,4 +1,4 @@
-import type { PasoModelo, VeredictoPaso } from "../matematicas/pasos-alumno.ts";
+import { CONCEPTO_DEL_PASO, type PasoModelo, type VeredictoPaso } from "../matematicas/pasos-alumno.ts";
 import type { Decision, Pieza } from "./orquestador.ts";
 
 /**
@@ -34,21 +34,32 @@ export function armarPiezas(d: Decision, c: ContextoPiezas): Pieza[] {
         },
       ];
     case "EXPLICAR": {
-      const t = c.veredicto?.explicacion;
-      if (!t) {
+      // Modo explicación: POR QUÉ se hace cada paso de la solución ya mostrada.
+      if (d.razon === "MODO_EXPLICACION_POR_QUE_CADA_PASO") {
+        if (c.restantes.length === 0) return [];
+        const lineas = c.restantes.map((p, i) => `${i + 1}. ${p.texto}: ${p.explicacion}`);
         return [
           {
-            revela: "pista",
-            texto: c.siguiente ? c.siguiente.pistas[0] : "Piensa qué operación te acerca a despejar la incógnita.",
-            audio: c.siguiente?.pistas[0],
+            revela: "solucion",
+            texto: `Por qué se hace cada paso:\n${lineas.join("\n")}`,
+            audio: c.restantes.map((p) => p.explicacion).join(" "),
+            lsg: c.restantes.map((p) => habla(p.explicacion)),
           },
         ];
       }
+      // Tras un paso equivocado: el error concreto.
+      const error = c.veredicto?.explicacion;
+      if (error) return [{ revela: "pista", texto: error, audio: error, lsg: [habla(error)] }];
+      // «Explícamelo»: el CONCEPTO del paso (la regla, por qué funciona y un ejemplo
+      // con otros números). No es una pregunta ni una pista: no dice qué escribir.
+      const t = c.siguiente ? CONCEPTO_DEL_PASO[c.siguiente.tipo] : "Una ecuación es una balanza: lo que se hace en un lado se hace también en el otro, y así la igualdad se mantiene.";
       return [{ revela: "pista", texto: t, audio: t, lsg: [habla(t)] }];
     }
     case "PISTA": {
+      // Pistas REALES, de menos a más concreta (nunca una pregunta): 1) qué hacer en
+      // general; 2) qué hacer con los números de ESTE paso, sin escribir el resultado.
       if (!c.siguiente) return [];
-      const t = c.siguiente.pistas[(d.nivelAyuda || 1) - 1];
+      const t = d.nivelAyuda === 2 ? c.siguiente.concreta : c.siguiente.pistas[1];
       return [{ revela: "pista", texto: t, audio: t, lsg: [habla(t)] }];
     }
     case "MOSTRAR_PASO": {
@@ -66,18 +77,23 @@ export function armarPiezas(d: Decision, c: ContextoPiezas): Pieza[] {
     case "MOSTRAR_SOLUCION": {
       if (c.restantes.length === 0) return [];
       const ultimo = c.restantes[c.restantes.length - 1];
-      const t = `Solución paso a paso: ${c.restantes.map((p) => p.texto).join("  →  ")}.`;
+      const t = `Así se resuelve, paso a paso (en el recuadro). La solución es ${ultimo.texto}.`;
       return [
         {
           revela: "solucion",
           texto: t,
           audio: c.restantes.map((p) => p.explicacion).join(" "),
-          lsg: [...c.restantes.map((p) => ({ tipo: "caja" as const, texto: p.texto })), { tipo: "resultado" as const, texto: ultimo.texto }],
+          // Cada paso UNA vez: los intermedios como «caja» y el último como
+          // «resultado» (antes el último salía dos veces: caja + resultado).
+          lsg: [...c.restantes.slice(0, -1).map((p) => ({ tipo: "caja" as const, texto: p.texto })), { tipo: "resultado" as const, texto: ultimo.texto }],
         },
       ];
     }
     case "NEGAR": {
-      const t = "En una evaluación no hay pistas ni soluciones. Escribe tu mejor intento.";
+      const t =
+        d.razon === "SOLUCION_YA_EN_PANTALLA"
+          ? "La solución completa ya está en el recuadro. Pulsa «Explícamelo» para ver por qué se hace cada paso."
+          : "En una evaluación no hay pistas ni soluciones. Escribe tu mejor intento.";
       return [{ revela: "nada", texto: t, audio: t }];
     }
     case "REGISTRAR":
