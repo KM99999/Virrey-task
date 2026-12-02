@@ -19,6 +19,7 @@ interface Vista {
   paso: { indice: number; total: number };
   resuelta: boolean;
   solucionMostrada: boolean;
+  terminada: boolean;
 }
 interface Instruccion {
   tipo: "hablar" | "caja" | "resultado" | "preguntar";
@@ -39,6 +40,14 @@ const ETIQUETA_MODO: Record<Modo, string> = {
   EXPLICACION: "Explicación",
 };
 
+/** Qué hace cada modo, dicho al alumno ANTES de empezar. */
+const DESCRIPCION_MODO: Record<Modo, string> = {
+  PRACTICA_GUIADA: "El tutor te acompaña: te hace una pregunta guía en cada paso, te explica los errores y tienes Pista, Explícamelo y Quiero la solución.",
+  PRACTICA_LIBRE: "Entrenamiento autónomo: escribes tus pasos y sólo se comprueba cada línea (✓ o error breve). Sin pistas ni explicaciones; «Ver solución» termina la práctica.",
+  EVALUACION: "Sin ayudas: tus respuestas sólo se registran.",
+  EXPLICACION: "El tutor te muestra la solución completa y te explica por qué se hace cada paso.",
+};
+
 /** El nombre de la decisión del tutor, para el alumno. */
 const ETIQUETA_ACCION: Record<string, string> = {
   EXPLICAR: "El tutor te explica",
@@ -46,6 +55,7 @@ const ETIQUETA_ACCION: Record<string, string> = {
   PISTA: "Una pista",
   MOSTRAR_PASO: "El tutor te muestra el paso",
   MOSTRAR_SOLUCION: "La solución",
+  VALIDAR: "Comprobación",
   CONTINUAR: "Bien",
   REGISTRAR: "Registrado",
   NEGAR: "No disponible ahora",
@@ -178,6 +188,9 @@ export function PracticaGuiadaVista() {
               Empezar
             </Button>
           </div>
+          <p className="text-sm text-muted-foreground" data-testid="descripcion-modo">
+            {DESCRIPCION_MODO[modo]}
+          </p>
           {aviso && (
             <p role="alert" className="text-sm text-destructive">
               {aviso}
@@ -190,6 +203,8 @@ export function PracticaGuiadaVista() {
 
   const ayudasPermitidas = practica.modo !== "EVALUACION";
   const explicacion = practica.modo === "EXPLICACION";
+  const libre = practica.modo === "PRACTICA_LIBRE";
+  const abierta = !practica.terminada;
   const cajas = pizarra;
 
   return (
@@ -243,7 +258,7 @@ export function PracticaGuiadaVista() {
             </div>
           )}
 
-          {!practica.resuelta ? (
+          {abierta ? (
             <div className="flex flex-wrap gap-2">
               <Input
                 ref={entrada}
@@ -260,14 +275,20 @@ export function PracticaGuiadaVista() {
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
-              <Badge data-testid="resuelta">¡Resuelta!</Badge>
+              {practica.resuelta ? (
+                <Badge data-testid="resuelta">¡Resuelta!</Badge>
+              ) : (
+                <Badge variant="neutro" data-testid="terminada">
+                  Práctica terminada: viste la solución
+                </Badge>
+              )}
               <Button variant="outline" onClick={() => setPractica(null)}>
                 Practicar otra
               </Button>
             </div>
           )}
 
-          {!practica.resuelta && explicacion && (
+          {abierta && explicacion && (
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" disabled={ocupado || explicado} onClick={() => void pedir("EXPLICACION")} data-testid="explicame">
                 Explícamelo paso a paso
@@ -277,7 +298,15 @@ export function PracticaGuiadaVista() {
               </span>
             </div>
           )}
-          {!practica.resuelta && !explicacion && (
+          {abierta && libre && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" disabled={ocupado} onClick={() => void pedir("SOLUCION")} data-testid="ver-solucion">
+                Ver solución
+              </Button>
+              <span className="text-xs text-muted-foreground">Práctica libre: sin pistas. Ver la solución termina la práctica.</span>
+            </div>
+          )}
+          {abierta && !explicacion && !libre && (
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" disabled={ocupado || !ayudasPermitidas} onClick={() => void pedir("PISTA")}>
                 Pista
