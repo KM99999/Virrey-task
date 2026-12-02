@@ -84,11 +84,18 @@ export function PracticaGuiadaVista() {
   const [aviso, setAviso] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [historial, setHistorial] = useState<{ accion: string; texto: string; ok?: boolean | null }[]>([]);
+  /** Lo que el tutor ha escrito en el recuadro. En modo explicación se queda: es la solución. */
+  const [pizarra, setPizarra] = useState<Instruccion[]>([]);
+  /** Modo explicación: «Explícamelo» ya se usó (no se repite la misma explicación). */
+  const [explicado, setExplicado] = useState(false);
   const entrada = useRef<HTMLInputElement>(null);
 
   const aplicar = (r: Respuesta, intento?: string) => {
     setPractica(r.practica);
     setUltima(r);
+    const nuevas = r.salida.lsg.filter((i) => i.tipo === "caja" || i.tipo === "resultado");
+    if (nuevas.length > 0) setPizarra(nuevas);
+    else if (r.practica.modo !== "EXPLICACION") setPizarra([]);
     if (intento !== undefined) setRechazado(r.valido === false ? intento : null);
     setHistorial((h) => [
       ...h,
@@ -103,6 +110,8 @@ export function PracticaGuiadaVista() {
     setOcupado(false);
     if (!r.ok) return setAviso(r.error);
     setHistorial([]);
+    setPizarra([]);
+    setExplicado(false);
     setRechazado(null);
     setPaso("");
     setUltima(null);
@@ -130,6 +139,7 @@ export function PracticaGuiadaVista() {
     const r = await llamar<Respuesta>(`/api/estudiante/practica-guiada/${practica.id}/ayuda`, { tipo });
     setOcupado(false);
     if (!r.ok) return setAviso(r.error);
+    if (tipo === "EXPLICACION" && r.datos.practica.modo === "EXPLICACION") setExplicado(true);
     aplicar(r.datos);
   };
 
@@ -179,7 +189,8 @@ export function PracticaGuiadaVista() {
   }
 
   const ayudasPermitidas = practica.modo !== "EVALUACION";
-  const cajas = ultima?.salida.lsg.filter((i) => i.tipo === "caja" || i.tipo === "resultado") ?? [];
+  const explicacion = practica.modo === "EXPLICACION";
+  const cajas = pizarra;
 
   return (
     <div className="space-y-4">
@@ -218,11 +229,17 @@ export function PracticaGuiadaVista() {
 
           {cajas.length > 0 && (
             <div className="space-y-1 rounded-md border-2 border-primary/50 bg-primary/5 p-3" data-testid="pizarra-tutor">
-              {cajas.map((c, i) => (
-                <p key={i} className="text-lg font-medium">
-                  <TextoMatematico texto={mate(c.texto)} />
-                </p>
-              ))}
+              {cajas.map((c, i) =>
+                c.tipo === "resultado" ? (
+                  <p key={i} className="text-lg font-semibold text-primary" data-testid="resultado-tutor">
+                    <TextoMatematico texto={mate(c.texto)} />
+                  </p>
+                ) : (
+                  <p key={i} className="text-lg font-medium">
+                    <TextoMatematico texto={mate(c.texto)} />
+                  </p>
+                ),
+              )}
             </div>
           )}
 
@@ -250,7 +267,17 @@ export function PracticaGuiadaVista() {
             </div>
           )}
 
-          {!practica.resuelta && (
+          {!practica.resuelta && explicacion && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" disabled={ocupado || explicado} onClick={() => void pedir("EXPLICACION")} data-testid="explicame">
+                Explícamelo paso a paso
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {explicado ? "La explicación de cada paso está en el panel del tutor." : "La solución completa está en el recuadro."}
+              </span>
+            </div>
+          )}
+          {!practica.resuelta && !explicacion && (
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" disabled={ocupado || !ayudasPermitidas} onClick={() => void pedir("PISTA")}>
                 Pista
@@ -285,7 +312,7 @@ export function PracticaGuiadaVista() {
               <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 {ETIQUETA_ACCION[h.accion] ?? h.accion}
               </p>
-              <p data-testid={i === 0 ? "mensaje-tutor" : undefined}>{h.texto}</p>
+              <p className="whitespace-pre-line" data-testid={i === 0 ? "mensaje-tutor" : undefined}>{h.texto}</p>
             </div>
           ))}
         </CardContent>
