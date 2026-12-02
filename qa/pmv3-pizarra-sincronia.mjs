@@ -224,6 +224,59 @@ console.log("\n · J. Términos: composición para KaTeX");
   check("dos términos solapados se rechazan", /solapan/.test(latexConTerminos("x² - 9", [{ texto: "x²" }, { texto: "x² - 9" }]).error ?? ""));
 }
 
+// ── UNA SOLA VOZ (fallo del cliente en el Preview: «a los ~5 s cambia a otra voz») ──
+{
+  console.log("\n— Voz de la pizarra: una sola, de la primera frase a la última —");
+  const { crearLocutorNavegador, mejorVoz } = await import("../lib/pizarra/voz-navegador.ts");
+  const V = (name, lang = "es-ES") => ({ name, lang, voiceURI: name });
+  check(
+    "se prefiere la voz masculina de España a «Google español» y a Helena",
+    mejorVoz([V("Microsoft Helena - Spanish (Spain)"), V("Google español"), V("Microsoft Pablo - Spanish (Spain)"), V("Google US English", "en-US")])?.name === "Microsoft Pablo - Spanish (Spain)",
+  );
+  check("sin voces en español no se elige ninguna", mejorVoz([V("Google US English", "en-US")]) === null);
+
+  // Un sintetizador como el de Chrome: la lista de voces llega TARDE (vacía al abrir
+  // la página) y después CRECE (las voces remotas llegan en una segunda tanda).
+  const oyentes = new Set();
+  const dichas = [];
+  let voces = [];
+  const sint = {
+    getVoices: () => voces,
+    addEventListener: (e, f) => e === "voiceschanged" && oyentes.add(f),
+    removeEventListener: (e, f) => oyentes.delete(f),
+    speak: (u) => dichas.push({ texto: u.text, voz: u.voice?.name ?? null, lang: u.lang }),
+    cancel() {},
+  };
+  globalThis.window = { speechSynthesis: sint, dispatchEvent() {} };
+  globalThis.SpeechSynthesisUtterance = class {
+    constructor(t) {
+      this.text = t;
+    }
+  };
+  const loc = crearLocutorNavegador(() => ({ conVoz: true, velocidad: 1 }));
+  const nada = { alEmpezar() {}, alTerminar() {} };
+
+  loc.hablar("Primero, aplicamos la propiedad distributiva.", nada);
+  check("la primera frase ESPERA a que haya voces (no sale con la voz por defecto)", dichas.length === 0);
+  voces = [V("Microsoft Helena - Spanish (Spain)"), V("Microsoft Pablo - Spanish (Spain)")];
+  for (const f of [...oyentes]) f();
+  await new Promise((r) => setTimeout(r, 0));
+  check("…y en cuanto llegan, habla con la mejor", dichas[0]?.voz === "Microsoft Pablo - Spanish (Spain)", JSON.stringify(dichas));
+
+  // Llegan más voces a mitad de la explicación, una de ellas «mejor» por puntuación.
+  voces = [...voces, V("Microsoft Álvaro Online (Natural) - Spanish (Spain)"), V("Google español")];
+  loc.hablar("Multiplicamos el 3 por cada término.", nada);
+  loc.hablar("Así queda 3x + 6 - 5 = 10.", nada);
+  const usadas = new Set(dichas.map((d) => d.voz));
+  check("las frases siguientes usan LA MISMA voz aunque la lista cambie", usadas.size === 1 && dichas.length === 3, JSON.stringify(dichas));
+  check("el idioma de cada frase es el de esa voz", dichas.every((d) => d.lang === "es-ES"));
+  const otro = crearLocutorNavegador(() => ({ conVoz: true, velocidad: 1 }));
+  otro.hablar("¡Correcto!", nada);
+  check("una frase suelta (veredicto, pista) usa también esa voz", dichas.at(-1)?.voz === "Microsoft Pablo - Spanish (Spain)");
+  delete globalThis.window;
+  delete globalThis.SpeechSynthesisUtterance;
+}
+
 console.log("\n═══════════════════════════════════════════════════════════");
 console.log(` ${ok} comprobaciones superadas · ${fallos.length} fallidas`);
 if (fallos.length > 0) {

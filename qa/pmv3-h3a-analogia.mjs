@@ -139,9 +139,10 @@ pag.on("console", (m) => m.type() === "error" && errores.push(m.text()));
 const caja = async (sel) => pag.locator(sel).first().boundingBox();
 const laser = async () => {
   const r = await caja('[data-testid="laser"]');
-  return { x: r.x + r.width / 2, y: r.y + r.height / 2, objetivo: await pag.getAttribute('[data-testid="laser"]', "data-laser-objetivo") };
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2, punta: r.y, objetivo: await pag.getAttribute('[data-testid="laser"]', "data-laser-objetivo") };
 };
-const dentro = (p, r, m = 3) => p.x >= r.x - m && p.x <= r.x + r.width + m && p.y >= r.y - m && p.y <= r.y + r.height + m;
+// El puntero señala desde DEBAJO del término, sin tapar nada de su caja.
+const senala = (l, r, m = 3) => l.x >= r.x - m && l.x <= r.x + r.width + m && l.punta >= r.y + r.height - 0.5 && l.punta <= r.y + r.height + 8;
 const ultimaVoz = async () => pag.evaluate(() => window.__voz.habladas.at(-1));
 const asentar = () => pag.waitForTimeout(700);
 const leyenda = async () => (await pag.textContent('[data-testid="leyenda"]')) ?? "";
@@ -166,7 +167,7 @@ check("tocar el 2 de 2(x+4) → el tutor dice la explicación de la DISTRIBUTIVA
 await pag.evaluate(() => window.__empezar());
 await asentar();
 let l = await laser();
-check("…señalando el 2 con el láser", l.objetivo === "termino:0:0" && dentro(l, await caja('[data-paso-expr="0"] .pzt-0')), JSON.stringify(l));
+check("…señalando el 2 con el láser", l.objetivo === "termino:0:0" && senala(l, await caja('[data-paso-expr="0"] .pzt-0')), JSON.stringify(l));
 check("…y con la explicación en pantalla", (await leyenda()).includes("distributiva"));
 
 // 2) Analogía → volver al paso.
@@ -188,22 +189,22 @@ await asentar();
 const x1 = await caja('[data-paso-expr="0"] .pzt-1');
 let x2 = await caja('[data-paso-expr="0"] .pzt-2');
 l = await laser();
-check("tocar la x del miembro DERECHO → el láser va a ESA x, no a la primera", l.objetivo === "termino:0:2" && dentro(l, x2) && !dentro(l, x1) && x2.x > x1.x, JSON.stringify({ l, x1, x2 }));
+check("tocar la x del miembro DERECHO → el láser va a ESA x, no a la primera", l.objetivo === "termino:0:2" && senala(l, x2) && !senala(l, x1) && x2.x > x1.x, JSON.stringify({ l, x1, x2 }));
 await pag.evaluate(() => window.__terminar()); // acaba la explicación → queda en pausa en su sitio
 await asentar();
 l = await laser();
-check("en pausa, el láser se queda en la segunda x", (await pag.getAttribute('[data-testid="estado"]', "data-estado")) === "pausado" && dentro(l, x2));
+check("en pausa, el láser se queda en la segunda x", (await pag.getAttribute('[data-testid="estado"]', "data-estado")) === "pausado" && senala(l, x2));
 await pag.click('[data-termino-boton="0:2"]'); // repetir la explicación del término
 await pag.evaluate(() => window.__empezar());
 await asentar();
 l = await laser();
-check("al repetirla, vuelve a la segunda x", dentro(l, await caja('[data-paso-expr="0"] .pzt-2')));
+check("al repetirla, vuelve a la segunda x", senala(l, await caja('[data-paso-expr="0"] .pzt-2')));
 for (const [nombre, w, h] of [["tableta", 820, 1000], ["móvil", 390, 844], ["escritorio", 1360, 1000]]) {
   await pag.setViewportSize({ width: w, height: h });
   await pag.waitForTimeout(900);
   l = await laser();
   x2 = await caja('[data-paso-expr="0"] .pzt-2');
-  check(`al redimensionar a ${nombre} (${w}px), el láser sigue sobre la segunda x`, dentro(l, x2, 4), JSON.stringify({ l, x2 }));
+  check(`al redimensionar a ${nombre} (${w}px), el láser sigue sobre la segunda x`, senala(l, x2, 4), JSON.stringify({ l, x2 }));
 }
 
 // 4) Responder para continuar.

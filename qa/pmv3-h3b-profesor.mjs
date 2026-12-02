@@ -162,7 +162,11 @@ async function recorrido(etiqueta, pag, tipo) {
   let r = await rayo(pag);
   const termino = await caja(pag, '[data-paso-expr="0"] .pzt-0');
   const profe = await caja(pag, "[data-profesor]");
-  check(`${etiqueta}: el RAYO termina sobre el término activo`, r.on && dentro(r.fin, termino), JSON.stringify({ r, termino }));
+  // El rayo y el puntero llegan al término desde DEBAJO: ninguno lo tapa (pedido del cliente).
+  const bajo = termino && termino.y + termino.height;
+  check(`${etiqueta}: el RAYO llega al puntero, justo debajo del término activo`, r.on && termino && r.fin.x >= termino.x - 4 && r.fin.x <= termino.x + termino.width + 4 && r.fin.y >= bajo && r.fin.y <= bajo + 20, JSON.stringify({ r, termino }));
+  const puntero = await caja(pag, '[data-testid="laser"]');
+  check(`${etiqueta}: el puntero NO tapa el término (queda por debajo de su caja)`, puntero && termino && puntero.y >= bajo - 0.5, JSON.stringify({ puntero, termino }));
   check(`${etiqueta}: …y sale de la mano del profesor`, dentro(r.ini, profe, 2), JSON.stringify({ ini: r.ini, profe }));
   // PREGUNTA y ESPERA al terminar la explicación.
   for (let i = 0; i < 4; i++) {

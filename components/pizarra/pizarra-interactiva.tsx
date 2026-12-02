@@ -60,8 +60,12 @@ interface Props {
   onPista: (pregunta: number | undefined, nivel: number) => Promise<RespuestaPista>;
 }
 
+/** Hueco, en px, entre el borde inferior de lo señalado y la punta del puntero. */
+const SEPARACION_LASER = 3;
+
 interface Laser {
   left: number;
+  /** Donde está la PUNTA del puntero: justo debajo de lo señalado. */
   top: number;
   visible: boolean;
   objetivo: string | null;
@@ -167,10 +171,13 @@ export function PizarraInteractiva({ procedimiento, modo, onResponder, onPista }
     if (tipo === "termino") el.classList.add("pz-activo");
     const r = el.getBoundingClientRect();
     const rt = t.getBoundingClientRect();
-    // Siempre el CENTRO de lo señalado (término o fórmula).
+    // El puntero va DEBAJO de lo señalado, centrado y apuntando hacia arriba: nunca
+    // encima. Antes se ponía en el centro del término y lo tapaba (el cliente: «cubre
+    // el signo = o los números de la ecuación»). El término queda resaltado con un
+    // halo que deja leer el texto (`.pz-activo`).
     const left = r.left - rt.left + r.width / 2;
     const top = r.top - rt.top + r.height / 2;
-    setLaser({ left, top, visible: true, objetivo: o });
+    setLaser({ left, top: r.bottom - rt.top + SEPARACION_LASER, visible: true, objetivo: o });
     // DESFASE audio → láser (PMV 3 · H3A): del instante en que empieza el audio
     // al instante en que el láser queda colocado, una vez por locución.
     const inicio = audioEmpezoEn.current;
@@ -421,8 +428,10 @@ export function PizarraInteractiva({ procedimiento, modo, onResponder, onPista }
           const r = punto.getBoundingClientRect();
           l.setAttribute("x1", m.x.toFixed(1));
           l.setAttribute("y1", m.y.toFixed(1));
+          // El rayo llega a la BASE del puntero (que está debajo del término):
+          // ni el puntero ni el rayo pasan por encima de lo que se explica.
           l.setAttribute("x2", (r.left + r.width / 2).toFixed(1));
-          l.setAttribute("y2", (r.top + r.height / 2).toFixed(1));
+          l.setAttribute("y2", r.bottom.toFixed(1));
           l.setAttribute("opacity", "0.85");
           l.setAttribute("data-rayo", "on");
         } else if (l.getAttribute("data-rayo") !== "off") {
