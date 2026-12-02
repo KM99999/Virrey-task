@@ -72,6 +72,9 @@ check("…y el error del primero (2x+4) se señala en el índice 0", primerPasoI
 check("resolución modelo: 2x+8=3x-1 → 2x-3x=-1-8 → -x=-9 → x=9", JSON.stringify(resolverPorPasos(P)?.map((p) => p.texto.replace(/\s/g, ""))) === JSON.stringify(["2x+8=3x-1", "2x-3x=-1-8", "-x=-9", "x=9"]));
 check("…y cada paso del modelo es válido respecto al anterior", (() => { const t = resolverPorPasos(P); let a = P; return t.every((p) => { const v = validar(a, p.texto).ok; a = p.texto; return v === true; }); })());
 check("x = 9 es la solución final; x = 5 no", esSolucionFinal(P, "x=9") && !esSolucionFinal(P, "x=5") && esSolucionFinal(P, "9=x"));
+// Fallo del cliente: «8 + 1 = x» se daba por resuelta. Es un paso VÁLIDO, pero no la solución.
+check("8 + 1 = x es un paso válido pero NO la solución final (falta calcular)", validar(P, "8 + 1 = x").ok === true && !esSolucionFinal(P, "8 + 1 = x") && !esSolucionFinal(P, "x = 8 + 1"));
+check("la solución tiene que estar simplificada: x = 18/2 o x = 9/1 no cierran; 3x = 7 → x = 7/3 sí, x = 14/6 no", !esSolucionFinal(P, "x = 18/2") && !esSolucionFinal(P, "x = 9/1") && esSolucionFinal("3x = 7", "x = 7/3") && !esSolucionFinal("3x = 7", "x = 14/6") && esSolucionFinal("3x = -7", "x = -7/3"));
 check("las ecuaciones con solución fraccionaria salen exactas (x = 1/3)", resolverPorPasos("-2(x-1)=4x").at(-1).texto === "x = 1/3");
 check("una ecuación no lineal no se guía (null)", resolverPorPasos("x^2=4") === null);
 check("una ecuación sin solución / identidad se reconoce", /no tiene solución/.test(resolverPorPasos("x+1=x+2").at(-1).explicacion) && /infinitas/.test(resolverPorPasos("2x+5=2x+5").at(-1).explicacion));
@@ -171,6 +174,20 @@ const r6 = await json(await paso("x=9"));
 check("sigue y llega a la solución: x = 9 → resuelta", r4.valido && r5.valido && r6.valido && r6.practica?.resuelta === true);
 check("…con mensaje final", /Resuelto/.test(r6.salida?.texto?.[0] ?? ""));
 check("una práctica resuelta no admite más pasos (409)", (await paso("x=9")).status === 409);
+
+// Fallo del cliente en el Preview: con «8 + 1 = x» marcaba «¡Resuelta!» en el paso 3.
+const rF = await json(await post(A.api, "/api/estudiante/practica-guiada", { enunciado: P }));
+const idF = rF.practica?.id;
+const pasoF = (texto) => post(A.api, `/api/estudiante/practica-guiada/${idF}/paso`, { paso: texto }).then(json);
+await pasoF("2x+8=3x-1");
+const f2 = await pasoF("8 + 1 = x");
+check("8 + 1 = x se ACEPTA como paso correcto…", f2.valido === true && f2.practica?.pasoActual === "8 + 1 = x", JSON.stringify(f2.practica));
+check("…pero NO se da por resuelta: el tutor pide seguir", f2.practica?.resuelta === false && !/Resuelto/.test(JSON.stringify(f2.salida)), JSON.stringify(f2.salida));
+const f2p = await json(await post(A.api, `/api/estudiante/practica-guiada/${idF}/ayuda`, { tipo: "PISTA" }));
+console.log("     (pista tras 8 + 1 = x: " + JSON.stringify(f2p.salida?.texto) + ")");
+check("…y su pista no revela el resultado", f2p.decision?.accion === "PISTA" && !/9/.test(JSON.stringify(f2p.salida?.texto ?? [])), JSON.stringify(f2p.salida));
+const f3 = await pasoF("9 = x");
+check("9 = x → ahora sí, resuelta", f3.valido === true && f3.practica?.resuelta === true && /Resuelto/.test(f3.salida?.texto?.[0] ?? ""), JSON.stringify(f3.practica));
 
 console.log("\n · 3b. El registro de decisiones");
 const decisiones = await prisma.decisionPedagogica.findMany({ where: { practicaId: id }, orderBy: [{ creadoEn: "asc" }, { id: "asc" }] });

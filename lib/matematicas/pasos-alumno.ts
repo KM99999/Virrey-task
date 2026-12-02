@@ -548,14 +548,47 @@ export function resolverPorPasos(ecuacion: string): PasoModelo[] | null {
   return pasos;
 }
 
-/** ¿Es `texto` la solución final de la ecuación `problema` (x = número)? */
+function mcd(a: number, b: number): number {
+  a = Math.abs(a);
+  b = Math.abs(b);
+  while (b) [a, b] = [b, a % b];
+  return a;
+}
+
+/**
+ * ¿Es `n` UN ÚNICO VALOR YA SIMPLIFICADO? Un número (9, -9, 2.5) o una fracción
+ * irreducible de enteros con denominador mayor que 1 (7/3, -7/3).
+ *
+ * No lo son: «8 + 1», «18/2», «9/1», «14/6», «(-7)/(-3)». Son pasos VÁLIDOS
+ * (valen lo mismo), pero la ecuación no está resuelta hasta que el alumno hace
+ * la última cuenta. Fallo reportado por el cliente: «8 + 1 = x» se daba por
+ * resuelta en 2(x+4) = 3x - 1, sin pedir el 9.
+ */
+export function esValorIrreducible(n: Nodo): boolean {
+  if (n.tipo === "numero") return Number.isFinite(n.valor);
+  if (n.tipo === "negacion") return n.arg.tipo === "numero" || (n.arg.tipo === "cociente" && esValorIrreducible(n.arg) && n.arg.izq.tipo === "numero");
+  if (n.tipo === "cociente") {
+    const num = n.izq.tipo === "numero" ? n.izq.valor : n.izq.tipo === "negacion" && n.izq.arg.tipo === "numero" ? -n.izq.arg.valor : null;
+    const den = n.der.tipo === "numero" ? n.der.valor : null;
+    if (num === null || den === null) return false;
+    if (!Number.isInteger(num) || !Number.isInteger(den) || den <= 1 || num === 0) return false;
+    return mcd(num, den) === 1;
+  }
+  return false;
+}
+
+/**
+ * ¿Es `texto` la solución final de la ecuación `problema`? Tiene que ser
+ * «x = valor» o «valor = x», con el valor YA SIMPLIFICADO (`esValorIrreducible`)
+ * y correcto.
+ */
 export function esSolucionFinal(problema: string, texto: string): boolean {
   const p = leer(problema);
   const s = leer(texto);
   if (!p || p.tipo !== "ecuacion" || !s || s.tipo !== "ecuacion") return false;
   const v = variableDe(p.ec.izq, p.ec.der);
-  const izqVar = s.ec.izq.tipo === "variable" && s.ec.izq.nombre === v && esConstante(s.ec.der);
-  const derVar = s.ec.der.tipo === "variable" && s.ec.der.nombre === v && esConstante(s.ec.izq);
+  const izqVar = s.ec.izq.tipo === "variable" && s.ec.izq.nombre === v && esConstante(s.ec.der) && esValorIrreducible(s.ec.der);
+  const derVar = s.ec.der.tipo === "variable" && s.ec.der.nombre === v && esConstante(s.ec.izq) && esValorIrreducible(s.ec.izq);
   if (!izqVar && !derVar) return false;
   return validarTransformacion(problema, texto).ok === true;
 }
