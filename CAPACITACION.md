@@ -1,6 +1,6 @@
 # Capacitación: videotutoriales y manual de usuario
 
-La capacitación está **incrustada en la plataforma**, en **/ayuda** (enlace «Ayuda» en la cabecera de todos los roles y «Mira los tutoriales» en el inicio de sesión). Cada usuario ve primero los videos de su rol y, debajo, los de los demás roles. Sin sesión se ven todos.
+La capacitación está **incrustada en la plataforma**, en **/ayuda** (enlace «Ayuda» en la cabecera de todos los roles y «Mira los tutoriales» en el inicio de sesión). Los seis videos van siempre en orden, del 1 al 6 (siguen un mismo caso práctico), y a cada usuario se le destacan los de su rol con un borde azul y la etiqueta «Recomendado para tu rol».
 
 Todo el recorrido sigue un mismo caso práctico de **Geometría Analítica** (pendiente y ecuación de la recta), con datos ficticios: Colegio Demo Pitágoras, la directora Rosa Méndez, el docente Carlos Rivas y la estudiante Lucía Torres.
 
@@ -19,14 +19,17 @@ Todo el recorrido sigue un mismo caso práctico de **Geometría Analítica** (pe
 
 - **Formato:** MP4 Full HD (1920×1080, H.264 + AAC) de entre 2 y 5 minutos.
 - **Subtítulos:** disponibles en español con el botón CC del reproductor, apagados al empezar para que no se amontonen con los textos de la propia plataforma que salen en el video.
-- **Actualizar:** se reemplaza el archivo con el mismo nombre. Los títulos, descripciones y duraciones de /ayuda están en `lib/ayuda/tutoriales.ts`.
+- **Pósteres:** los seis abren con la misma portada azul (título del video, sin cursor), que es también su primer fotograma.
+- **Actualizar:** se reemplaza el archivo con el mismo nombre y se cambia `VERSION_MEDIOS` en `lib/ayuda/tutoriales.ts` (va en la URL de cada archivo, para que ningún navegador siga mostrando la copia anterior). Ahí están también los títulos, descripciones y duraciones de /ayuda.
 
 ## Prueba
 
 `node qa/pmv3-ayuda.mjs` comprueba lo siguiente:
 
 - La página carga por rol y sin sesión.
-- Están los seis videos, con su póster y sus subtítulos.
+- Están los seis videos, con su póster y sus subtítulos, en orden del 1 al 6 y en una sola cuadrícula.
+- Cada tarjeta carga el video, el póster y los subtítulos de su propio número.
+- A cada rol se le destacan los suyos («Recomendado para tu rol»): administrador 1, director 2, docente 3 y 4, estudiante 5 y 6.
 - Los subtítulos empiezan apagados (se activan con CC).
 - Los MP4 se sirven por rangos, para poder saltar dentro del video.
 - El manual se descarga.
