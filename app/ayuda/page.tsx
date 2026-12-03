@@ -22,7 +22,9 @@ function TarjetaVideo({ t }: { t: Tutorial }) {
         aria-label={`Video ${t.numero}: ${t.titulo}`}
       >
         <source src={rutaVideo(t)} type="video/mp4" />
-        <track kind="subtitles" srcLang="es" label="Español" src={rutaSubtitulos(t)} default />
+        {/* Subtítulos disponibles pero apagados al empezar (botón CC del reproductor):
+            así no se amontonan con los textos de la propia plataforma que salen en el video. */}
+        <track kind="subtitles" srcLang="es" label="Español" src={rutaSubtitulos(t)} />
         Tu navegador no puede reproducir este video. <a href={rutaVideo(t)}>Descárgalo aquí</a>.
       </video>
       <CardHeader className="space-y-2">

@@ -32,6 +32,7 @@ const pistas = [...anonima.matchAll(/<track[^>]*src="(\/tutoriales\/[^"]+\.vtt)"
 const posters = [...anonima.matchAll(/poster="(\/tutoriales\/[^"]+\.jpg)"/g)].map((m) => m[1]);
 check("sin sesión se ven los seis videotutoriales", videos.length === 6, String(videos.length));
 check("…cada uno con sus subtítulos en español y su póster", pistas.length === 6 && posters.length === 6 && /srcLang="es"|srclang="es"/i.test(anonima));
+check("…con los subtítulos apagados al empezar (se activan con CC)", ![...anonima.matchAll(/<track[^>]*>/g)].some((m) => /\sdefault(=|\s|\/|>)/.test(m[0])));
 check("…y los enlaces al manual en PDF y en Word", anonima.includes("/tutoriales/manual-usuario-mentoria-math.pdf") && anonima.includes("/tutoriales/manual-usuario-mentoria-math.docx"));
 
 console.log("\n · Los archivos");

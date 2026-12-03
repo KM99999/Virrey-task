@@ -1,247 +1,239 @@
 WEBVTT
 
 1
-00:00:01.211 --> 00:00:05.590
+00:00:00.905 --> 00:00:05.284
 En este video, el docente Carlos Rivas
 prepara su curso de Geometría Analítica:
 
 2
-00:00:05.610 --> 00:00:09.646
+00:00:05.304 --> 00:00:09.340
 el tema del currículo, una clase con
 inteligencia artificial para la pizarra 3D
 
 3
-00:00:09.666 --> 00:00:11.721
+00:00:09.360 --> 00:00:11.415
 y una ficha de método verificada.
 
 4
-00:00:13.622 --> 00:00:16.679
+00:00:13.260 --> 00:00:16.317
 Carlos entra con su cuenta de
 docente y llega a su panel.
 
 5
-00:00:23.896 --> 00:00:28.153
+00:00:23.389 --> 00:00:27.646
 Primero, el tema. En Crear
 tema escribimos el título,
 
 6
-00:00:28.198 --> 00:00:30.063
+00:00:27.691 --> 00:00:29.556
 una descripción y la asignatura.
 
 7
-00:00:34.753 --> 00:00:38.318
+00:00:34.666 --> 00:00:38.231
 Indicamos a quién va dirigido,
 Secundaria desde cuarto año,
 
 8
-00:00:38.338 --> 00:00:40.192
+00:00:38.251 --> 00:00:40.105
 y un objetivo de aprendizaje.
 
 9
-00:00:45.779 --> 00:00:48.423
+00:00:46.005 --> 00:00:48.649
 Lo dejamos publicado y pulsamos Crear tema.
 
 10
-00:00:50.446 --> 00:00:52.701
+00:00:52.189 --> 00:00:54.444
 Ahora el subtema Pendiente de una recta:
 
 11
-00:00:52.757 --> 00:00:55.566
+00:00:54.500 --> 00:00:57.309
 como tema padre elegimos
 Geometría Analítica.
 
 12
-00:01:04.668 --> 00:01:07.288
+00:01:06.983 --> 00:01:09.603
 Añadimos la fórmula de
 la pendiente en LaTeX;
 
 13
-00:01:07.333 --> 00:01:09.895
+00:01:09.648 --> 00:01:12.210
 la plataforma muestra
 cómo la verá el alumno.
 
 14
-00:01:19.010 --> 00:01:23.895
+00:01:21.742 --> 00:01:26.627
 Y elegimos el motor de corrección Aritmética,
 que comprobará cada cálculo de pendiente.
 
 15
-00:01:26.169 --> 00:01:29.061
+00:01:30.388 --> 00:01:33.280
 Del mismo modo creamos el
 subtema Ecuación de la recta,
 
 16
-00:01:29.094 --> 00:01:31.230
+00:01:33.313 --> 00:01:35.449
 con el motor de ecuaciones lineales.
 
 17
-00:01:32.365 --> 00:01:37.766
+00:01:36.673 --> 00:01:42.074
 Ahora la clase. En Procedimientos se escribe
 a mano o se pide un borrador a la IA.
 
 18
-00:01:38.341 --> 00:01:40.808
+00:01:42.649 --> 00:01:45.116
 Elegimos el tema Pendiente de una recta.
 
 19
-00:01:41.936 --> 00:01:44.686
+00:01:46.246 --> 00:01:48.996
 En la tarjeta de IA escribimos
 qué queremos enseñar,
 
 20
-00:01:44.731 --> 00:01:48.342
+00:01:49.041 --> 00:01:52.652
 la dificultad, los ejercicios de
 práctica y unas indicaciones.
 
 21
-00:01:58.934 --> 00:02:00.682
+00:02:03.078 --> 00:02:04.826
 Pulsamos Generar borrador.
 
 22
-00:02:02.613 --> 00:02:06.507
+00:02:06.755 --> 00:02:10.649
 En segundos, la IA redacta la
 teoría, el ejemplo paso a paso,
 
 23
-00:02:06.552 --> 00:02:10.658
+00:02:10.694 --> 00:02:14.800
 los términos tocables con sus
 analogías, las preguntas y las pistas.
 
 24
-00:02:15.643 --> 00:02:17.084
+00:02:20.496 --> 00:02:21.937
 Todo se edita a mano:
 
 25
-00:02:17.141 --> 00:02:20.103
+00:02:21.994 --> 00:02:24.956
 reescribimos la teoría con
 nuestras palabras y la fórmula.
 
 26
-00:02:23.287 --> 00:02:26.097
+00:02:27.914 --> 00:02:30.724
 Y añadimos a mano un término
 tocable en el resultado,
 
 27
-00:02:26.117 --> 00:02:28.692
+00:02:30.744 --> 00:02:33.319
 con su explicación y una analogía cotidiana:
 
 28
-00:02:28.712 --> 00:02:30.966
+00:02:33.339 --> 00:02:35.593
 el alumno podrá tocarlo en la pizarra.
 
 29
-00:02:36.781 --> 00:02:39.755
+00:02:42.348 --> 00:02:45.322
 Pulsamos Probar: el motor
 comprueba cada paso.
 
 30
-00:02:41.816 --> 00:02:44.729
+00:02:48.152 --> 00:02:51.065
 Todo verificado. Guardamos.
 
 31
-00:02:45.851 --> 00:02:49.145
+00:02:52.189 --> 00:02:55.483
 Como viene de la IA, el botón
 dice Revisar y publicar:
 
 32
-00:02:49.165 --> 00:02:51.938
+00:02:55.503 --> 00:02:58.276
 nada llega al alumno sin
 la revisión del docente.
 
 33
-00:02:53.075 --> 00:02:57.285
+00:02:59.555 --> 00:03:03.765
 Ya está publicada. Con Vista
 previa la vemos como el alumno,
 
 34
-00:02:57.318 --> 00:02:59.230
+00:03:03.798 --> 00:03:05.710
 con el profesor virtual en 3D.
 
 35
-00:03:06.648 --> 00:03:10.965
-Profesor: Restamos las coordenadas de las ordenadas
-y de las abscisas para conocer las diferencias
+00:03:14.412 --> 00:03:18.454
+Profesor: Calculamos la diferencia entre las
+coordenadas vertical y horizontal de los puntos
 
 36
-00:03:10.985 --> 00:03:12.748
-Profesor: verticales y horizontales.
+00:03:18.474 --> 00:03:19.250
+Profesor: dados.
 
 37
-00:03:17.053 --> 00:03:20.970
-Profesor: Realizamos la división de la diferencia
-vertical entre la diferencia horizontal
+00:03:24.165 --> 00:03:27.753
+Profesor: Realizamos la división final
+para obtener el valor de la pendiente.
 
 38
-00:03:20.990 --> 00:03:22.903
-Profesor: para obtener la pendiente final.
+00:03:28.572 --> 00:03:29.172
+Profesor: Es la pendiente: por cada unidad
+que la recta avanza hacia la derecha, sube 3.
 
 39
-00:03:23.703 --> 00:03:27.590
-Profesor: Es la pendiente: por cada unidad
-que la recta avanza hacia la derecha,
-
-40
-00:03:27.678 --> 00:03:28.690
-Profesor: sube 3.
-
-41
-00:03:29.025 --> 00:03:33.827
+00:03:29.584 --> 00:03:34.386
 Si prefieres crearla desde cero, el mismo
 formulario permite escribir todo a mano.
 
-42
-00:03:34.999 --> 00:03:39.435
+40
+00:03:35.563 --> 00:03:39.999
 Por último, la ficha de método, que
 guía al alumno en un tipo de problema.
 
-43
-00:03:40.008 --> 00:03:42.689
+41
+00:03:40.572 --> 00:03:43.253
 En Métodos pedimos un
 borrador a la IA con el tema,
 
-44
-00:03:42.709 --> 00:03:44.291
+42
+00:03:43.273 --> 00:03:44.855
 el método y un ejemplo.
 
-45
-00:03:56.708 --> 00:04:00.425
+43
+00:03:57.089 --> 00:04:00.806
 La IA rellena el patrón, las
 variables, las condiciones,
 
-46
-00:04:00.458 --> 00:04:02.229
+44
+00:04:00.839 --> 00:04:02.610
 los pasos y las pistas.
 
-47
-00:04:03.823 --> 00:04:06.314
+45
+00:04:04.217 --> 00:04:06.708
 A mano, añadimos una pista más.
 
-48
-00:04:10.889 --> 00:04:13.888
+46
+00:04:11.479 --> 00:04:14.478
 Probar con el motor resuelve
 los ejemplos y casos nuevos,
 
-49
-00:04:13.908 --> 00:04:15.432
+47
+00:04:14.498 --> 00:04:16.022
 y comprueba cada paso.
 
-50
-00:04:17.578 --> 00:04:20.419
+48
+00:04:18.539 --> 00:04:21.380
 Verificada. La guardamos.
 
-51
-00:04:21.964 --> 00:04:23.818
+49
+00:04:22.497 --> 00:04:24.351
 La aprobamos y la publicamos:
 
-52
-00:04:23.851 --> 00:04:25.929
+50
+00:04:24.384 --> 00:04:26.462
 ya se puede vincular a las tareas.
 
-53
-00:04:29.416 --> 00:04:31.293
+51
+00:04:30.299 --> 00:04:32.176
 Clase y ficha publicadas.
 
-54
-00:04:31.866 --> 00:04:37.423
+52
+00:04:32.749 --> 00:04:38.306
 En el siguiente video, Carlos crea ejercicios,
 asigna una tarea y revisa los resultados.
