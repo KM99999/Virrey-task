@@ -1,0 +1,230 @@
+WEBVTT
+
+1
+00:00:00.946 --> 00:00:05.325
+En este video, el docente Carlos Rivas
+prepara su curso de Geometría Analítica:
+
+2
+00:00:05.345 --> 00:00:09.381
+el tema del currículo, una clase con
+inteligencia artificial para la pizarra 3D
+
+3
+00:00:09.401 --> 00:00:11.456
+y una ficha de método verificada.
+
+4
+00:00:13.421 --> 00:00:16.478
+Carlos entra con su cuenta de
+docente y llega a su panel.
+
+5
+00:00:23.490 --> 00:00:27.747
+Primero, el tema. En Crear
+tema escribimos el título,
+
+6
+00:00:27.792 --> 00:00:29.657
+una descripción y la asignatura.
+
+7
+00:00:34.267 --> 00:00:37.832
+Indicamos a quién va dirigido,
+Secundaria desde cuarto año,
+
+8
+00:00:37.852 --> 00:00:39.706
+y un objetivo de aprendizaje.
+
+9
+00:00:44.711 --> 00:00:47.355
+Lo dejamos publicado y pulsamos Crear tema.
+
+10
+00:00:49.106 --> 00:00:51.361
+Ahora el subtema Pendiente de una recta:
+
+11
+00:00:51.417 --> 00:00:54.226
+como tema padre elegimos
+Geometría Analítica.
+
+12
+00:01:02.456 --> 00:01:05.076
+Añadimos la fórmula de
+la pendiente en LaTeX;
+
+13
+00:01:05.121 --> 00:01:07.683
+la plataforma muestra
+cómo la verá el alumno.
+
+14
+00:01:16.914 --> 00:01:21.799
+Y elegimos el motor de corrección Aritmética,
+que comprobará cada cálculo de pendiente.
+
+15
+00:01:23.774 --> 00:01:26.666
+Del mismo modo creamos el
+subtema Ecuación de la recta,
+
+16
+00:01:26.699 --> 00:01:28.835
+con el motor de ecuaciones lineales.
+
+17
+00:01:29.964 --> 00:01:35.365
+Ahora la clase. En Procedimientos se escribe
+a mano o se pide un borrador a la IA.
+
+18
+00:01:35.940 --> 00:01:38.407
+Elegimos el tema Pendiente de una recta.
+
+19
+00:01:39.534 --> 00:01:42.284
+En la tarjeta de IA escribimos
+qué queremos enseñar,
+
+20
+00:01:42.329 --> 00:01:45.940
+la dificultad, los ejercicios de
+práctica y unas indicaciones.
+
+21
+00:01:56.521 --> 00:01:58.269
+Pulsamos Generar borrador.
+
+22
+00:02:00.243 --> 00:02:04.137
+En segundos, la IA redacta la
+teoría, el ejemplo paso a paso,
+
+23
+00:02:04.182 --> 00:02:08.288
+los términos tocables con sus
+analogías, las preguntas y las pistas.
+
+24
+00:02:12.819 --> 00:02:14.260
+Todo se edita a mano:
+
+25
+00:02:14.317 --> 00:02:17.279
+reescribimos la teoría con
+nuestras palabras y la fórmula.
+
+26
+00:02:21.616 --> 00:02:24.426
+Y añadimos a mano un término
+tocable en el resultado,
+
+27
+00:02:24.446 --> 00:02:27.021
+con su explicación y una analogía cotidiana:
+
+28
+00:02:27.041 --> 00:02:29.295
+el alumno podrá tocarlo en la pizarra.
+
+29
+00:02:36.999 --> 00:02:39.973
+Pulsamos Probar: el motor
+comprueba cada paso.
+
+30
+00:02:42.513 --> 00:02:45.426
+Todo verificado. Guardamos.
+
+31
+00:02:46.600 --> 00:02:49.894
+Como viene de la IA, el botón
+dice Revisar y publicar:
+
+32
+00:02:49.914 --> 00:02:52.687
+nada llega al alumno sin
+la revisión del docente.
+
+33
+00:02:53.847 --> 00:02:58.057
+Ya está publicada. Con Vista
+previa la vemos como el alumno,
+
+34
+00:02:58.090 --> 00:03:00.002
+con el profesor virtual en 3D.
+
+35
+00:03:08.330 --> 00:03:12.780
+Profesor: Planteamos la fórmula de la pendiente
+restando las coordenadas de los puntos dados.
+
+36
+00:03:14.838 --> 00:03:15.438
+Profesor: Diferencia entre
+las alturas de los puntos.
+
+37
+00:03:14.935 --> 00:03:19.737
+Si prefieres crearla desde cero, el mismo
+formulario permite escribir todo a mano.
+
+38
+00:03:20.910 --> 00:03:25.346
+Por último, la ficha de método, que
+guía al alumno en un tipo de problema.
+
+39
+00:03:25.919 --> 00:03:28.600
+En Métodos pedimos un
+borrador a la IA con el tema,
+
+40
+00:03:28.620 --> 00:03:30.202
+el método y un ejemplo.
+
+41
+00:03:41.847 --> 00:03:45.564
+La IA rellena el patrón, las
+variables, las condiciones,
+
+42
+00:03:45.597 --> 00:03:47.368
+los pasos y las pistas.
+
+43
+00:03:48.490 --> 00:03:50.981
+A mano, añadimos una pista más.
+
+44
+00:03:54.774 --> 00:03:57.773
+Probar con el motor resuelve
+los ejemplos y casos nuevos,
+
+45
+00:03:57.793 --> 00:03:59.317
+y comprueba cada paso.
+
+46
+00:04:01.055 --> 00:04:03.896
+Verificada. La guardamos.
+
+47
+00:04:05.010 --> 00:04:06.864
+La aprobamos y la publicamos:
+
+48
+00:04:06.897 --> 00:04:08.975
+ya se puede vincular a las tareas.
+
+49
+00:04:12.073 --> 00:04:13.951
+Clase y ficha publicadas.
+
+50
+00:04:14.523 --> 00:04:20.080
+En el siguiente video, Carlos crea ejercicios,
+asigna una tarea y revisa los resultados.

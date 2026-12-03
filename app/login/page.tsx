@@ -30,11 +30,17 @@ export default function PaginaLogin() {
             <FormularioLogin />
           </Suspense>
         </CardContent>
-        <CardFooter>
+        <CardFooter className="flex-col items-start gap-1">
           <p className="text-sm text-muted-foreground">
             ¿No tienes cuenta?{" "}
             <Link href="/registro" className="font-medium text-primary hover:underline">
               Regístrate como estudiante
+            </Link>
+          </p>
+          <p className="text-sm text-muted-foreground">
+            ¿Primera vez?{" "}
+            <Link href="/ayuda" className="font-medium text-primary hover:underline">
+              Mira los tutoriales
             </Link>
           </p>
         </CardFooter>
