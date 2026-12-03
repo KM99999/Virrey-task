@@ -1,0 +1,205 @@
+WEBVTT
+
+1
+00:00:01.164 --> 00:00:03.076
+Bienvenido a MentorIA Math.
+
+2
+00:00:03.701 --> 00:00:08.244
+En este video, el administrador de la
+plataforma configura un colegio nuevo:
+
+3
+00:00:08.264 --> 00:00:11.126
+crea la institución, las
+cuentas de la directora,
+
+4
+00:00:11.214 --> 00:00:15.364
+del docente y de un estudiante, y
+el aula con su código de acceso.
+
+5
+00:00:16.545 --> 00:00:20.307
+Todo el recorrido de estos tutoriales
+sigue un mismo caso práctico:
+
+6
+00:00:20.332 --> 00:00:24.470
+un curso de Geometría Analítica sobre
+la pendiente y la ecuación de la recta.
+
+7
+00:00:26.442 --> 00:00:28.492
+Entramos con la cuenta de administrador:
+
+8
+00:00:28.579 --> 00:00:32.204
+escribimos el correo y la
+contraseña, y pulsamos Entrar.
+
+9
+00:00:33.401 --> 00:00:35.726
+El panel Estado resume la plataforma:
+
+10
+00:00:35.751 --> 00:00:41.331
+usuarios, estudiantes, docentes, preguntas
+del diagnóstico y ejercicios verificados
+
+11
+00:00:41.351 --> 00:00:42.138
+del banco.
+
+12
+00:00:43.335 --> 00:00:46.647
+Vamos a la pestaña Usuarios
+y pulsamos Crear colegio.
+
+13
+00:00:47.819 --> 00:00:53.724
+Escribimos el nombre del colegio y, si lo
+tiene, su código del Ministerio. Después
+
+14
+00:00:53.744 --> 00:00:55.444
+pulsamos Crear colegio.
+
+15
+00:00:56.622 --> 00:01:01.659
+Listo: el colegio ya aparece en los selectores
+de institución de toda la plataforma.
+
+16
+00:01:02.859 --> 00:01:05.346
+Ahora creamos la cuenta de la directora.
+
+17
+00:01:05.959 --> 00:01:10.364
+Pulsamos Crear director y escribimos su
+nombre, su correo y una contraseña de al
+
+18
+00:01:10.384 --> 00:01:12.009
+menos ocho caracteres.
+
+19
+00:01:13.196 --> 00:01:14.983
+Pulsamos Crear director.
+
+20
+00:01:15.596 --> 00:01:20.058
+En la tabla, buscamos su fila y le
+asignamos el Colegio Demo Pitágoras.
+
+21
+00:01:20.683 --> 00:01:23.421
+Cada cambio de la tabla
+se guarda al instante.
+
+22
+00:01:24.593 --> 00:01:28.085
+Del mismo modo creamos la cuenta
+del docente de matemáticas,
+
+23
+00:01:28.105 --> 00:01:31.180
+Carlos Rivas, y le
+asignamos el mismo colegio.
+
+24
+00:01:42.210 --> 00:01:44.872
+También podemos crear
+cuentas de estudiantes.
+
+25
+00:01:45.497 --> 00:01:50.072
+Pulsamos Crear alumno, escribimos sus
+datos y elegimos su etapa y su grado:
+
+26
+00:01:50.110 --> 00:01:52.072
+Secundaria, cuarto año.
+
+27
+00:01:59.433 --> 00:02:03.475
+Los estudiantes también pueden registrarse
+solos desde la página de inicio y unirse
+
+28
+00:02:03.495 --> 00:02:06.183
+a su aula con el código
+que les da el docente.
+
+29
+00:02:06.795 --> 00:02:09.095
+Lo veremos en el video del estudiante.
+
+30
+00:02:10.279 --> 00:02:11.966
+Ahora creamos el aula.
+
+31
+00:02:12.579 --> 00:02:15.191
+En la pestaña Aulas pulsamos Crear aula.
+
+32
+00:02:16.374 --> 00:02:20.141
+Escribimos el nombre del salón,
+elegimos la etapa y el grado,
+
+33
+00:02:20.161 --> 00:02:25.749
+la sección y la institución. Así cada
+aula queda ordenada por nivel educativo.
+
+34
+00:02:27.006 --> 00:02:28.543
+Pulsamos Crear aula.
+
+35
+00:02:29.156 --> 00:02:32.473
+La plataforma genera
+automáticamente su código de acceso,
+
+36
+00:02:32.493 --> 00:02:33.993
+de seis caracteres.
+
+37
+00:02:35.244 --> 00:02:39.806
+En la fila del aula, en la columna
+Docente, elegimos a Carlos Rivas.
+
+38
+00:02:40.431 --> 00:02:42.819
+Desde ahora el aula aparece en su panel.
+
+39
+00:02:44.047 --> 00:02:46.534
+Y aquí está el código de acceso del aula.
+
+40
+00:02:47.147 --> 00:02:50.922
+El docente lo comparte con sus
+estudiantes para que se unan a la clase.
+
+41
+00:02:52.177 --> 00:02:55.514
+Por último, matriculamos
+al estudiante que creamos.
+
+42
+00:02:56.139 --> 00:02:59.677
+Pulsamos Matricular, buscamos
+su nombre y confirmamos.
+
+43
+00:03:01.538 --> 00:03:06.188
+Listo: el colegio, sus usuarios
+y el aula están configurados.
+
+44
+00:03:06.813 --> 00:03:11.825
+En el siguiente video, la directora supervisa
+el colegio desde su panel institucional.
