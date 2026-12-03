@@ -35,7 +35,7 @@ export const TUTORIALES: Tutorial[] = [
     titulo: "Director: supervisión institucional y reportes",
     descripcion: "Leer los indicadores del panel del colegio y descargar los reportes consolidados en PDF y Excel.",
     rol: "DIRECTOR",
-    duracion: "2:11 min",
+    duracion: "2:13 min",
     temas: ["Indicadores del colegio", "Rendimiento por grado", "Aulas y docentes", "Reporte PDF", "Reporte Excel"],
   },
   {
@@ -44,7 +44,7 @@ export const TUTORIALES: Tutorial[] = [
     titulo: "Docente (1): tema, clase en la pizarra 3D y ficha de método",
     descripcion: "Crear el tema de Geometría Analítica, generar con IA una clase para la pizarra con profesor virtual 3D, editarla y publicarla, y crear una ficha de método verificada.",
     rol: "DOCENTE",
-    duracion: "4:22 min",
+    duracion: "4:39 min",
     temas: ["Crear tema y subtema", "Clase con IA en Procedimientos", "Términos tocables y analogías", "Vista previa 3D", "Ficha de método"],
   },
   {
@@ -53,7 +53,7 @@ export const TUTORIALES: Tutorial[] = [
     titulo: "Docente (2): ejercicios, tareas y calificaciones",
     descripcion: "Crear ejercicios en el banco privado (a mano, desde el banco maestro y con IA), asignar una tarea al aula y revisar notas y bloqueos.",
     rol: "DOCENTE",
-    duracion: "3:44 min",
+    duracion: "3:49 min",
     temas: ["Ejercicio a mano", "Copiar del banco maestro", "Borradores con IA", "Asignar tarea", "Tutoría: notas y bloqueos"],
   },
   {
@@ -62,7 +62,7 @@ export const TUTORIALES: Tutorial[] = [
     titulo: "Estudiante (1): registro, diagnóstico, aula y pizarra 3D",
     descripcion: "Crear la cuenta, hacer la evaluación diagnóstica, unirse al aula con el código y estudiar en la pizarra con el profesor virtual 3D.",
     rol: "ESTUDIANTE",
-    duracion: "3:56 min",
+    duracion: "3:29 min",
     temas: ["Registro", "Evaluación diagnóstica", "Unirse al aula", "Pizarra 3D: voz y puntero", "Analogías y respuesta por voz"],
   },
   {
@@ -71,7 +71,7 @@ export const TUTORIALES: Tutorial[] = [
     titulo: "Estudiante (2): práctica paso a paso, métodos y tareas",
     descripcion: "Resolver paso a paso en los cuatro modos de práctica, practicar con los métodos del profesor y resolver una tarea con repaso adaptativo.",
     rol: "ESTUDIANTE",
-    duracion: "3:45 min",
+    duracion: "3:50 min",
     temas: ["Práctica guiada, libre, evaluación y explicación", "Métodos de tu profesor", "Tareas", "Repaso adaptativo"],
   },
 ];

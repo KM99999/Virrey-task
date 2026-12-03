@@ -17,7 +17,7 @@ Todo el recorrido sigue un mismo caso práctico de **Geometría Analítica** (pe
 | `video-N-*.vtt` / `.jpg` | Subtítulos en español y póster de cada video. |
 | `manual-usuario-mentoria-math.pdf` / `.docx` | Manual práctico de usuario (PDF y Word editable), con capturas reales. |
 
-- **Formato:** MP4 Full HD (1920×1080, H.264 + AAC) de 2 a 4 minutos.
+- **Formato:** MP4 Full HD (1920×1080, H.264 + AAC) de entre 2 y 4 minutos y medio.
 - **Actualizar:** se reemplaza el archivo con el mismo nombre. Los títulos, descripciones y duraciones de /ayuda están en `lib/ayuda/tutoriales.ts`.
 
 ## Prueba
