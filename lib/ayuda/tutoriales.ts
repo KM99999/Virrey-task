@@ -12,7 +12,7 @@ export interface Tutorial {
   clave: string;
   titulo: string;
   descripcion: string;
-  /** Quién lo necesita: el rol que lo ve primero en /ayuda. */
+  /** Quién lo necesita: en /ayuda se le destaca a ese rol («Recomendado para tu rol»). */
   rol: Rol;
   /** Duración aproximada, para mostrarla en la tarjeta. */
   duracion: string;
@@ -35,7 +35,7 @@ export const TUTORIALES: Tutorial[] = [
     titulo: "Director: supervisión institucional y reportes",
     descripcion: "Leer los indicadores del panel del colegio y descargar los reportes consolidados en PDF y Excel.",
     rol: "DIRECTOR",
-    duracion: "2:12 min",
+    duracion: "2:11 min",
     temas: ["Indicadores del colegio", "Rendimiento por grado", "Aulas y docentes", "Reporte PDF", "Reporte Excel"],
   },
   {
@@ -53,7 +53,7 @@ export const TUTORIALES: Tutorial[] = [
     titulo: "Docente (2): ejercicios, tareas y calificaciones",
     descripcion: "Crear ejercicios en el banco privado (a mano, desde el banco maestro y con IA), asignar una tarea al aula y revisar notas y bloqueos.",
     rol: "DOCENTE",
-    duracion: "3:52 min",
+    duracion: "3:51 min",
     temas: ["Ejercicio a mano", "Copiar del banco maestro", "Borradores con IA", "Asignar tarea", "Tutoría: notas y bloqueos"],
   },
   {
@@ -62,7 +62,7 @@ export const TUTORIALES: Tutorial[] = [
     titulo: "Estudiante (1): registro, diagnóstico, aula y pizarra 3D",
     descripcion: "Crear la cuenta, hacer la evaluación diagnóstica, unirse al aula con el código y estudiar en la pizarra con el profesor virtual 3D.",
     rol: "ESTUDIANTE",
-    duracion: "3:32 min",
+    duracion: "3:31 min",
     temas: ["Registro", "Evaluación diagnóstica", "Unirse al aula", "Pizarra 3D: voz y puntero", "Analogías y respuesta por voz"],
   },
   {
@@ -81,13 +81,21 @@ export const MANUAL = {
   docx: "/tutoriales/manual-usuario-mentoria-math.docx",
 };
 
-export const rutaVideo = (t: Tutorial) => `/tutoriales/${t.clave}.mp4`;
-export const rutaSubtitulos = (t: Tutorial) => `/tutoriales/${t.clave}.vtt`;
-export const rutaPoster = (t: Tutorial) => `/tutoriales/${t.clave}.jpg`;
+/**
+ * Versión de los archivos multimedia: cambia cada vez que se reemplazan los
+ * vídeos o los pósteres, para que ningún navegador ni CDN siga sirviendo la
+ * copia anterior (los nombres de archivo no cambian).
+ */
+export const VERSION_MEDIOS = "2026-12-03";
 
-/** El SUPERADMIN también hace de director y de docente en la demo: ve los suyos primero. */
-export function ordenarPara(rol: Rol | null): { propios: Tutorial[]; otros: Tutorial[] } {
-  if (!rol) return { propios: TUTORIALES, otros: [] };
-  const propios = TUTORIALES.filter((t) => t.rol === rol);
-  return { propios, otros: TUTORIALES.filter((t) => t.rol !== rol) };
+export const rutaVideo = (t: Tutorial) => `/tutoriales/${t.clave}.mp4?v=${VERSION_MEDIOS}`;
+export const rutaSubtitulos = (t: Tutorial) => `/tutoriales/${t.clave}.vtt?v=${VERSION_MEDIOS}`;
+export const rutaPoster = (t: Tutorial) => `/tutoriales/${t.clave}.jpg?v=${VERSION_MEDIOS}`;
+
+/**
+ * Los seis vídeos van siempre en orden, del 1 al 6 (siguen un mismo caso
+ * práctico); a cada usuario se le destacan los de su rol.
+ */
+export function recomendadoPara(t: Tutorial, rol: Rol | null): boolean {
+  return rol !== null && t.rol === rol;
 }

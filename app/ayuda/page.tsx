@@ -6,14 +6,21 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ETIQUETA_ROL, INICIO_POR_ROL } from "@/lib/rbac";
-import { MANUAL, ordenarPara, rutaPoster, rutaSubtitulos, rutaVideo, type Tutorial } from "@/lib/ayuda/tutoriales";
+import { MANUAL, TUTORIALES, recomendadoPara, rutaPoster, rutaSubtitulos, rutaVideo, type Tutorial } from "@/lib/ayuda/tutoriales";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Ayuda y tutoriales · MentorIA Math" };
 export const dynamic = "force-dynamic";
 
-function TarjetaVideo({ t }: { t: Tutorial }) {
+function TarjetaVideo({ t, recomendado }: { t: Tutorial; recomendado: boolean }) {
   return (
-    <Card id={t.clave} className="scroll-mt-6 overflow-hidden" data-testid="tutorial">
+    <Card
+      id={t.clave}
+      className={cn("scroll-mt-6 overflow-hidden", recomendado && "border-2 border-blue-600 shadow-md shadow-blue-600/10")}
+      data-testid="tutorial"
+      data-numero={t.numero}
+      data-recomendado={recomendado ? "si" : undefined}
+    >
       <video
         controls
         preload="none"
@@ -31,6 +38,11 @@ function TarjetaVideo({ t }: { t: Tutorial }) {
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="neutro">Video {t.numero}</Badge>
           <Badge variant="contorno">{ETIQUETA_ROL[t.rol]}</Badge>
+          {recomendado && (
+            <Badge className="border-transparent bg-blue-600 text-white" data-testid="recomendado">
+              Recomendado para tu rol
+            </Badge>
+          )}
           <span className="text-xs text-muted-foreground">{t.duracion}</span>
         </div>
         <CardTitle className="text-lg">{t.titulo}</CardTitle>
@@ -51,13 +63,14 @@ function TarjetaVideo({ t }: { t: Tutorial }) {
 
 /**
  * /ayuda — la capacitación incrustada en la plataforma: los seis videotutoriales
- * (con subtítulos) y el manual de usuario en PDF y Word. Cada usuario ve primero
- * los de su rol; sin sesión, se ven todos.
+ * (con subtítulos) y el manual de usuario en PDF y Word. Los seis van siempre en
+ * orden, del 1 al 6, porque siguen un mismo caso práctico; a cada usuario se le
+ * destacan los de su rol con un borde azul y la etiqueta «Recomendado para tu rol».
  */
 export default async function PaginaAyuda() {
   const sesion = await auth();
   const rol = sesion?.user?.rol ?? null;
-  const { propios, otros } = ordenarPara(rol);
+  const hayRecomendados = TUTORIALES.some((t) => recomendadoPara(t, rol));
 
   return (
     <div className="space-y-8">
@@ -87,25 +100,24 @@ export default async function PaginaAyuda() {
       </div>
 
       <section className="space-y-4">
-        <h2 className="text-xl font-semibold">{rol && otros.length ? `Para ti (${ETIQUETA_ROL[rol]})` : "Videotutoriales"}</h2>
+        <div className="space-y-1">
+          <h2 className="text-xl font-semibold">Videotutoriales</h2>
+          <p className="text-sm text-muted-foreground">
+            En orden, del 1 al 6: el recorrido completo del administrador, la dirección, los docentes y los estudiantes.
+            {rol && hayRecomendados && (
+              <>
+                {" "}
+                Los de tu rol ({ETIQUETA_ROL[rol]}) van marcados como <span className="font-medium text-blue-700">Recomendado para tu rol</span>.
+              </>
+            )}
+          </p>
+        </div>
         <div className="grid gap-6 md:grid-cols-2">
-          {propios.map((t) => (
-            <TarjetaVideo key={t.clave} t={t} />
+          {TUTORIALES.map((t) => (
+            <TarjetaVideo key={t.clave} t={t} recomendado={recomendadoPara(t, rol)} />
           ))}
         </div>
       </section>
-
-      {otros.length > 0 && (
-        <section className="space-y-4">
-          <h2 className="text-xl font-semibold">Los demás roles</h2>
-          <p className="text-sm text-muted-foreground">Para entender el recorrido completo: lo que hacen el administrador, la dirección, los docentes y los estudiantes.</p>
-          <div className="grid gap-6 md:grid-cols-2">
-            {otros.map((t) => (
-              <TarjetaVideo key={t.clave} t={t} />
-            ))}
-          </div>
-        </section>
-      )}
     </div>
   );
 }
