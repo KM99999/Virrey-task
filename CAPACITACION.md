@@ -18,6 +18,7 @@ Todo el recorrido sigue un mismo caso práctico de **Geometría Analítica** (pe
 | `manual-usuario-mentoria-math.pdf` / `.docx` | Manual práctico de usuario (PDF y Word editable), con capturas reales. |
 
 - **Formato:** MP4 Full HD (1920×1080, H.264 + AAC) de entre 2 y 5 minutos.
+- **Formato visual:** una cabecera fija arriba (≈14 % de la altura) con el título de la tarea y su ruta de pasos, con el paso activo iluminado; la plataforma se ve encuadrada debajo, sin nada encima. No hay cursor: lo que se pulsa o se menciona (botones, filas, columnas, tarjetas) se marca con un recuadro de enfoque suave.
 - **Subtítulos:** disponibles en español con el botón CC del reproductor, apagados al empezar para que no se amontonen con los textos de la propia plataforma que salen en el video.
 - **Pósteres:** los seis abren con la misma portada azul (título del video, sin cursor), que es también su primer fotograma.
 - **Actualizar:** se reemplaza el archivo con el mismo nombre y se cambia `VERSION_MEDIOS` en `lib/ayuda/tutoriales.ts` (va en la URL de cada archivo, para que ningún navegador siga mostrando la copia anterior). Ahí están también los títulos, descripciones y duraciones de /ayuda.
