@@ -1043,6 +1043,18 @@
   color: hsl(0 0% 100%);
 }
 
+/* El profesor nuevo (3D o su 2D) en proyección: llena su columna, y el rótulo
+   se lee en blanco sobre la pizarra oscura. */
+.modo-proyeccion .pz-avatar [data-testid="tutor-leccion"] svg {
+  width: 100%;
+  height: 100%;
+}
+
+.modo-proyeccion .pz-avatar [data-testid="tutor-leccion"] p {
+  font-size: clamp(1.1rem, 1.5vw, 1.5rem);
+  color: hsl(0 0% 100%);
+}
+
 /* La pizarra ocupa toda la altura disponible: su caja deja de tener el alto
    fijo de la pantalla y crece hasta el borde. */
 .modo-proyeccion .pz-lienzo,

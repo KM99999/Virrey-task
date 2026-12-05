@@ -4943,7 +4943,7 @@ titulo("D. Máquina de estados del avatar");
   );
   check(
     "el panel monta el avatar cuando entra en proyección",
-    panel.includes("proyeccion && (") && panel.includes("<Avatar2D"),
+    panel.includes("proyeccion && (") && panel.includes("<TutorLeccion"),
   );
   check(
     "y cuenta los pasos de la animación, no las escenas",

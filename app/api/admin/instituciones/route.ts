@@ -3,24 +3,39 @@ import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { exigirSuperadmin } from "@/lib/admin/api";
-import { institucionSchema } from "@/lib/admin/instituciones";
+import { columnasInstitucion, institucionSchema } from "@/lib/admin/instituciones";
 import { conflicto, fallo, leerCuerpo } from "@/lib/docente/api";
+import { SELECCION_INSTITUCION } from "@/lib/instituciones/datos";
+import { almacenLogos } from "@/lib/instituciones/logo";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * ALTA DE COLEGIOS (cierre HITO 4, observación del cliente: "garantizar que
- * cada institución tenga su propio currículo independiente"). Antes de esta
- * ruta, un colegio sólo podía existir si lo creaba la semilla —no había
- * ningún camino en la aplicación para dar de alta uno nuevo—, así que la
- * plataforma, en la práctica, nunca podía tener más de un colegio.
+ * COLEGIOS (cierre HITO 4, ampliado con ubicación, dirección y logo).
  *
- * GET no hace falta aquí: el listado completo de instituciones ya lo trae
- * `GET /api/admin/usuarios` (y lo usan los selectores de `/admin/usuarios`),
- * y duplicarlo en una segunda ruta sólo daría dos sitios que mantener
- * sincronizados.
+ * GET: el listado completo para el módulo de Colegios (/admin/colegios), con
+ * cuántos usuarios y aulas tiene cada uno. Los selectores de institución de
+ * /admin/usuarios siguen usando la lista corta de `GET /api/admin/usuarios`.
+ *
+ * POST: alta. El logo se sube aparte, una vez creado el colegio —ver
+ * `POST /api/admin/instituciones/[id]/logo`—, porque viaja como archivo.
  */
+export async function GET() {
+  const permiso = await exigirSuperadmin();
+  if (!permiso.ok) return permiso.respuesta;
+
+  try {
+    const instituciones = await prisma.institucion.findMany({
+      orderBy: { nombre: "asc" },
+      select: { ...SELECCION_INSTITUCION, _count: { select: { usuarios: true, aulas: true } } },
+    });
+    return NextResponse.json({ instituciones, almacen: almacenLogos() });
+  } catch (e) {
+    return fallo(e, "admin/instituciones:listar");
+  }
+}
+
 export async function POST(req: Request) {
   const permiso = await exigirSuperadmin();
   if (!permiso.ok) return permiso.respuesta;
@@ -31,8 +46,8 @@ export async function POST(req: Request) {
 
   try {
     const institucion = await prisma.institucion.create({
-      data: { nombre: datos.nombre, codigoModular: datos.codigoModular ?? null },
-      select: { id: true, nombre: true, codigoModular: true },
+      data: columnasInstitucion(datos),
+      select: SELECCION_INSTITUCION,
     });
     return NextResponse.json({ institucion }, { status: 201 });
   } catch (e) {

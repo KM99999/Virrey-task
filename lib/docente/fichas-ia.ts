@@ -72,6 +72,9 @@ function construirPrompt(p: PeticionFicha): string {
     `Tema: ${p.tema.titulo}${p.tema.descripcion ? ` — ${p.tema.descripcion}` : ""}`,
     `Método que quiero: ${p.titulo}`,
     p.ejemplo ? `Debe resolver, por ejemplo: ${p.ejemplo}` : "",
+    p.ejemplo && /\\[a-z]+|[{}]/.test(p.ejemplo)
+      ? "(Ese problema está escrito en LaTeX —\\frac{a}{b} es a/b, x^{n} es x^n, \\sqrt{x} es sqrt(x)—: interprétalo, pero escribe los ejemplos y los pasos de la ficha en la notación plana de abajo, sin LaTeX.)"
+      : "",
     "",
     SINTAXIS,
     "",

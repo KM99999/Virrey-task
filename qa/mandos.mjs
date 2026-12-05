@@ -125,8 +125,8 @@ function instalarMirador() {
     limpio?.querySelectorAll("style, .katex-mathml").forEach((n) => n.remove());
     return {
       dicho: window.__dicho ?? [],
-      avatar: document.querySelector("svg[data-estado]")?.getAttribute("data-estado") ?? "",
-      rotulo: (document.querySelector("svg[data-estado]")?.parentElement?.textContent ?? "").trim().slice(0, 40),
+      avatar: document.querySelector('[data-testid="tutor-leccion"]')?.getAttribute("data-estado") ?? "",
+      rotulo: (document.querySelector('[data-testid="tutor-leccion"] p')?.textContent ?? "").trim().slice(0, 40),
       // Por dónde va la pizarra: qué línea está activa y qué dice su pie.
       //
       // CON SU GESTO. Los dos tiempos de una cancelación escriben la MISMA
@@ -376,6 +376,17 @@ if (conPregunta) {
     conPregunta.avatar === "APOYO" && /Te toca a ti/.test(conPregunta.rotulo),
     `${conPregunta.avatar} · «${conPregunta.rotulo}»`,
   );
+  // Observación del cliente: «ese avatar ya no es. Debes colocar el nuevo Avatar».
+  const profesor = await p.evaluate(() => {
+    const t = document.querySelector('[data-testid="tutor-leccion"] [data-profesor]');
+    return { modo: t?.getAttribute("data-profesor") ?? "", gesto: t?.getAttribute("data-gesto") ?? "", modelo: t?.getAttribute("data-modelo") ?? "", carita: document.querySelectorAll(".avatar-cabeza").length };
+  });
+  check(
+    "el tutor de la lección es el profesor nuevo de la pizarra (no la carita antigua) y, al dejarle la palabra al alumno, espera o pregunta",
+    (profesor.modo === "3d" || profesor.modo === "2d") && profesor.carita === 0 && /^(espera|pregunta)$/.test(profesor.gesto),
+    JSON.stringify(profesor),
+  );
+  if (process.env.QA_CAPTURA) await p.screenshot({ path: process.env.QA_CAPTURA });
   check(
     "y el tutor lo ha dicho en voz alta",
     conPregunta.dicho.some((t) => /te toca a ti/i.test(t)),

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { CampoLatex } from "@/components/docente/campo-latex";
 import { Math as Formula } from "@/components/math";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import { pedir } from "@/lib/docente/cliente";
 import { ETIQUETA_ESTADO, etiquetaMotor, type Estado } from "@/lib/docente/curriculo";
 import type { Ficha } from "@/lib/docente/fichas-metodo";
 import type { InformeFicha } from "@/lib/docente/fichas-verificar";
-import { planoALatex } from "@/lib/matematicas";
+import { normalizarLatex, planoALatex } from "@/lib/matematicas";
 
 /**
  * EDITOR DE FICHAS DE MÉTODO (PMV 3 · HITO 5A).
@@ -452,7 +453,7 @@ export function GestorFichas({ temas, fichas, operaciones, puedeEditar }: Props)
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
                     <Label htmlFor="ia-tema">Tema</Label>
                     <Select id="ia-tema" value={form.nodoId} onChange={(e) => cambiar({ nodoId: e.target.value })}>
@@ -468,10 +469,14 @@ export function GestorFichas({ temas, fichas, operaciones, puedeEditar }: Props)
                     <Label htmlFor="ia-metodo">Qué método quieres</Label>
                     <Input id="ia-metodo" value={iaTitulo} onChange={(e) => setIaTitulo(e.target.value)} placeholder="p. ej. suma de fracciones, regla de la cadena" />
                   </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="ia-ejemplo">Un problema de muestra (opcional)</Label>
-                    <Input id="ia-ejemplo" className="font-mono" value={iaEjemplo} onChange={(e) => setIaEjemplo(e.target.value)} placeholder="(3x^2+1)^4" />
-                  </div>
+                </div>
+                <div className="space-y-2">
+                  <CampoLatex id="ia-ejemplo" etiqueta="Un problema de muestra (opcional)" value={iaEjemplo} onChange={setIaEjemplo} />
+                  {iaEjemplo.trim() && (
+                    <div className="rounded-md border bg-muted/30 px-3 py-2 text-center" data-testid="vista-ia-ejemplo">
+                      <Formula expresion={normalizarLatex(iaEjemplo)} display />
+                    </div>
+                  )}
                 </div>
                 <Input aria-label="Indicaciones" maxLength={300} value={iaIndicaciones} onChange={(e) => setIaIndicaciones(e.target.value)} placeholder="Indicaciones (opcional)" />
                 <div className="flex items-center gap-3">

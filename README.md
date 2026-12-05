@@ -280,6 +280,9 @@ y así está anotado para el Paso 4.
 | `GEMINI_API_KEY`  | No          | Sin ella, la IA funciona en **modo demostración** (LSG simulado).      |
 | `GEMINI_MODEL`    | No          | Por defecto `gemini-2.5-flash-lite`, con fallback automático.           |
 | `BASE_URL`        | No          | URL contra la que corre la suite de QA. Por defecto `localhost:3000`.  |
+| `SUPABASE_URL`    | No          | Con `SUPABASE_SERVICE_ROLE_KEY`, guarda los logos de los colegios en Supabase Storage. |
+| `SUPABASE_SERVICE_ROLE_KEY` | No | Clave `service_role` de Supabase (secreta, sólo servidor).            |
+| `SUPABASE_BUCKET_LOGOS` | No    | Bucket de los logos; por defecto `logos` (se crea solo). Sin Supabase, los logos van a la base de datos. |
 
 Todas están documentadas con más detalle en [`.env.example`](.env.example).
 
