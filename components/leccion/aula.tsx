@@ -19,7 +19,7 @@ import { INVITACION_A_RESPONDER, PSELight } from "@/public/pseLight.js";
 import { TTS } from "@/public/tts.js";
 import type { EstadoAvatar, EstadoControles, LSG, UIPSELight } from "@/public/pseLight";
 
-import { Avatar2D } from "@/components/leccion/avatar-2d";
+import { TutorLeccion } from "@/components/leccion/tutor-leccion";
 import { PanelAnimado } from "@/components/leccion/pizarra-animada";
 import type { EstadoPedagogico } from "@/lib/leccion/sincronizacion";
 import type { OperacionPaso, PasoSemantico } from "@/lib/leccion/marcado";
@@ -2137,9 +2137,10 @@ export function Aula({
         <div className="space-y-4">
           <Card>
             <CardContent className="flex flex-col items-center gap-3 pt-6">
-              <Avatar2D
+              <TutorLeccion
                 estado={avatarPizarra ?? estadoAvatar}
                 hablando={hablando}
+                turnoDelAlumno={revisando == null && !!pregunta}
                 // "Al hacer clic en los círculos de los ejercicios previos, el
                 // avatar vuelve a solicitar que se resuelva el ejercicio como
                 // si estuviera pendiente" (corrección QA): `pregunta` sigue

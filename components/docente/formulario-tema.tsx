@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Math } from "@/components/math";
+import { CampoLatex } from "@/components/docente/campo-latex";
 import { normalizarLatex } from "@/lib/matematicas";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -556,20 +557,13 @@ export function FormularioTema({ materias, posiblesPadres, tema, puedeEditar }: 
                 </div>
 
                 <div className="space-y-2 sm:col-span-2">
-                  <Label htmlFor={`enunciado-${i}`}>Enunciado formal (LaTeX)</Label>
-                  <Input
+                  <CampoLatex
                     id={`enunciado-${i}`}
+                    etiqueta="Enunciado formal (LaTeX)"
                     value={regla.enunciado}
-                    placeholder={"\\frac{d}{dx}(x^n) = n x^{n-1}"}
-                    onChange={(e) => actualizarRegla(i, { enunciado: e.target.value })}
+                    onChange={(valor) => actualizarRegla(i, { enunciado: valor })}
                     disabled={!puedeEditar}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    Sintaxis KaTeX, con UNA barra invertida:{" "}
-                    <code>{"\\frac{a}{b}"}</code>, <code>{"x^{2}"}</code>,{" "}
-                    <code>{"\\sqrt{x}"}</code>. Si pegas la fórmula desde código y llega con la
-                    barra duplicada, se corrige sola.
-                  </p>
                   {regla.enunciado.trim() && (
                     <div className="rounded-md border bg-muted/30 px-3 py-2 text-center">
                       <Math expresion={normalizarLatex(regla.enunciado)} display />
@@ -589,12 +583,11 @@ export function FormularioTema({ materias, posiblesPadres, tema, puedeEditar }: 
                 </div>
 
                 <div className="space-y-2 sm:col-span-2">
-                  <Label htmlFor={`ejemplo-${i}`}>Ejemplo (LaTeX, opcional)</Label>
-                  <Input
+                  <CampoLatex
                     id={`ejemplo-${i}`}
+                    etiqueta="Ejemplo (LaTeX, opcional)"
                     value={regla.ejemplo}
-                    placeholder={"\\frac{d}{dx}(3x^4) = 12x^3"}
-                    onChange={(e) => actualizarRegla(i, { ejemplo: e.target.value })}
+                    onChange={(valor) => actualizarRegla(i, { ejemplo: valor })}
                     disabled={!puedeEditar}
                   />
                   {regla.ejemplo.trim() && (

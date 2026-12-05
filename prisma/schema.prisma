@@ -321,6 +321,25 @@ model Institucion {
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 
+  /// UBICACIÓN (Ubigeo del INEI). `ubigeo` es el código del distrito
+  /// (DDPPdd); los tres nombres los deduce el servidor de ese código —ver
+  /// lib/ubigeo— y se guardan para imprimirlos tal cual en los reportes.
+  /// Optativos: los colegios creados antes de esta migración no los tienen.
+  ubigeo       String?
+  departamento String?
+  provincia    String?
+  distrito     String?
+  /// Dirección exacta: calle, avenida, manzana/lote o referencia.
+  direccion    String?
+  /// Logo institucional: la URL con que se muestra (pública de Supabase
+  /// Storage, o la ruta interna /api/instituciones/{id}/logo cuando el
+  /// proyecto no tiene Storage configurado y se guarda en `LogoInstitucion`).
+  logoUrl      String?
+  /// Versión en PNG/JPG del logo para los PDF (react-pdf no dibuja SVG): la
+  /// misma URL que `logoUrl` si el original ya es PNG o JPG.
+  logoPdfUrl   String?
+  logo         LogoInstitucion?
+
   usuarios Usuario[]
   aulas    Aula[]
 
@@ -335,6 +354,23 @@ model Institucion {
   fichasMetodo   FichaMetodo[]
 
   @@map("instituciones")
+}
+
+/// El archivo del logo, cuando NO hay Supabase Storage configurado (ver
+/// lib/instituciones/logo.ts): así el logo funciona igual en local y en
+/// cualquier despliegue. En su tabla, y no como columna de `Institucion`,
+/// para que ninguna consulta de colegios arrastre los bytes sin pedirlos.
+model LogoInstitucion {
+  institucionId String      @id
+  institucion   Institucion @relation(fields: [institucionId], references: [id], onDelete: Cascade)
+  /// image/png | image/jpeg | image/svg+xml
+  tipo          String
+  datos         Bytes
+  /// Copia en PNG cuando el original es SVG (la dibuja el navegador al subirlo).
+  datosPdf      Bytes?
+  actualizadoEn DateTime    @updatedAt
+
+  @@map("logos_institucion")
 }
 
 /// Un salón: un grado y una sección concretos, con un docente titular.

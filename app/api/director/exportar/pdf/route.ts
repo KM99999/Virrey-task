@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { fallo } from "@/lib/docente/api";
 import { exigirDirector } from "@/lib/director/api";
 import { obtenerResumenInstitucional } from "@/lib/director/datos";
-import { prisma } from "@/lib/prisma";
+import { colegioPorId } from "@/lib/reportes/colegio";
 import { pdfDirector } from "@/lib/reportes/pdf";
 
 export const runtime = "nodejs";
@@ -15,11 +15,11 @@ export async function GET() {
   if (!permiso.ok) return permiso.respuesta;
 
   try {
-    const [institucion, resumen] = await Promise.all([
-      prisma.institucion.findUnique({ where: { id: permiso.quien.institucionId }, select: { nombre: true } }),
+    const [colegio, resumen] = await Promise.all([
+      colegioPorId(permiso.quien.institucionId),
       obtenerResumenInstitucional(permiso.quien.institucionId),
     ]);
-    const buffer = await pdfDirector(institucion?.nombre ?? "Tu colegio", resumen);
+    const buffer = await pdfDirector(colegio?.nombre ?? "Tu colegio", resumen, colegio);
     return new NextResponse(new Uint8Array(buffer), {
       headers: {
         "Content-Type": "application/pdf",

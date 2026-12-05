@@ -22,7 +22,7 @@ import {
 } from "react";
 
 import { comoFilas, partirLaMasLarga, yaEstaDispuesta } from "@/lib/leccion/ajuste";
-import { Avatar2D } from "@/components/leccion/avatar-2d";
+import { TutorLeccion } from "@/components/leccion/tutor-leccion";
 import { NotaDePizarra } from "@/components/leccion/nota-pizarra";
 import { TextoTutor } from "@/components/leccion/texto-tutor";
 import { Button } from "@/components/ui/button";
@@ -1208,7 +1208,7 @@ export function PanelAnimado({
       <div className="pz-escenario">
         {proyeccion && (
           <div className="pz-avatar">
-            <Avatar2D estado={avatarProyectado.estado} hablando={avatarProyectado.hablando} />
+            <TutorLeccion estado={avatarProyectado.estado} hablando={avatarProyectado.hablando} compacto />
           </div>
         )}
         <div className="pz-lienzo min-w-0">

@@ -8,9 +8,9 @@ Todo el recorrido sigue un mismo caso práctico de **Geometría Analítica** (pe
 
 | Archivo | Contenido |
 |---|---|
-| `video-1-administrador.mp4` | Colegio, cuentas de director, docente y alumno, aula con código de acceso y matrícula. |
+| `video-1-administrador.mp4` | Colegio (ubicación Ubigeo, dirección y logo), cuentas de director, docente y alumno, aula con código de acceso y matrícula. |
 | `video-2-director.mp4` | Indicadores del colegio y reportes en PDF y Excel. |
-| `video-3-docente-1.mp4` | Tema y subtema, clase con IA en la pizarra 3D (editada a mano y verificada) y ficha de método. |
+| `video-3-docente-1.mp4` | Tema y subtema (fórmulas con los botones rápidos de LaTeX), clase con IA en la pizarra 3D (editada a mano y verificada) y ficha de método. |
 | `video-4-docente-2.mp4` | Ejercicios a mano, del banco maestro y con IA; asignación de la tarea; notas y bloqueos. |
 | `video-5-estudiante-1.mp4` | Registro, diagnóstico, unión al aula y pizarra 3D (voz, láser, términos, analogías, respuesta por voz). |
 | `video-6-estudiante-2.mp4` | Práctica paso a paso en sus 4 modos, métodos del profesor y tarea con repaso adaptativo. |

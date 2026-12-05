@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { exigirDocente, fallo } from "@/lib/docente/api";
 import { filtroDesdeUrl, obtenerReporteDocente } from "@/lib/docente/exportar";
+import { colegioDeDocente } from "@/lib/reportes/colegio";
 import { pdfDocente } from "@/lib/reportes/pdf";
 
 export const runtime = "nodejs";
@@ -17,8 +18,11 @@ export async function GET(req: Request) {
   if (!permiso.ok) return permiso.respuesta;
 
   try {
-    const aulas = await obtenerReporteDocente(permiso.quien.usuarioId, filtroDesdeUrl(req.url));
-    const buffer = await pdfDocente(permiso.quien.nombre, aulas);
+    const [aulas, colegio] = await Promise.all([
+      obtenerReporteDocente(permiso.quien.usuarioId, filtroDesdeUrl(req.url)),
+      colegioDeDocente(permiso.quien.usuarioId, permiso.quien.rol),
+    ]);
+    const buffer = await pdfDocente(permiso.quien.nombre, aulas, colegio);
     return new NextResponse(new Uint8Array(buffer), {
       headers: {
         "Content-Type": "application/pdf",
