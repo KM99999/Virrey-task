@@ -70,6 +70,7 @@ export async function POST(_req: Request, { params }: Contexto) {
         parametros: origen.parametros as Prisma.InputJsonValue,
         respuestaFormula: origen.respuestaFormula,
         pistas: origen.pistas,
+        imagenUrl: origen.imagenUrl,
         origen: "DOCENTE",
         ambito: "DOCENTE",
         validado: origen.validado,

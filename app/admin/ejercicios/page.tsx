@@ -76,6 +76,7 @@ export default async function PaginaEjerciciosAdmin() {
     plantilla: e.plantilla,
     parametros: Array.isArray(e.parametros) ? (e.parametros as unknown as ParametroFormulario[]) : [],
     pistas: e.pistas,
+    imagenUrl: e.imagenUrl,
     nivel: e.nivel,
     motor: e.motor,
     etapa: e.etapa,

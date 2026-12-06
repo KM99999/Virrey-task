@@ -382,7 +382,8 @@ check(
 // ── D. Control de acceso ─────────────────────────────────────────────────────
 console.log("\n · D. Roles del MVP 2");
 
-check("hay cuatro roles", ROLES.length === 4 && ROLES.includes("DIRECTOR") && ROLES.includes("SUPERADMIN"));
+// Ronda 6 añade GESTOR (gestor académico del colegio): cinco roles.
+check("hay cinco roles (con el gestor académico)", ROLES.length === 5 && ROLES.includes("DIRECTOR") && ROLES.includes("SUPERADMIN") && ROLES.includes("GESTOR"));
 check("ya no existe el rol ADMIN del PMV 1", !ROLES.includes("ADMIN"));
 check("cada rol tiene página de inicio", ROLES.every((r) => Boolean(INICIO_POR_ROL[r])));
 check("el director entra en la zona docente", puedeAcceder("DIRECTOR", "/docente/curriculo"));
@@ -393,9 +394,9 @@ check("el director NO puede editar el currículo", !puedeEditarCurriculo("DIRECT
 check("un anónimo no puede editar el currículo", !puedeEditarCurriculo(undefined));
 check(
   // HITO 3 añade /director (el panel propio del director institucional, ver
-  // qa/hito3.mjs): cuatro zonas, no tres.
+  // qa/hito3.mjs): cuatro zonas, no tres. La ronda 6 añade /gestor: cinco.
   "las zonas siguen protegidas",
-  ZONAS.length === 4 && ZONAS.every((z) => z.permite.length > 0),
+  ZONAS.length === 5 && ZONAS.every((z) => z.permite.length > 0),
 );
 
 // ── E. El ciclo completo por HTTP (necesita servidor y base de datos) ────────

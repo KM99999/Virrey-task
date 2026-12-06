@@ -20,6 +20,7 @@ export const SELECCION_PROCEDIMIENTO = {
   pasos: true,
   preguntas: true,
   pistas: true,
+  imagenes: true,
   origen: true,
   ambito: true,
   estado: true,

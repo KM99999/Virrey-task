@@ -43,9 +43,12 @@ export type PatchUsuario = z.infer<typeof patchUsuarioSchema>;
  * colegio asignado (para que pueda crear aulas o entrar a un panel
  * institucional de pruebas), y sin esto no tendría forma de dárselo a sí
  * mismo ni a otro SUPERADMIN.
+ *
+ * GESTOR (gestor académico, ronda 6): sin colegio no puede hacer nada —su
+ * panel entero está acotado a su institución—.
  */
 export function rolUsaInstitucion(rol: string): boolean {
-  return rol === "DOCENTE" || rol === "DIRECTOR" || rol === "SUPERADMIN";
+  return rol === "DOCENTE" || rol === "DIRECTOR" || rol === "GESTOR" || rol === "SUPERADMIN";
 }
 
 /**
@@ -85,7 +88,7 @@ export const crearUsuarioSchema = z
     nombre: z.string().trim().min(2, "El nombre es demasiado corto.").max(120),
     email: z.string().trim().toLowerCase().email("Correo electrónico no válido."),
     password: z.string().min(8, "La contraseña debe tener al menos 8 caracteres.").max(200),
-    rol: z.enum(["DOCENTE", "ESTUDIANTE", "DIRECTOR"]),
+    rol: z.enum(["DOCENTE", "ESTUDIANTE", "DIRECTOR", "GESTOR"]),
     etapa: z.enum(["PRIMARIA", "SECUNDARIA", "SUPERIOR"]).optional(),
     curso: z.number().int().min(1).max(10).optional(),
   })

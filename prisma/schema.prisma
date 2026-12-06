@@ -63,6 +63,10 @@ enum Rol {
   DOCENTE
   DIRECTOR
   SUPERADMIN
+  /// GESTOR ACADÉMICO (observación del cliente): el administrativo de UN
+  /// colegio. Crea aulas, registra docentes y matricula o importa alumnos,
+  /// y NADA MÁS: no ve calificaciones, progreso ni libretas. Ver `lib/rbac.ts`.
+  GESTOR
 }
 
 /// ETAPA EDUCATIVA del sistema escolar.
@@ -146,6 +150,8 @@ enum OrigenMatricula {
   CODIGO_INVITACION
   ADMIN
   DOCENTE
+  /// La hizo (o la importó) el gestor académico del colegio.
+  GESTOR
 }
 
 /// A QUIÉN PERTENECE UN EJERCICIO (PMV 3 · HITO 1).
@@ -288,8 +294,9 @@ model Usuario {
   // alumno, que ya se identifica con `estudianteId`/`entidadId`—, así que
   // ninguna de las dos crece con el uso normal de la plataforma, sólo con
   // lo que un ADMIN o un DOCENTE hacen en nombre de otro.
-  matriculasCreadas Matricula[]    @relation("CreadorDeMatricula")
-  logsComoAutor     LogAuditoria[] @relation("AutorDeLog")
+  matriculasCreadas  Matricula[]          @relation("CreadorDeMatricula")
+  actividadContenido ActividadContenido[]
+  logsComoAutor      LogAuditoria[]       @relation("AutorDeLog")
 
   @@index([rol])
   @@index([institucionId])
@@ -625,6 +632,8 @@ model TareaEjercicio {
   version           Int      @default(1)
   orden             Int
   enunciado         String
+  /// La imagen del enunciado, congelada con él.
+  imagenUrl         String?
   respuestaCorrecta String
   pasos             Json     @default("[]")
   pistas            String[] @default([])
@@ -687,6 +696,7 @@ model EjercicioVersion {
   ejercicio         Ejercicio @relation(fields: [ejercicioId], references: [id], onDelete: Cascade)
   version           Int
   enunciado         String
+  imagenUrl         String?
   respuestaCorrecta String
   pasos             Json      @default("[]")
   pistas            String[]  @default([])
@@ -887,7 +897,12 @@ model NodoConocimiento {
   institucionId String?
   institucion   Institucion? @relation(fields: [institucionId], references: [id], onDelete: SetNull)
 
-  estado EstadoContenido @default(BORRADOR)
+  estado                EstadoContenido  @default(BORRADOR)
+  /// ARCHIVADO (observación del cliente): cuándo se archivó y en qué estado
+  /// estaba, para que «Restaurar» lo devuelva tal cual —y, en un tema, a los
+  /// subtemas que se archivaron con él (mismo `archivadoEn`)—.
+  archivadoEn           DateTime?
+  estadoAntesDeArchivar EstadoContenido?
 
   /// Objetivos de aprendizaje, en el orden en que se persiguen.
   objetivos String[] @default([])
@@ -968,11 +983,14 @@ model Ejercicio {
 
   /// El enunciado. En una plantilla lleva los huecos: "{a}x + {b} = {c}".
   enunciado         String
+  /// IMAGEN DEL ENUNCIADO (observación del cliente): un gráfico opcional
+  /// (PNG, JPG o WebP de hasta 2 MB) que el alumno ve encima del problema.
+  imagenUrl         String?
   /// La respuesta esperada. En una plantilla es la de la primera muestra, para
   /// que el listado enseñe algo concreto; la verdad-base la da `respuestaFormula`.
   respuestaCorrecta String
   /// Pasos de resolución tal como los produce el motor determinista.
-  pasos             Json   @default("[]")
+  pasos             Json    @default("[]")
 
   /// ¿Es una plantilla parametrizada?
   plantilla        Boolean @default(false)
@@ -1090,6 +1108,10 @@ model Procedimiento {
 
   /// [{ explica, escribe, tipo, regla?, terminos?: [{ texto, explica }] }]
   pasos     Json     @default("[]")
+  /// IMÁGENES DE APOYO (observación del cliente): hasta 2 URLs (PNG, JPG o
+  /// WebP de hasta 2 MB) que se muestran junto a la pizarra 3D. Ver
+  /// `lib/imagenes/almacen.ts`.
+  imagenes  String[] @default([])
   /// Preguntas de comprensión: [{ enunciado, respuesta?, pistas[] }]
   preguntas Json     @default("[]")
   /// Pistas generales del procedimiento, de la más suave a la más concreta.
@@ -1100,7 +1122,12 @@ model Procedimiento {
   estado EstadoContenido @default(BORRADOR)
 
   /// ¿El servidor ha comprobado todos los pasos que sabe comprobar?
-  verificado          Boolean   @default(false)
+  verificado            Boolean          @default(false)
+  /// ARCHIVADO (observación del cliente): cuándo se archivó y en qué estado
+  /// estaba, para que «Restaurar» lo devuelva tal cual.
+  archivadoEn           DateTime?
+  estadoAntesDeArchivar EstadoContenido?
+
   informeVerificacion Json      @default("{}")
   verificadoEn        DateTime?
 
@@ -1163,11 +1190,15 @@ model FichaMetodo {
   estado EstadoContenido @default(BORRADOR)
 
   /// Informe de la verificación de la versión de trabajo (ver `InformeFicha`).
-  validacion          Json    @default("{}")
+  validacion            Json             @default("{}")
   /// ¿Todo lo comprobable está comprobado por el motor?
-  verificada          Boolean @default(false)
+  verificada            Boolean          @default(false)
   /// ¿Quedan casos que el motor no puede validar automáticamente?
-  pendienteValidacion Boolean @default(false)
+  pendienteValidacion   Boolean          @default(false)
+  /// ARCHIVADO (observación del cliente): cuándo se archivó y en qué estado
+  /// estaba, para que «Restaurar» lo devuelva tal cual.
+  archivadoEn           DateTime?
+  estadoAntesDeArchivar EstadoContenido?
 
   autorId String?
   autor   Usuario? @relation("AutorDeLaFicha", fields: [autorId], references: [id], onDelete: SetNull)
@@ -1671,4 +1702,43 @@ model ConsumoServicio {
   @@index([servicio, creadoEn])
   @@index([origen, creadoEn])
   @@map("consumo_servicios")
+}
+
+/// QUÉ CONTENIDO HA USADO CADA ALUMNO (observación del cliente: «si un
+/// Procedimiento o Método no tiene actividad de alumnos, permitir eliminarlo;
+/// si ya la tiene, archivarlo»). Las clases de la pizarra y las fichas de
+/// método no dejaban rastro de quién las abría; esto lo deja, una fila por
+/// alumno y contenido. Ver `lib/docente/uso-contenido.ts`.
+model ActividadContenido {
+  id           String             @id @default(cuid())
+  tipo         TipoContenidoUsado
+  contenidoId  String
+  estudianteId String
+  estudiante   Usuario            @relation(fields: [estudianteId], references: [id], onDelete: Cascade)
+  veces        Int                @default(1)
+  primeraVez   DateTime           @default(now())
+  ultimaVez    DateTime           @default(now()) @updatedAt
+
+  @@unique([tipo, contenidoId, estudianteId])
+  @@index([tipo, contenidoId])
+  @@map("actividad_contenido")
+}
+
+enum TipoContenidoUsado {
+  PROCEDIMIENTO
+  FICHA
+}
+
+/// IMÁGENES DE LOS CONTENIDOS cuando el proyecto no tiene Supabase Storage
+/// configurado: se guardan aquí y se sirven desde GET /api/imagenes/{id}.
+/// Con Supabase, esta tabla queda vacía. Ver `lib/imagenes/almacen.ts`.
+model ImagenContenido {
+  id            String   @id @default(cuid())
+  tipo          String
+  datos         Bytes
+  autorId       String?
+  institucionId String?
+  creadoEn      DateTime @default(now())
+
+  @@map("imagenes_contenido")
 }

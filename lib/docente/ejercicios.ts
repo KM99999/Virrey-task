@@ -13,6 +13,8 @@ export const SELECCION_EJERCICIO = {
   parametros: true,
   pistas: true,
   pasos: true,
+  /** Ronda 6: la imagen opcional del enunciado. */
+  imagenUrl: true,
   /** Versión del contenido (PMV 3 · HITO 1). */
   version: true,
   nivel: true,

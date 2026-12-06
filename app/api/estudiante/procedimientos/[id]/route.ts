@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { exigirEstudiante, procedimientoParaAlumno, vistaParaAlumno } from "@/lib/pizarra/servidor";
+import { registrarUso } from "@/lib/docente/uso-contenido";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,5 +20,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
   const p = await procedimientoParaAlumno(id, e.estudianteId);
   if (!p) return NextResponse.json({ error: "Ese procedimiento no existe o no está disponible." }, { status: 404 });
+  await registrarUso("PROCEDIMIENTO", p.id, e.estudianteId);
   return NextResponse.json({ procedimiento: vistaParaAlumno(p) });
 }

@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -113,8 +115,17 @@ export function filtroDesdeUrl(url: string | URL): FiltroReporte {
 }
 
 export async function obtenerReporteDocente(docenteId: string, filtro: FiltroReporte = {}): Promise<AulaDelReporte[]> {
+  return obtenerReporteDeAulas({ docenteId, ...(filtro.aulaId ? { id: filtro.aulaId } : {}) });
+}
+
+/**
+ * El mismo reporte para un conjunto arbitrario de aulas. Lo usa la libreta
+ * oficial del director (`/api/director/exportar/libreta`), acotada SIEMPRE a
+ * `institucionId` por la ruta.
+ */
+export async function obtenerReporteDeAulas(where: Prisma.AulaWhereInput): Promise<AulaDelReporte[]> {
   const aulas = await prisma.aula.findMany({
-    where: { docenteId, ...(filtro.aulaId ? { id: filtro.aulaId } : {}) },
+    where,
     orderBy: [{ grado: "asc" }, { seccion: "asc" }],
     include: {
       matriculas: {
@@ -137,12 +148,14 @@ export async function obtenerReporteDocente(docenteId: string, filtro: FiltroRep
       },
     },
   });
+  // Los docentes a cargo de esas aulas: sus habilidades son las del reporte.
+  const docentesDeLasAulas = [...new Set(aulas.map((a) => a.docenteId).filter((x): x is string => Boolean(x)))];
 
   // TUTORÍA ADAPTATIVA (PMV 3 · HITO 4): todo lo que el tutor hizo con los alumnos
   // de las aulas de ESTE docente. Se filtra por la tarea (y su aula), no por el
   // alumno: un alumno puede estar en aulas de varios docentes.
   const sesionesTutoria = await prisma.sesionTutoria.findMany({
-    where: { tarea: { aula: { docenteId } } },
+    where: { tarea: { aula: where } },
     orderBy: { actualizadoEn: "desc" },
     select: {
       id: true,
@@ -171,7 +184,7 @@ export async function obtenerReporteDocente(docenteId: string, filtro: FiltroRep
 
   // PMV 3 · H4: el registro por habilidad, de las habilidades de ESTE docente.
   const registros = await prisma.registroHabilidad.findMany({
-    where: { habilidad: { autorId: docenteId } },
+    where: { habilidad: { autorId: { in: docentesDeLasAulas } } },
     select: {
       estudianteId: true,
       intentos: true,
@@ -179,7 +192,7 @@ export async function obtenerReporteDocente(docenteId: string, filtro: FiltroRep
       aciertos: true,
       pistas: true,
       repasos: true,
-      habilidad: { select: { id: true, nombre: true } },
+      habilidad: { select: { id: true, nombre: true, autorId: true } },
     },
     orderBy: { actualizadoEn: "desc" },
   });
@@ -222,7 +235,7 @@ export async function obtenerReporteDocente(docenteId: string, filtro: FiltroRep
         resuelta: s.resuelta,
       })),
     habilidades: registros
-      .filter((r) => a.matriculas.some((m) => m.estudiante.id === r.estudianteId))
+      .filter((r) => r.habilidad.autorId === a.docenteId && a.matriculas.some((m) => m.estudiante.id === r.estudianteId))
       .map((r) => ({
         estudianteId: r.estudianteId,
         estudiante: a.matriculas.find((m) => m.estudiante.id === r.estudianteId)!.estudiante.nombre,

@@ -23,6 +23,7 @@ import {
 } from "@/lib/docente/ejercicios";
 import type { Parametro } from "@/lib/docente/parametros";
 import { validarEjercicio } from "@/lib/docente/validador";
+import { borrarSiHuerfanas, imagenPropia } from "@/lib/imagenes/almacen";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,6 +50,10 @@ export async function PATCH(req: Request, { params }: Contexto) {
     if (!puedeEscribirEjercicio(permiso.quien, actual)) {
       return noEncontrado("El ejercicio");
     }
+    if (datos.imagenUrl && datos.imagenUrl !== actual.imagenUrl && !imagenPropia(datos.imagenUrl)) {
+      return NextResponse.json({ error: "La imagen del enunciado tiene que subirse desde el editor." }, { status: 400 });
+    }
+    const imagenNueva = datos.imagenUrl !== undefined ? (datos.imagenUrl ?? null) : actual.imagenUrl;
 
     // Si el ejercicio cambia de tema, cambia de motor con él.
     const nodoId = datos.nodoId ?? actual.nodoId;
@@ -168,11 +173,13 @@ export async function PATCH(req: Request, { params }: Contexto) {
     // VERSIONES (PMV 3 · HITO 1): si cambia el CONTENIDO (enunciado, respuesta o
     // pistas) la versión sube y la que se reemplaza queda en el historial. Las
     // tareas ya asignadas no se enteran: llevan su copia congelada.
-    const subeVersion = cambioDeContenido(actual, {
-      enunciado: fusionado.enunciado,
-      respuestaCorrecta: campos.respuestaCorrecta,
-      pistas: fusionado.pistas,
-    });
+    // El gráfico del enunciado es contenido: cambiarlo también sube la versión.
+    const subeVersion =
+      cambioDeContenido(actual, {
+        enunciado: fusionado.enunciado,
+        respuestaCorrecta: campos.respuestaCorrecta,
+        pistas: fusionado.pistas,
+      }) || imagenNueva !== actual.imagenUrl;
     if (subeVersion) {
       await tx.ejercicioVersion.create({
         data: {
@@ -182,6 +189,7 @@ export async function PATCH(req: Request, { params }: Contexto) {
           respuestaCorrecta: actual.respuestaCorrecta,
           pasos: actual.pasos as Prisma.InputJsonValue,
           pistas: actual.pistas,
+          imagenUrl: actual.imagenUrl,
           creadoPorId: permiso.quien.usuarioId,
         },
       });
@@ -206,6 +214,7 @@ export async function PATCH(req: Request, { params }: Contexto) {
           ? { respuestaFormula: datos.respuestaFormula ?? null }
           : {}),
         ...(datos.pistas !== undefined ? { pistas: datos.pistas } : {}),
+        imagenUrl: imagenNueva,
         ...(datos.estado !== undefined ? { estado: datos.estado } : {}),
         // Constancia de la revisión humana de un borrador de IA.
         ...(publicaBorradorIA
@@ -219,6 +228,10 @@ export async function PATCH(req: Request, { params }: Contexto) {
       select: SELECCION_EJERCICIO,
     });
     }, OPCIONES_TX);
+
+    // La imagen reemplazada sigue en la versión anterior del historial, así que
+    // normalmente se conserva; sólo se borra si de verdad nadie la usa.
+    if (actual.imagenUrl && imagenNueva !== actual.imagenUrl) await borrarSiHuerfanas([actual.imagenUrl]);
 
     return NextResponse.json({ ejercicio, informe });
   } catch (e) {
@@ -253,6 +266,7 @@ export async function DELETE(_req: Request, { params }: Contexto) {
         institucionId: true,
         ambito: true,
         autorId: true,
+        imagenUrl: true,
         _count: { select: { progreso: true } },
       },
     });
@@ -268,6 +282,7 @@ export async function DELETE(_req: Request, { params }: Contexto) {
     }
 
     await prisma.ejercicio.delete({ where: { id } });
+    await borrarSiHuerfanas([ejercicio.imagenUrl]);
     return NextResponse.json({ borrado: true });
   } catch (e) {
     return fallo(e, "docente/ejercicios:borrar");

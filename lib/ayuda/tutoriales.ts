@@ -94,8 +94,11 @@ export const rutaPoster = (t: Tutorial) => `/tutoriales/${t.clave}.jpg?v=${VERSI
 
 /**
  * Los seis vídeos van siempre en orden, del 1 al 6 (siguen un mismo caso
- * práctico); a cada usuario se le destacan los de su rol.
+ * práctico); a cada usuario se le destacan los de su rol. Al gestor académico
+ * se le destaca el del administrador: es el que enseña a crear aulas, cuentas
+ * y matrículas, que es justo su trabajo.
  */
 export function recomendadoPara(t: Tutorial, rol: Rol | null): boolean {
+  if (rol === "GESTOR") return t.rol === "SUPERADMIN";
   return rol !== null && t.rol === rol;
 }

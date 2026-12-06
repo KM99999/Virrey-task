@@ -280,9 +280,10 @@ y así está anotado para el Paso 4.
 | `GEMINI_API_KEY`  | No          | Sin ella, la IA funciona en **modo demostración** (LSG simulado).      |
 | `GEMINI_MODEL`    | No          | Por defecto `gemini-2.5-flash-lite`, con fallback automático.           |
 | `BASE_URL`        | No          | URL contra la que corre la suite de QA. Por defecto `localhost:3000`.  |
-| `SUPABASE_URL`    | No          | Con `SUPABASE_SERVICE_ROLE_KEY`, guarda los logos de los colegios en Supabase Storage. |
+| `SUPABASE_URL`    | No          | Con `SUPABASE_SERVICE_ROLE_KEY`, guarda los logos de los colegios y las imágenes de apoyo en Supabase Storage. |
 | `SUPABASE_SERVICE_ROLE_KEY` | No | Clave `service_role` de Supabase (secreta, sólo servidor).            |
 | `SUPABASE_BUCKET_LOGOS` | No    | Bucket de los logos; por defecto `logos` (se crea solo). Sin Supabase, los logos van a la base de datos. |
+| `SUPABASE_BUCKET_IMAGENES` | No | Bucket de las imágenes de apoyo de Procedimientos y Ejercicios (PNG/JPG/WebP, máx. 2 MB); por defecto `imagenes` (se crea solo). Sin Supabase, van a la base de datos. |
 
 Todas están documentadas con más detalle en [`.env.example`](.env.example).
 
@@ -444,8 +445,11 @@ auth.ts / auth.config.ts / middleware.ts    Autenticación y RBAC
 14 tablas en cuatro bloques (ver [`prisma/schema.prisma`](prisma/schema.prisma)):
 
 **Usuarios y roles**
-`usuarios` con RBAC jerárquico de cuatro perfiles: `ESTUDIANTE`, `DOCENTE`,
-`DIRECTOR` y `SUPERADMIN` (el `ADMIN` del PMV 1, renombrado sin perder cuentas).
+`usuarios` con RBAC jerárquico de cinco perfiles: `ESTUDIANTE`, `DOCENTE`,
+`GESTOR`, `DIRECTOR` y `SUPERADMIN` (el `ADMIN` del PMV 1, renombrado sin perder
+cuentas). `GESTOR` es el gestor académico de un colegio (`/gestor`): crea aulas,
+registra docentes y matricula o importa alumnos, sin acceso a calificaciones,
+progreso ni libretas.
 
 **Perfil académico**
 `perfiles_estudiante` (ciclo, grado, nivel vigente y metadatos de contexto que

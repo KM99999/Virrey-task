@@ -4,6 +4,7 @@ import katex from "katex";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Profesor3D, type Gesto, type ObjetivoLaser } from "@/components/pizarra/profesor-3d";
@@ -40,6 +41,8 @@ export interface VistaPizarra {
   pasos: Paso[];
   preguntas: { enunciado: string; verificable: boolean; pistas: number }[];
   pistas: number;
+  /** Ronda 6: hasta 2 imágenes de apoyo que el docente adjuntó a la clase. */
+  imagenes?: string[];
 }
 
 export interface RespuestaCorreccion {
@@ -585,6 +588,21 @@ export function PizarraInteractiva({ procedimiento, modo, onResponder, onPista }
           </p>
         </section>
       </div>
+
+      {/* Ronda 6: apoyo visual del docente, junto a la explicación de la pizarra. */}
+      {(procedimiento.imagenes ?? []).length > 0 && (
+        <section aria-label="Imágenes de apoyo" className="space-y-2" data-testid="imagenes-apoyo">
+          <h2 className="text-sm font-medium text-muted-foreground">Apoyo visual</h2>
+          <div className={cn("grid gap-3", (procedimiento.imagenes ?? []).length > 1 && "sm:grid-cols-2")}>
+            {(procedimiento.imagenes ?? []).map((url, i) => (
+              <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border bg-white" title="Abrir la imagen a tamaño completo">
+                {/* eslint-disable-next-line @next/next/no-img-element -- imagen del docente, tamaño libre */}
+                <img src={url} alt={`Imagen de apoyo ${i + 1} de «${procedimiento.titulo}»`} className="mx-auto max-h-80 w-full object-contain" loading="lazy" />
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Preguntas */}
       <Card>

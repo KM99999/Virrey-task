@@ -44,6 +44,7 @@ const SELECCION = {
   pasos: true,
   preguntas: true,
   pistas: true,
+  imagenes: true,
   repasoId: true,
   verificado: true,
   nodo: { select: { id: true, titulo: true } },
@@ -83,5 +84,6 @@ export function vistaParaAlumno(p: ProcedimientoCompleto) {
       pistas: (q.pistas ?? []).length,
     })),
     pistas: p.pistas.length,
+    imagenes: p.imagenes,
   };
 }

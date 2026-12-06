@@ -24,7 +24,7 @@ export async function congelarEjercicios(tx: Tx, tareaId: string, ejercicioIds: 
   if (ejercicioIds.length === 0) return;
   const ejercicios = await tx.ejercicio.findMany({
     where: { id: { in: ejercicioIds } },
-    select: { id: true, version: true, enunciado: true, respuestaCorrecta: true, pasos: true, pistas: true },
+    select: { id: true, version: true, enunciado: true, respuestaCorrecta: true, pasos: true, pistas: true, imagenUrl: true },
   });
   const porId = new Map(ejercicios.map((e) => [e.id, e]));
   const filas = ejercicioIds.flatMap((id, orden) => {
@@ -40,6 +40,8 @@ export async function congelarEjercicios(tx: Tx, tareaId: string, ejercicioIds: 
         respuestaCorrecta: e.respuestaCorrecta,
         pasos: e.pasos as Prisma.InputJsonValue,
         pistas: e.pistas,
+        // Ronda 6: el gráfico del enunciado también se congela con la tarea.
+        imagenUrl: e.imagenUrl,
         rubrica: RUBRICA_DEL_PILOTO as unknown as Prisma.InputJsonValue,
       },
     ];

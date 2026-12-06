@@ -18,6 +18,7 @@ import {
   dondeProcedimientosVisibles,
 } from "@/lib/docente/procedimientos-servidor";
 import { verificarPasos } from "@/lib/docente/verificar-pasos";
+import { imagenPropia } from "@/lib/imagenes/almacen";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -81,6 +82,9 @@ export async function POST(req: Request) {
       select: { id: true, motor: true, institucionId: true },
     });
     if (!tema || !puedeLeerDeInstitucion(quien, tema.institucionId)) return noEncontrado("El tema");
+    if ((datos.imagenes ?? []).some((u) => !imagenPropia(u))) {
+      return NextResponse.json({ error: "Las imágenes de apoyo tienen que subirse desde el editor." }, { status: 400 });
+    }
 
     const informe = verificarPasos({ motor: tema.motor, ejemplo: datos.ejemplo, pasos: datos.pasos });
     const campos = camposDeVerificacion(informe);
@@ -107,6 +111,7 @@ export async function POST(req: Request) {
         preguntas: (datos.preguntas ?? []) as unknown as Prisma.InputJsonValue,
         pistas: datos.pistas ?? [],
         repasoId: datos.repasoId ?? null,
+        imagenes: [...new Set(datos.imagenes ?? [])],
         origen: "DOCENTE",
         ambito: ambitoParaCrear(quien),
         // Siempre nace como borrador: publicar es una acción aparte, con su regla.

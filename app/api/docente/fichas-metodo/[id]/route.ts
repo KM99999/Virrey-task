@@ -13,6 +13,7 @@ import {
   mismoContenido,
 } from "@/lib/docente/fichas-servidor";
 import { verificarFicha } from "@/lib/docente/fichas-verificar";
+import { motivoParaArchivar, tieneActividad, usoDeFichas } from "@/lib/docente/uso-contenido";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -188,15 +189,14 @@ export async function DELETE(_req: Request, { params }: Contexto) {
   try {
     const f = await prisma.fichaMetodo.findUnique({
       where: { id },
-      select: { id: true, ambito: true, autorId: true, institucionId: true, publicadaVersion: true },
+      select: { id: true, titulo: true, ambito: true, autorId: true, institucionId: true },
     });
     if (!f || !puedeEscribirEjercicio(permiso.quien, f)) return noEncontrado("La ficha");
-    if (f.publicadaVersion !== null) {
-      return NextResponse.json(
-        { error: "Esta ficha ya se publicó y puede tener historial de alumnos: archívala en lugar de borrarla." },
-        { status: 409 },
-      );
-    }
+    // Ronda 6: antes bastaba con haberla publicado para no poder borrarla;
+    // ahora decide la actividad real —alumnos que la usaron o tareas que la
+    // asignan—. Sin ella se elimina (con sus versiones); con ella, se archiva.
+    const uso = (await usoDeFichas([id])).get(id);
+    if (uso && tieneActividad(uso)) return NextResponse.json({ error: motivoParaArchivar(f.titulo, uso), uso }, { status: 409 });
     await prisma.fichaMetodo.delete({ where: { id } });
     return NextResponse.json({ borrada: true });
   } catch (e) {

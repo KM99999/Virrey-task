@@ -80,6 +80,12 @@ export const procedimientoSchema = z.object({
   pistas: z.array(z.string().trim().min(1).max(240)).max(5).optional(),
   repasoId: z.string().min(1).max(40).optional().nullable(),
   estado: z.enum(ESTADOS_PROC).optional(),
+  /**
+   * Ronda 6: hasta 2 imágenes de apoyo visual (PNG/JPG/WebP, máx. 2 MB) que el
+   * alumno ve junto a la pizarra 3D. Son URLs devueltas por
+   * POST /api/docente/imagenes: la ruta comprueba que sean del almacén propio.
+   */
+  imagenes: z.array(z.string().trim().min(1).max(500)).max(2, "Como máximo 2 imágenes de apoyo.").optional(),
 });
 export type EntradaProcedimiento = z.infer<typeof procedimientoSchema>;
 
