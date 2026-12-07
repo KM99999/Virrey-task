@@ -45,6 +45,7 @@ export default async function PaginaPrevia({ params }: { params: Promise<{ id: s
       pistas: (q.pistas ?? []).length,
     })),
     pistas: p.pistas.length,
+    imagenes: p.imagenes,
   };
 
   return (

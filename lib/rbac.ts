@@ -19,8 +19,15 @@ import type { Rol } from "@prisma/client";
  *                condicional, que es justo lo contrario del HITO 1.
  *   SUPERADMIN → administra la plataforma, por encima de las instituciones.
  *                Es el ADMIN del PMV 1, con su nombre verdadero.
+ *   GESTOR     → el gestor académico de UN colegio (observación del cliente):
+ *                crea aulas, registra docentes y matricula o importa alumnos.
+ *                Restricción crítica: NO ve calificaciones, progreso ni
+ *                libretas. Sólo entra en /gestor, y todas las rutas de API
+ *                que sirven notas o PDF lo rechazan porque NO está en sus
+ *                listas de roles (las listas son de permitidos, no de
+ *                prohibidos: un rol nuevo no hereda nada).
  */
-export const ROLES = ["ESTUDIANTE", "DOCENTE", "DIRECTOR", "SUPERADMIN"] as const;
+export const ROLES = ["ESTUDIANTE", "DOCENTE", "DIRECTOR", "SUPERADMIN", "GESTOR"] as const;
 
 /** Zonas protegidas y roles admitidos en cada una. */
 export const ZONAS: ReadonlyArray<{ prefijo: string; permite: readonly Rol[] }> = [
@@ -33,6 +40,8 @@ export const ZONAS: ReadonlyArray<{ prefijo: string; permite: readonly Rol[] }> 
   // lleva a DOCENTE —el panel institucional no es suyo— ni a ESTUDIANTE.
   { prefijo: "/director", permite: ["DIRECTOR", "SUPERADMIN"] },
   { prefijo: "/admin", permite: ["SUPERADMIN"] },
+  // El panel operativo del gestor académico: aulas, docentes y matrícula.
+  { prefijo: "/gestor", permite: ["GESTOR", "SUPERADMIN"] },
 ];
 
 /** Página de inicio de cada rol tras iniciar sesión. */
@@ -42,6 +51,7 @@ export const INICIO_POR_ROL: Record<Rol, string> = {
   // HITO 3: ya tiene panel propio.
   DIRECTOR: "/director",
   SUPERADMIN: "/admin",
+  GESTOR: "/gestor",
 };
 
 /** Devuelve la zona que cubre una ruta, o null si la ruta es pública. */
@@ -81,6 +91,7 @@ export const ETIQUETA_ROL: Record<Rol, string> = {
   DOCENTE: "Docente",
   DIRECTOR: "Director",
   SUPERADMIN: "Administrador de la plataforma",
+  GESTOR: "Gestor académico",
 };
 
 /**
@@ -98,6 +109,7 @@ export const ETIQUETA_ROL: Record<Rol, string> = {
 export const ORDEN_JERARQUICO_ROL: Record<Rol, number> = {
   SUPERADMIN: 0,
   DIRECTOR: 1,
-  DOCENTE: 2,
-  ESTUDIANTE: 3,
+  GESTOR: 2,
+  DOCENTE: 3,
+  ESTUDIANTE: 4,
 };

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { compararRespuesta } from "@/lib/matematicas/equivalencia";
 import { leerPreguntas } from "@/lib/docente/procedimientos";
 import { exigirEstudiante, procedimientoParaAlumno } from "@/lib/pizarra/servidor";
+import { registrarUso } from "@/lib/docente/uso-contenido";
 import { permiteIntento, segundosParaReintentar } from "@/lib/seguridad/limite-tasa";
 
 export const runtime = "nodejs";
@@ -49,6 +50,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   const p = await procedimientoParaAlumno(id, e.estudianteId);
   if (!p) return NextResponse.json({ error: "Ese procedimiento no existe o no está disponible." }, { status: 404 });
+  await registrarUso("PROCEDIMIENTO", p.id, e.estudianteId);
 
   const pregunta = leerPreguntas(p.preguntas)[r.data.pregunta];
   if (!pregunta) return NextResponse.json({ error: "Esa pregunta no existe." }, { status: 404 });

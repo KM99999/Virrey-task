@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { pedir } from "@/lib/docente/cliente";
+import type { UsoContenido } from "@/lib/docente/uso-contenido";
 import { ETIQUETA_ESTADO, etiquetaMotor, type Estado } from "@/lib/docente/curriculo";
 import type { Ficha } from "@/lib/docente/fichas-metodo";
 import type { InformeFicha } from "@/lib/docente/fichas-verificar";
@@ -50,6 +51,8 @@ export interface FichaVista {
   validacion: InformeFicha | Record<string, never>;
   aprobadaEn: string | null;
   nodo: { titulo: string } | null;
+  /** Ronda 6: alumnos que la usaron y tareas que la asignan. Sin uso se elimina; con uso, se archiva. */
+  uso: UsoContenido;
 }
 
 interface Props {
@@ -331,27 +334,33 @@ export function GestorFichas({ temas, fichas, operaciones, puedeEditar }: Props)
     });
   };
 
-  const cambiarEstado = (f: FichaVista, estado: Estado) =>
-    iniciar(async () => {
-      setError(null);
-      const r = await pedir(`/api/docente/fichas-metodo/${f.id}`, { metodo: "PATCH", cuerpo: { estado } });
-      if (r.ok) {
-        setExito("Cambio guardado.");
-        router.refresh();
-      } else setError(r.error);
-    });
-
   const borrar = (f: FichaVista) => {
-    if (!window.confirm("¿Borrar esta ficha?")) return;
+    if (!window.confirm(`¿Eliminar la ficha "${f.titulo}" por completo, con su historial de versiones? Esta acción no se puede deshacer.`)) return;
     iniciar(async () => {
       const r = await pedir(`/api/docente/fichas-metodo/${f.id}`, { metodo: "DELETE" });
       if (r.ok) {
         if (form.id === f.id) nueva();
-        setExito("Ficha borrada.");
+        setExito("Ficha eliminada.");
         router.refresh();
       } else setError(r.error);
     });
   };
+
+  /** Ronda 6: archivar la retira del curso sin perder tareas ni notas; restaurar la devuelve como estaba. */
+  const archivar = (f: FichaVista, accion: "archivar" | "restaurar") => {
+    if (accion === "archivar" && !window.confirm(`¿Archivar "${f.titulo}"? Los alumnos dejan de verla; las tareas y notas se conservan y puedes restaurarla.`)) return;
+    iniciar(async () => {
+      setError(null);
+      const r = await pedir("/api/docente/archivo", { metodo: "POST", cuerpo: { tipo: "ficha", id: f.id, accion } });
+      if (r.ok) {
+        setExito(accion === "archivar" ? "Ficha archivada: ya no aparece en el curso." : "Ficha restaurada.");
+        router.refresh();
+      } else setError(r.error);
+    });
+  };
+  const [verArchivadas, setVerArchivadas] = useState(false);
+  const archivadas = fichas.filter((f) => f.estado === "ARCHIVADO").length;
+  const listadas = fichas.filter((f) => (f.estado === "ARCHIVADO") === verArchivadas);
 
   const generarConIA = () => {
     setError(null);
@@ -767,14 +776,21 @@ export function GestorFichas({ temas, fichas, operaciones, puedeEditar }: Props)
       <Card>
         <CardHeader>
           <CardTitle>Tus fichas</CardTitle>
-          <CardDescription>El banco privado de métodos: lo publicado lo usan los alumnos de tus aulas.</CardDescription>
+          <CardDescription>
+            {verArchivadas ? "Fichas archivadas: no aparecen en el curso, pero conservan sus tareas y notas." : "El banco privado de métodos: lo publicado lo usan los alumnos de tus aulas."}
+          </CardDescription>
+          {(archivadas > 0 || verArchivadas) && (
+            <Button variant="outline" size="sm" className="w-fit" onClick={() => setVerArchivadas((v) => !v)} data-testid="ver-archivadas-fichas">
+              {verArchivadas ? "Ver activas" : `Ver archivadas (${archivadas})`}
+            </Button>
+          )}
         </CardHeader>
         <CardContent>
-          {fichas.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Todavía no hay fichas. Crea una o pide un borrador a la IA.</p>
+          {listadas.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{verArchivadas ? "No hay fichas archivadas." : "Todavía no hay fichas. Crea una o pide un borrador a la IA."}</p>
           ) : (
             <ul className="divide-y" data-testid="lista-fichas">
-              {fichas.map((f) => (
+              {listadas.map((f) => (
                 <li key={f.id} className="flex flex-wrap items-center justify-between gap-3 py-3" data-testid="ficha-fila">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -786,6 +802,8 @@ export function GestorFichas({ temas, fichas, operaciones, puedeEditar }: Props)
                     <p className="text-xs text-muted-foreground">
                       {f.nodo?.titulo ?? "Sin tema"} · versión {f.version}
                       {f.publicadaVersion !== null ? ` · publicada la ${f.publicadaVersion}` : ""} · patrón <code>{f.contenido.patron}</code>
+                      {f.uso.alumnos > 0 ? ` · ${f.uso.alumnos} alumno(s)` : ""}
+                      {f.uso.tareas > 0 ? ` · ${f.uso.tareas} tarea(s)` : ""}
                     </p>
                   </div>
                   {puedeEditar && (
@@ -793,15 +811,23 @@ export function GestorFichas({ temas, fichas, operaciones, puedeEditar }: Props)
                       <Button variant="outline" size="sm" onClick={() => abrir(f)}>
                         Abrir
                       </Button>
-                      {f.estado === "PUBLICADO" && (
-                        <Button variant="ghost" size="sm" onClick={() => cambiarEstado(f, "ARCHIVADO")} disabled={ocupado}>
+                      {f.estado === "ARCHIVADO" ? (
+                        <Button variant="ghost" size="sm" onClick={() => archivar(f, "restaurar")} disabled={ocupado}>
+                          Restaurar
+                        </Button>
+                      ) : (
+                        <Button variant="ghost" size="sm" onClick={() => archivar(f, "archivar")} disabled={ocupado}>
                           Archivar
                         </Button>
                       )}
-                      {f.publicadaVersion === null && (
+                      {f.uso.alumnos === 0 && f.uso.tareas === 0 ? (
                         <Button variant="ghost" size="sm" onClick={() => borrar(f)} disabled={ocupado}>
-                          Borrar
+                          Eliminar
                         </Button>
+                      ) : (
+                        <span className="self-center text-xs text-muted-foreground" title="Tiene actividad de alumnos o tareas: se archiva para no perder el historial de notas.">
+                          Con historial
+                        </span>
                       )}
                     </div>
                   )}

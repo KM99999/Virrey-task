@@ -8,6 +8,7 @@ import { dondeFichasDelAlumno } from "@/lib/docente/fichas-servidor";
 import { revisarRespuesta } from "@/lib/docente/fichas-verificar";
 import { exigirEstudiante } from "@/lib/pizarra/servidor";
 import { permiteIntento } from "@/lib/seguridad/limite-tasa";
+import { registrarUso } from "@/lib/docente/uso-contenido";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,6 +55,8 @@ export async function POST(req: Request, { params }: Contexto) {
       select: { id: true, publicadaVersion: true },
     });
     if (!ficha || ficha.publicadaVersion === null) return NextResponse.json({ error: "El método no existe o no está disponible." }, { status: 404 });
+    // Ronda 6: comprobar con la ficha cuenta como actividad del alumno.
+    await registrarUso("FICHA", ficha.id, e.estudianteId);
     const v = await prisma.fichaMetodoVersion.findUnique({
       where: { fichaId_version: { fichaId: id, version: ficha.publicadaVersion } },
       select: { contenido: true },

@@ -9,6 +9,7 @@ import {
   type TemaProcedimiento,
 } from "@/components/docente/gestor-procedimientos";
 import { prisma } from "@/lib/prisma";
+import { SIN_USO, usoDeProcedimientos } from "@/lib/docente/uso-contenido";
 import { clausulaInstitucional } from "@/lib/docente/api";
 import { autorizacionDeSesion } from "@/lib/docente/bancos";
 import { puedeEditarCurriculo } from "@/lib/rbac";
@@ -47,6 +48,7 @@ export default async function PaginaProcedimientos() {
   ]);
 
   const temasVista: TemaProcedimiento[] = temas;
+  const uso = await usoDeProcedimientos(procedimientos.map((p) => p.id));
   const vista: ProcedimientoVista[] = procedimientos.map((p) => ({
     id: p.id,
     nodoId: p.nodoId,
@@ -64,6 +66,8 @@ export default async function PaginaProcedimientos() {
     revisadoEn: p.revisadoEn ? p.revisadoEn.toISOString() : null,
     nodo: p.nodo ? { titulo: p.nodo.titulo } : null,
     informeVerificacion: (p.informeVerificacion ?? {}) as ProcedimientoVista["informeVerificacion"],
+    uso: uso.get(p.id) ?? SIN_USO,
+    imagenes: p.imagenes,
   }));
 
   return (

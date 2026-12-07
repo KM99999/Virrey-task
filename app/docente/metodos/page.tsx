@@ -5,6 +5,7 @@ import { Cabecera } from "@/components/cabecera";
 import { NavegacionDocente } from "@/components/docente/navegacion";
 import { GestorFichas, type FichaVista, type TemaFicha } from "@/components/docente/gestor-fichas";
 import { prisma } from "@/lib/prisma";
+import { SIN_USO, usoDeFichas } from "@/lib/docente/uso-contenido";
 import { clausulaInstitucional } from "@/lib/docente/api";
 import { autorizacionDeSesion } from "@/lib/docente/bancos";
 import { leerFicha } from "@/lib/docente/fichas-metodo";
@@ -44,6 +45,7 @@ export default async function PaginaMetodos() {
   ]);
 
   const temasVista: TemaFicha[] = temas;
+  const uso = await usoDeFichas(fichas.map((f) => f.id));
   const vista: FichaVista[] = fichas.flatMap((f) => {
     const contenido = leerFicha(f.contenido);
     if (!contenido) return [];
@@ -63,6 +65,7 @@ export default async function PaginaMetodos() {
         validacion: (f.validacion ?? {}) as FichaVista["validacion"],
         aprobadaEn: f.aprobadaEn ? f.aprobadaEn.toISOString() : null,
         nodo: f.nodo ? { titulo: f.nodo.titulo } : null,
+        uso: uso.get(f.id) ?? SIN_USO,
       },
     ];
   });

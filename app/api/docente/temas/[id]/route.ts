@@ -16,6 +16,7 @@ import { normalizarLatex } from "@/lib/matematicas";
 import { camposDeValidacion, pasosJson } from "@/lib/docente/ejercicios";
 import { validarEjercicio } from "@/lib/docente/validador";
 import type { Parametro } from "@/lib/docente/parametros";
+import { motivoParaArchivar, tieneActividad, usoDeTemas } from "@/lib/docente/uso-contenido";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -295,12 +296,11 @@ export async function DELETE(_req: Request, { params }: Contexto) {
       );
     }
 
-    const conHistorial = await prisma.registroProgreso.count({ where: { nodoId: id } });
-    if (conHistorial > 0) {
-      return conflicto(
-        `"${tema.titulo}" ya tiene ${conHistorial} intento(s) de alumnos registrados. Archívalo en lugar de borrarlo: así se retira del temario y el historial se conserva.`,
-      );
-    }
+    // Ronda 6: con CUALQUIER actividad de alumnos (intentos, errores, tutoría)
+    // o tareas que lo usen —el tema o uno de sus ejercicios—, no se elimina: se
+    // archiva. Mismo criterio que muestra la pantalla (`lib/docente/uso-contenido`).
+    const uso = (await usoDeTemas([id])).get(id);
+    if (uso && tieneActividad(uso)) return conflicto(motivoParaArchivar(tema.titulo, uso));
 
     // PMV 3 · HITO 1: el banco privado de OTRO docente no es de quien borra el
     // tema. Sin esta comprobación, borrar un tema destruiría en silencio el

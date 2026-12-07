@@ -6,6 +6,7 @@ import { auth } from "@/auth";
 import { PizarraAlumno } from "@/components/pizarra/pizarra-alumno";
 import { Badge } from "@/components/ui/badge";
 import { procedimientoParaAlumno, vistaParaAlumno } from "@/lib/pizarra/servidor";
+import { registrarUso } from "@/lib/docente/uso-contenido";
 
 export const metadata: Metadata = { title: "Pizarra · MentorIA Math" };
 export const dynamic = "force-dynamic";
@@ -22,6 +23,8 @@ export default async function PaginaPizarra({ params }: { params: Promise<{ id: 
 
   const p = await procedimientoParaAlumno(id, sesion.user.id);
   if (!p) notFound();
+  // Ronda 6: abrir la clase cuenta como actividad (decide si se puede eliminar o sólo archivar).
+  await registrarUso("PROCEDIMIENTO", p.id, sesion.user.id);
   const vista = vistaParaAlumno(p);
 
   return (

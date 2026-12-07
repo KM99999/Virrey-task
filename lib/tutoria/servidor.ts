@@ -32,7 +32,7 @@ export interface Tutor {
   /** El repaso breve que se abre (sólo con `ABRIR_REPASO`); `null` si no hay ninguno publicado. */
   repaso?: { id: string; titulo: string; habilidad?: string | null } | null;
   /** El ejercicio equivalente propuesto; `null` si no hay ninguno disponible. */
-  equivalente?: { id: string; enunciado: string } | null;
+  equivalente?: { id: string; enunciado: string; imagenUrl?: string | null } | null;
   /** Mensaje para el alumno, ya redactado. */
   mensaje: string;
 }
@@ -184,7 +184,7 @@ async function elegirEquivalente(tarea: TareaParaTutor, ejercicio: EjercicioPara
         ),
       ],
     },
-    select: { id: true, enunciado: true, habilidadId: true },
+    select: { id: true, enunciado: true, habilidadId: true, imagenUrl: true },
     take: 50,
   });
   if (candidatos.length === 0) return null;
@@ -193,7 +193,7 @@ async function elegirEquivalente(tarea: TareaParaTutor, ejercicio: EjercicioPara
   const mismaHabilidad = ejercicio.habilidadId ? candidatos.filter((c) => c.habilidadId === ejercicio.habilidadId) : [];
   const pool = mismaHabilidad.length > 0 ? mismaHabilidad : candidatos;
   const elegido = pool[Math.floor(Math.random() * pool.length)];
-  return { id: elegido.id, enunciado: elegido.enunciado };
+  return { id: elegido.id, enunciado: elegido.enunciado, imagenUrl: elegido.imagenUrl };
 }
 
 // ── Las tres operaciones ─────────────────────────────────────────────────────

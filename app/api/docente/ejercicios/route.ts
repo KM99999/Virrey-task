@@ -26,6 +26,7 @@ import {
 } from "@/lib/docente/ejercicios";
 import type { Parametro } from "@/lib/docente/parametros";
 import { validarEjercicio } from "@/lib/docente/validador";
+import { imagenPropia } from "@/lib/imagenes/almacen";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -153,6 +154,9 @@ export async function POST(req: Request) {
     // curso no inferior. Sin él, se hereda (se guarda a null).
     const alcance = resolverAlcancePropio(datos, tema);
     if (!alcance.ok) return conflicto(alcance.error);
+    if (datos.imagenUrl && !imagenPropia(datos.imagenUrl)) {
+      return NextResponse.json({ error: "La imagen del enunciado tiene que subirse desde el editor." }, { status: 400 });
+    }
 
     const informe = validarEjercicio({
       enunciado: datos.enunciado,
@@ -192,6 +196,7 @@ export async function POST(req: Request) {
         parametros: (datos.parametros ?? []) as unknown as Prisma.InputJsonValue,
         respuestaFormula: datos.respuestaFormula ?? null,
         pistas: datos.pistas ?? [],
+        imagenUrl: datos.imagenUrl ?? null,
         pasos: pasosJson(informe.muestras[0]?.enunciado ?? datos.enunciado, motor),
         origen: "DOCENTE",
         ambito,

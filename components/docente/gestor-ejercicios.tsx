@@ -24,6 +24,7 @@ import {
   describirAlcance,
   etiquetaCurso,
 } from "@/lib/curriculo/etapas";
+import { SelectorImagenes } from "@/components/docente/selector-imagenes";
 import { pedir } from "@/lib/docente/cliente";
 import {
   ESTADOS,
@@ -91,6 +92,8 @@ export interface EjercicioVista {
   /** Cuándo lo revisó una persona (borradores de IA). */
   revisadoEn: string | null;
   institucionId?: string | null;
+  /** Ronda 6: la imagen opcional del enunciado. */
+  imagenUrl?: string | null;
 }
 
 export interface ParametroFormulario {
@@ -137,6 +140,7 @@ interface Formulario {
   respuestaFormula: string;
   pistas: string[];
   estado: Estado;
+  imagenUrl: string | null;
 }
 
 const VACIO: Formulario = {
@@ -151,6 +155,7 @@ const VACIO: Formulario = {
   respuestaFormula: "",
   pistas: [],
   estado: "BORRADOR",
+  imagenUrl: null,
 };
 
 export function GestorEjercicios({ temas, ejercicios, puedeEditar, rol }: Props) {
@@ -230,6 +235,7 @@ export function GestorEjercicios({ temas, ejercicios, puedeEditar, rol }: Props)
     respuestaFormula: form.plantilla ? form.respuestaFormula.trim() || null : null,
     pistas: form.pistas.map((p) => p.trim()).filter(Boolean),
     estado: form.estado,
+    imagenUrl: form.imagenUrl,
   });
 
   const validar = () => {
@@ -296,6 +302,7 @@ export function GestorEjercicios({ temas, ejercicios, puedeEditar, rol }: Props)
       respuestaFormula: e.respuestaFormula ?? "",
       pistas: e.pistas ?? [],
       estado: e.estado,
+      imagenUrl: e.imagenUrl ?? null,
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -539,6 +546,20 @@ export function GestorEjercicios({ temas, ejercicios, puedeEditar, rol }: Props)
                 </div>
               )}
             </div>
+
+            {puedeEditar && (
+              <div className="sm:col-span-2">
+                <SelectorImagenes
+                  id="ej-imagen"
+                  etiqueta="Imagen del enunciado (opcional)"
+                  ayuda="Un gráfico o figura que el alumno observa para responder: aparece dentro del enunciado, encima de su respuesta."
+                  valor={form.imagenUrl ? [form.imagenUrl] : []}
+                  max={1}
+                  onChange={(urls) => cambiar({ imagenUrl: urls[0] ?? null })}
+                  disabled={ocupado}
+                />
+              </div>
+            )}
 
             <label className="flex items-center gap-2 text-sm sm:col-span-2">
               <input

@@ -79,6 +79,7 @@ export default async function PaginaEjercicios() {
     // dejar que cada punto de la interfaz adivine si es lista, objeto o null.
     parametros: Array.isArray(e.parametros) ? (e.parametros as unknown as ParametroFormulario[]) : [],
     pistas: e.pistas,
+    imagenUrl: e.imagenUrl,
     nivel: e.nivel,
     motor: e.motor,
     etapa: e.etapa,

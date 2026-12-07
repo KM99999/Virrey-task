@@ -238,6 +238,11 @@ export const ejercicioSchema = z.object({
   respuestaFormula: textoCorto(200).optional().nullable(),
   pistas: z.array(z.string().trim().min(1).max(240)).max(5).optional(),
   estado: z.enum(ESTADOS).optional(),
+  /**
+   * Ronda 6: 1 imagen opcional dentro del enunciado (un gráfico que el alumno
+   * observa para responder). URL de POST /api/docente/imagenes; `null` la quita.
+   */
+  imagenUrl: z.string().trim().min(1).max(500).optional().nullable(),
 });
 
 export type EntradaEjercicio = z.infer<typeof ejercicioSchema>;

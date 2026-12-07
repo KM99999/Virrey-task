@@ -10,6 +10,7 @@ import {
   type TemaVista,
 } from "@/components/docente/gestor-curriculo";
 import { prisma } from "@/lib/prisma";
+import { SIN_USO, usoDeTemas } from "@/lib/docente/uso-contenido";
 import { SELECCION_TEMA } from "@/lib/docente/temas";
 import type { Estado } from "@/lib/docente/curriculo";
 
@@ -45,6 +46,9 @@ export default async function PaginaTemasAdmin() {
     }),
   ]);
 
+  // Ronda 6: con actividad de alumnos o tareas, la pantalla ofrece «Archivar» en vez de «Eliminar».
+  const uso = await usoDeTemas(temas.map((t) => t.id));
+
   const materiasVista: MateriaVista[] = materias.map((m) => ({
     id: m.id,
     codigo: m.codigo,
@@ -76,6 +80,7 @@ export default async function PaginaTemasAdmin() {
     reglas: t._count.reglas,
     ejercicios: t._count.ejercicios,
     hijos: t._count.hijos,
+    uso: uso.get(t.id) ?? SIN_USO,
   }));
 
   return (

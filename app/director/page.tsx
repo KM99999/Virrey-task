@@ -84,6 +84,9 @@ export default async function PaginaDirector() {
             <Button asChild variant="outline" size="sm">
               <a href="/api/director/exportar/excel">Descargar Excel</a>
             </Button>
+            <Button asChild variant="outline" size="sm">
+              <a href="/api/director/exportar/libreta" data-testid="libretas-colegio">Libretas (PDF)</a>
+            </Button>
           </div>
         </div>
 
@@ -170,6 +173,7 @@ export default async function PaginaDirector() {
                       <th className="py-2 pr-4 font-medium">Tareas</th>
                       <th className="py-2 pr-4 font-medium">Entregas</th>
                       <th className="py-2 pr-4 font-medium">Rendimiento</th>
+                      <th className="py-2 pr-4 font-medium">Libreta</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -201,6 +205,15 @@ export default async function PaginaDirector() {
                               {a.tasaAciertos}%
                             </Badge>
                           )}
+                        </td>
+                        <td className="py-2.5 pr-4">
+                          <a
+                            href={`/api/director/exportar/libreta?aulaId=${a.id}`}
+                            className="text-primary underline-offset-4 hover:underline"
+                            data-testid="libreta-aula"
+                          >
+                            PDF
+                          </a>
                         </td>
                       </tr>
                     ))}

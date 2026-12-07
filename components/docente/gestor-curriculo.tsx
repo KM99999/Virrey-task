@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { pedir } from "@/lib/docente/cliente";
+import type { UsoContenido } from "@/lib/docente/uso-contenido";
 import { ETAPAS, describirAlcance } from "@/lib/curriculo/etapas";
 import {
   ESTADOS,
@@ -79,6 +80,8 @@ export interface TemaVista {
   reglas: number;
   ejercicios: number;
   hijos: number;
+  /** Ronda 6: actividad de alumnos y tareas. Sin ella se puede eliminar; con ella, sólo archivar. */
+  uso: UsoContenido;
 }
 
 interface Props {
@@ -106,7 +109,8 @@ export function GestorCurriculo({ materias, temas, puedeEditar }: Props) {
     const texto = busqueda.trim().toLowerCase();
     return temas.filter((t) => {
       if (filtroMateria && t.materiaId !== filtroMateria) return false;
-      if (filtroEstado && t.estado !== filtroEstado) return false;
+      // Sin filtro de estado, lo archivado no se mezcla con el trabajo vivo: se ve eligiendo «Archivado».
+      if (filtroEstado ? t.estado !== filtroEstado : t.estado === "ARCHIVADO") return false;
       if (filtroMotor === "SIN_MOTOR" && t.motor) return false;
       if (filtroMotor && filtroMotor !== "SIN_MOTOR" && t.motor !== filtroMotor) return false;
       if (filtroEtapa === "SIN_ETAPA" && t.etapa) return false;
@@ -159,12 +163,32 @@ export function GestorCurriculo({ materias, temas, puedeEditar }: Props) {
   const borrarTema = (tema: TemaVista) => {
     // Confirmación nativa: es un panel de administración, no una pantalla de
     // alumno, y el diálogo del navegador es inequívoco y accesible sin esfuerzo.
-    if (!window.confirm(`¿Borrar el tema "${tema.titulo}"? Esta acción no se puede deshacer.`)) {
+    if (!window.confirm(`¿Eliminar el tema "${tema.titulo}" por completo, con sus ejercicios? Esta acción no se puede deshacer.`)) {
       return;
     }
     ejecutar(
       () => pedir(`/api/docente/temas/${tema.id}`, { metodo: "DELETE" }),
-      `Tema "${tema.titulo}" borrado.`,
+      `Tema "${tema.titulo}" eliminado.`,
+    );
+  };
+
+  /**
+   * Ronda 6: archivar retira el tema —con sus subtemas, procedimientos y
+   * fichas— del curso, sin tocar intentos, tareas ni notas. Restaurar lo
+   * devuelve al estado que tenía.
+   */
+  const archivarTema = (tema: TemaVista, accion: "archivar" | "restaurar") => {
+    if (
+      accion === "archivar" &&
+      !window.confirm(
+        `¿Archivar "${tema.titulo}"? Deja de aparecer en el curso (también sus subtemas, procedimientos y fichas). El historial de notas se conserva y puedes restaurarlo cuando quieras.`,
+      )
+    ) {
+      return;
+    }
+    ejecutar(
+      () => pedir("/api/docente/archivo", { metodo: "POST", cuerpo: { tipo: "tema", id: tema.id, accion } }),
+      accion === "archivar" ? `"${tema.titulo}" archivado: ya no aparece en el curso.` : `"${tema.titulo}" restaurado.`,
     );
   };
 
@@ -367,7 +391,7 @@ export function GestorCurriculo({ materias, temas, puedeEditar }: Props) {
               ))}
             </Select>
             <Select value={filtroEstado} onChange={(e) => setFiltroEstado(e.target.value)}>
-              <option value="">Cualquier estado</option>
+              <option value="">Activos</option>
               {ESTADOS.map((e) => (
                 <option key={e} value={e}>
                   {ETIQUETA_ESTADO[e]}
@@ -471,9 +495,16 @@ export function GestorCurriculo({ materias, temas, puedeEditar }: Props) {
                         {nodo.reglas} regla{nodo.reglas === 1 ? "" : "s"} · {nodo.ejercicios} ej.
                       </td>
                       <td className="py-3">
-                        <Badge variant={nodo.estado === "PUBLICADO" ? "exito" : "neutro"}>
+                        <Badge variant={nodo.estado === "PUBLICADO" ? "exito" : nodo.estado === "ARCHIVADO" ? "contorno" : "neutro"}>
                           {ETIQUETA_ESTADO[nodo.estado]}
                         </Badge>
+                        {(nodo.uso.alumnos > 0 || nodo.uso.tareas > 0) && (
+                          <div className="mt-1 text-xs text-muted-foreground" data-testid="uso-tema">
+                            {nodo.uso.alumnos > 0 && `${nodo.uso.alumnos} alumno(s)`}
+                            {nodo.uso.alumnos > 0 && nodo.uso.tareas > 0 && " · "}
+                            {nodo.uso.tareas > 0 && `${nodo.uso.tareas} tarea(s)`}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3">
                         {puedeEditar && (
@@ -481,33 +512,54 @@ export function GestorCurriculo({ materias, temas, puedeEditar }: Props) {
                             <Button asChild variant="ghost" size="sm">
                               <Link href={`/docente/crear-tema?id=${nodo.id}`}>Editar</Link>
                             </Button>
-                            {nodo.estado !== "PUBLICADO" ? (
+                            {nodo.estado === "ARCHIVADO" ? (
                               <Button
                                 variant="ghost"
                                 size="sm"
                                 disabled={pendiente}
-                                onClick={() => cambiarEstado(nodo, "PUBLICADO")}
+                                onClick={() => archivarTema(nodo, "restaurar")}
                               >
-                                Publicar
+                                Restaurar
                               </Button>
                             ) : (
+                              <>
+                                {nodo.estado !== "PUBLICADO" && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={pendiente}
+                                    onClick={() => cambiarEstado(nodo, "PUBLICADO")}
+                                  >
+                                    Publicar
+                                  </Button>
+                                )}
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={pendiente}
+                                  onClick={() => archivarTema(nodo, "archivar")}
+                                >
+                                  Archivar
+                                </Button>
+                              </>
+                            )}
+                            {nodo.uso.alumnos === 0 && nodo.uso.tareas === 0 ? (
                               <Button
                                 variant="ghost"
                                 size="sm"
                                 disabled={pendiente}
-                                onClick={() => cambiarEstado(nodo, "ARCHIVADO")}
+                                onClick={() => borrarTema(nodo)}
                               >
-                                Archivar
+                                Eliminar
                               </Button>
+                            ) : (
+                              <span
+                                className="self-center px-2 text-xs text-muted-foreground"
+                                title="Tiene actividad de alumnos o tareas: se archiva para no perder el historial de notas."
+                              >
+                                Con historial
+                              </span>
                             )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={pendiente}
-                              onClick={() => borrarTema(nodo)}
-                            >
-                              Borrar
-                            </Button>
                           </div>
                         )}
                       </td>

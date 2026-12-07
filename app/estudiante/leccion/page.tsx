@@ -142,7 +142,7 @@ export default async function PaginaLeccion({
       const congelados = await prisma.tareaEjercicio.findMany({
         where: { tareaId: tarea.id },
         orderBy: { orden: "asc" },
-        select: { ejercicioId: true, enunciado: true },
+        select: { ejercicioId: true, enunciado: true, imagenUrl: true },
       });
       const niveles = await prisma.ejercicio.findMany({
         where: { id: { in: tarea.ejercicioIds } },
@@ -151,7 +151,7 @@ export default async function PaginaLeccion({
       const nivelPorId = new Map(niveles.map((e) => [e.id, e.nivel]));
       const ordenados = congelados.flatMap((c) =>
         c.ejercicioId
-          ? [{ id: c.ejercicioId, enunciado: c.enunciado, nivel: nivelPorId.get(c.ejercicioId) ?? tarea.dificultad ?? "BASICO" }]
+          ? [{ id: c.ejercicioId, enunciado: c.enunciado, imagenUrl: c.imagenUrl, nivel: nivelPorId.get(c.ejercicioId) ?? tarea.dificultad ?? "BASICO" }]
           : [],
       );
 

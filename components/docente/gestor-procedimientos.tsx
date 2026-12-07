@@ -12,7 +12,9 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { planoALatex } from "@/lib/matematicas";
+import { SelectorImagenes } from "@/components/docente/selector-imagenes";
 import { pedir } from "@/lib/docente/cliente";
+import type { UsoContenido } from "@/lib/docente/uso-contenido";
 import { ETIQUETA_ESTADO, NIVELES, ETIQUETA_NIVEL_CURRICULO, etiquetaMotor, type Estado, type Nivel } from "@/lib/docente/curriculo";
 import { ETIQUETA_TIPO, TIPOS_PASO, TIPOS_PROCEDIMIENTO } from "@/lib/docente/procedimientos";
 import type { InformeVerificacion } from "@/lib/docente/verificar-pasos";
@@ -64,6 +66,10 @@ export interface ProcedimientoVista {
   revisadoEn: string | null;
   nodo: { titulo: string } | null;
   informeVerificacion: InformeVerificacion | Record<string, never>;
+  /** Ronda 6: alumnos que ya lo usaron. Sin uso se puede eliminar; con uso, sólo archivar. */
+  uso: UsoContenido;
+  /** Ronda 6: hasta 2 imágenes de apoyo junto a la pizarra. */
+  imagenes: string[];
 }
 
 export interface SoporteVista {
@@ -90,6 +96,7 @@ interface Formulario {
   preguntas: PreguntaVista[];
   pistas: string[];
   origen: string;
+  imagenes: string[];
 }
 
 const PASO_VACIO: PasoVista = { explica: "", escribe: "", tipo: "transformacion" };
@@ -104,6 +111,7 @@ const nuevoFormulario = (nodoId: string): Formulario => ({
   preguntas: [],
   pistas: [],
   origen: "DOCENTE",
+  imagenes: [],
 });
 
 const COLOR_ESTADO: Record<string, string> = {
@@ -126,6 +134,9 @@ export function GestorProcedimientos({ temas, procedimientos, soporte, puedeEdit
   const [informe, setInforme] = useState<InformeVerificacion | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
+  const [verArchivados, setVerArchivados] = useState(false);
+  const archivados = procedimientos.filter((p) => p.estado === "ARCHIVADO").length;
+  const listados = procedimientos.filter((p) => (p.estado === "ARCHIVADO") === verArchivados);
 
   // Agente de IA
   const [iaTitulo, setIaTitulo] = useState("");
@@ -168,6 +179,7 @@ export function GestorProcedimientos({ temas, procedimientos, soporte, puedeEdit
     })),
     preguntas: form.preguntas.filter((q) => q.enunciado.trim()),
     pistas: form.pistas.map((p) => p.trim()).filter(Boolean),
+    imagenes: form.imagenes,
   });
 
   const probar = () => {
@@ -221,11 +233,25 @@ export function GestorProcedimientos({ temas, procedimientos, soporte, puedeEdit
     });
 
   const borrar = (p: ProcedimientoVista) => {
-    if (!window.confirm("¿Borrar este procedimiento?")) return;
+    if (!window.confirm(`¿Eliminar "${p.titulo}" por completo? Esta acción no se puede deshacer.`)) return;
     iniciar(async () => {
       const r = await pedir(`/api/docente/procedimientos/${p.id}`, { metodo: "DELETE" });
       if (r.ok) {
-        setExito("Procedimiento borrado.");
+        setExito("Procedimiento eliminado.");
+        router.refresh();
+      } else setError(r.error);
+    });
+  };
+
+  /** Ronda 6: archivar lo retira de la pizarra de los alumnos sin perder su historial; restaurar lo devuelve como estaba. */
+  const archivar = (p: ProcedimientoVista, accion: "archivar" | "restaurar") => {
+    if (accion === "archivar" && !window.confirm(`¿Archivar "${p.titulo}"? Los alumnos dejan de verlo; el historial se conserva y puedes restaurarlo.`)) return;
+    iniciar(async () => {
+      setError(null);
+      setExito(null);
+      const r = await pedir("/api/docente/archivo", { metodo: "POST", cuerpo: { tipo: "procedimiento", id: p.id, accion } });
+      if (r.ok) {
+        setExito(accion === "archivar" ? "Archivado: ya no aparece en el curso." : "Restaurado.");
         router.refresh();
       } else setError(r.error);
     });
@@ -246,6 +272,7 @@ export function GestorProcedimientos({ temas, procedimientos, soporte, puedeEdit
       preguntas: p.preguntas,
       pistas: p.pistas,
       origen: p.origen,
+      imagenes: p.imagenes ?? [],
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -404,6 +431,15 @@ export function GestorProcedimientos({ temas, procedimientos, soporte, puedeEdit
                   <Input id="pr-ejemplo" className="font-mono" value={form.ejemplo} onChange={(e) => cambiar({ ejemplo: e.target.value })} placeholder="1/2 + 1/3" />
                   {form.ejemplo.trim() && <Math expresion={planoALatex(form.ejemplo)} display />}
                 </div>
+                <SelectorImagenes
+                  id="pr-imagenes"
+                  etiqueta="Imágenes de apoyo (opcional, hasta 2)"
+                  ayuda="Un gráfico, una figura o una foto que el alumno verá junto a la explicación de la pizarra 3D. Revísalas aquí antes de publicar."
+                  valor={form.imagenes}
+                  max={2}
+                  onChange={(imagenes) => cambiar({ imagenes })}
+                  disabled={ocupado}
+                />
 
                 <div className="space-y-3">
                   <Label>Pasos</Label>
@@ -567,11 +603,20 @@ export function GestorProcedimientos({ temas, procedimientos, soporte, puedeEdit
         <CardHeader>
           <CardTitle>Mis procedimientos</CardTitle>
           <CardDescription>
-            {procedimientos.length === 0 ? "Todavía no has creado ninguno." : `${procedimientos.length} procedimiento(s).`}
+            {procedimientos.length === 0
+              ? "Todavía no has creado ninguno."
+              : verArchivados
+                ? `${listados.length} procedimiento(s) archivado(s).`
+                : `${listados.length} procedimiento(s).`}
           </CardDescription>
+          {(archivados > 0 || verArchivados) && (
+            <Button variant="outline" size="sm" className="w-fit" onClick={() => setVerArchivados((v) => !v)} data-testid="ver-archivados-procedimientos">
+              {verArchivados ? "Ver activos" : `Ver archivados (${archivados})`}
+            </Button>
+          )}
         </CardHeader>
         <CardContent>
-          {procedimientos.length > 0 && (
+          {listados.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -585,7 +630,7 @@ export function GestorProcedimientos({ temas, procedimientos, soporte, puedeEdit
                   </tr>
                 </thead>
                 <tbody>
-                  {procedimientos.map((p) => (
+                  {listados.map((p) => (
                     <tr key={p.id} className="border-b align-top last:border-0">
                       <td className="py-3">
                         <div className="font-medium">{p.titulo}</div>
@@ -598,7 +643,8 @@ export function GestorProcedimientos({ temas, procedimientos, soporte, puedeEdit
                       <td className="py-3">{p.pasos.length}</td>
                       <td className="py-3">{p.verificado ? <Badge variant="exito">Verificado</Badge> : <Badge variant="aviso">Sin verificar</Badge>}</td>
                       <td className="py-3">
-                        <Badge variant={p.estado === "PUBLICADO" ? "exito" : "neutro"}>{ETIQUETA_ESTADO[p.estado]}</Badge>
+                        <Badge variant={p.estado === "PUBLICADO" ? "exito" : p.estado === "ARCHIVADO" ? "contorno" : "neutro"}>{ETIQUETA_ESTADO[p.estado]}</Badge>
+                        {p.uso.alumnos > 0 && <div className="mt-1 text-xs text-muted-foreground">{p.uso.alumnos} alumno(s)</div>}
                       </td>
                       <td className="py-3">
                         {puedeEditar && (
@@ -607,10 +653,23 @@ export function GestorProcedimientos({ temas, procedimientos, soporte, puedeEdit
                               <a href={`/docente/procedimientos/${p.id}/previa`}>Vista previa</a>
                             </Button>
                             <Button variant="ghost" size="sm" onClick={() => editar(p)}>Editar</Button>
-                            <Button variant="ghost" size="sm" disabled={ocupado} onClick={() => cambiarEstado(p, p.estado === "PUBLICADO" ? "ARCHIVADO" : "PUBLICADO")}>
-                              {p.estado === "PUBLICADO" ? "Archivar" : p.origen === "IA" && !p.revisadoEn ? "Revisar y publicar" : "Publicar"}
-                            </Button>
-                            <Button variant="ghost" size="sm" disabled={ocupado} onClick={() => borrar(p)}>Borrar</Button>
+                            {p.estado === "ARCHIVADO" ? (
+                              <Button variant="ghost" size="sm" disabled={ocupado} onClick={() => archivar(p, "restaurar")}>Restaurar</Button>
+                            ) : (
+                              <>
+                                {p.estado !== "PUBLICADO" && (
+                                  <Button variant="ghost" size="sm" disabled={ocupado} onClick={() => cambiarEstado(p, "PUBLICADO")}>
+                                    {p.origen === "IA" && !p.revisadoEn ? "Revisar y publicar" : "Publicar"}
+                                  </Button>
+                                )}
+                                <Button variant="ghost" size="sm" disabled={ocupado} onClick={() => archivar(p, "archivar")}>Archivar</Button>
+                              </>
+                            )}
+                            {p.uso.alumnos === 0 && p.uso.tareas === 0 ? (
+                              <Button variant="ghost" size="sm" disabled={ocupado} onClick={() => borrar(p)}>Eliminar</Button>
+                            ) : (
+                              <span className="self-center px-2 text-xs text-muted-foreground" title="Ya lo usaron alumnos: se archiva para no perder el historial.">Con historial</span>
+                            )}
                           </div>
                         )}
                       </td>

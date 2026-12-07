@@ -22,6 +22,8 @@ import {
   dondeProcedimientosVisibles,
 } from "@/lib/docente/procedimientos-servidor";
 import { verificarPasos } from "@/lib/docente/verificar-pasos";
+import { motivoParaArchivar, tieneActividad, usoDeProcedimientos } from "@/lib/docente/uso-contenido";
+import { borrarSiHuerfanas, imagenPropia } from "@/lib/imagenes/almacen";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,6 +65,10 @@ export async function PATCH(req: Request, { params }: Contexto) {
     const actual = await prisma.procedimiento.findUnique({ where: { id } });
     // 404, no 403: el procedimiento privado de otro docente no existe para ti.
     if (!actual || !puedeEscribirEjercicio(quien, actual)) return noEncontrado("El procedimiento");
+    // Ronda 6: sólo imágenes subidas aquí; las que ya tenía se aceptan siempre.
+    if ((datos.imagenes ?? []).some((u) => !actual.imagenes.includes(u) && !imagenPropia(u))) {
+      return NextResponse.json({ error: "Las imágenes de apoyo tienen que subirse desde el editor." }, { status: 400 });
+    }
 
     // El tema (y con él el motor) puede cambiar; se vuelve a leer y a comprobar.
     let motor = actual.motor;
@@ -95,7 +101,10 @@ export async function PATCH(req: Request, { params }: Contexto) {
 
     const estadoNuevo = datos.estado ?? actual.estado;
     const publica = estadoNuevo === "PUBLICADO" && actual.estado !== "PUBLICADO";
-    if (estadoNuevo === "PUBLICADO") {
+    // Ronda 6: cambiar SÓLO las imágenes de apoyo no toca la matemática, así que
+    // no vuelve a pedir la confirmación de publicar sin verificar.
+    const soloImagenes = Object.keys(datos).every((k) => k === "imagenes");
+    if (estadoNuevo === "PUBLICADO" && !soloImagenes) {
       if (!informe.valido) {
         return NextResponse.json(
           { error: informe.errores[0] ?? "El procedimiento tiene errores y no se puede publicar.", informe },
@@ -135,6 +144,7 @@ export async function PATCH(req: Request, { params }: Contexto) {
         ...(datos.preguntas !== undefined ? { preguntas: datos.preguntas as unknown as Prisma.InputJsonValue } : {}),
         ...(datos.pistas !== undefined ? { pistas: datos.pistas } : {}),
         ...(datos.repasoId !== undefined ? { repasoId: datos.repasoId } : {}),
+        ...(datos.imagenes !== undefined ? { imagenes: [...new Set(datos.imagenes)] } : {}),
         estado: estadoNuevo,
         ...campos,
         ...(publica && actual.origen === "IA"
@@ -156,6 +166,9 @@ export async function PATCH(req: Request, { params }: Contexto) {
       });
     }
 
+    // Las imágenes que se quitaron o reemplazaron salen del almacén (si nadie más las usa).
+    if (datos.imagenes !== undefined) await borrarSiHuerfanas(actual.imagenes.filter((u) => !datos.imagenes!.includes(u)));
+
     return NextResponse.json({ procedimiento: actualizado, informe });
   } catch (e) {
     return fallo(e, "docente/procedimientos:editar");
@@ -169,12 +182,17 @@ export async function DELETE(_req: Request, { params }: Contexto) {
   try {
     const p = await prisma.procedimiento.findUnique({
       where: { id },
-      select: { id: true, ambito: true, autorId: true, institucionId: true },
+      select: { id: true, titulo: true, ambito: true, autorId: true, institucionId: true, imagenes: true },
     });
     if (!p || !puedeLeerEjercicio(permiso.quien, p) || !puedeEscribirEjercicio(permiso.quien, p)) {
       return noEncontrado("El procedimiento");
     }
+    // Ronda 6: si algún alumno ya lo abrió, lo respondió o el tutor se lo
+    // mostró de repaso, no se elimina: se archiva.
+    const uso = (await usoDeProcedimientos([id])).get(id);
+    if (uso && tieneActividad(uso)) return conflicto(motivoParaArchivar(p.titulo, uso));
     await prisma.procedimiento.delete({ where: { id } });
+    await borrarSiHuerfanas(p.imagenes);
     return NextResponse.json({ borrado: true });
   } catch (e) {
     return fallo(e, "docente/procedimientos:borrar");
