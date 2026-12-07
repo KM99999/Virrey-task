@@ -1,3 +1,4 @@
+import type { Rol } from "@prisma/client";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -6,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ETIQUETA_ROL, INICIO_POR_ROL } from "@/lib/rbac";
-import { MANUAL, TUTORIALES, recomendadoPara, rutaPoster, rutaSubtitulos, rutaVideo, type Tutorial } from "@/lib/ayuda/tutoriales";
+import { MANUAL, recomendadoPara, rutaPoster, rutaSubtitulos, rutaVideo, tutorialesPara, type Tutorial } from "@/lib/ayuda/tutoriales";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Ayuda y tutoriales · MentorIA Math" };
@@ -61,16 +62,25 @@ function TarjetaVideo({ t, recomendado }: { t: Tutorial; recomendado: boolean })
   );
 }
 
+/** Cómo se presenta la lista según los videos que ve cada uno. */
+function presentacion(rol: Rol | null): string {
+  if (rol === "SUPERADMIN") return "En orden, del 1 al 6: el recorrido completo del administrador, la dirección, los docentes y los estudiantes.";
+  if (rol === "ESTUDIANTE" || rol === null) return "Los videos para estudiantes, en orden: desde crear tu cuenta hasta estudiar, practicar y resolver tus tareas.";
+  return "En orden: el recorrido de la dirección, los docentes y los estudiantes.";
+}
+
 /**
- * /ayuda — la capacitación incrustada en la plataforma: los seis videotutoriales
- * (con subtítulos) y el manual de usuario en PDF y Word. Los seis van siempre en
- * orden, del 1 al 6, porque siguen un mismo caso práctico; a cada usuario se le
- * destacan los de su rol con un borde azul y la etiqueta «Recomendado para tu rol».
+ * /ayuda — la capacitación incrustada en la plataforma: los videotutoriales
+ * (con subtítulos) y el manual de usuario en PDF y Word. Cada rol ve sólo los
+ * videos que le corresponden (tutorialesPara), siempre en orden porque siguen
+ * un mismo caso práctico; los de su propio rol van con un borde azul y la
+ * etiqueta «Recomendado para tu rol».
  */
 export default async function PaginaAyuda() {
   const sesion = await auth();
   const rol = sesion?.user?.rol ?? null;
-  const hayRecomendados = TUTORIALES.some((t) => recomendadoPara(t, rol));
+  const tutoriales = tutorialesPara(rol);
+  const hayRecomendados = tutoriales.some((t) => recomendadoPara(t, rol));
 
   return (
     <div className="space-y-8">
@@ -103,7 +113,7 @@ export default async function PaginaAyuda() {
         <div className="space-y-1">
           <h2 className="text-xl font-semibold">Videotutoriales</h2>
           <p className="text-sm text-muted-foreground">
-            En orden, del 1 al 6: el recorrido completo del administrador, la dirección, los docentes y los estudiantes.
+            {presentacion(rol)}
             {rol && hayRecomendados && (
               <>
                 {" "}
@@ -113,7 +123,7 @@ export default async function PaginaAyuda() {
           </p>
         </div>
         <div className="grid gap-6 md:grid-cols-2">
-          {TUTORIALES.map((t) => (
+          {tutoriales.map((t) => (
             <TarjetaVideo key={t.clave} t={t} recomendado={recomendadoPara(t, rol)} />
           ))}
         </div>

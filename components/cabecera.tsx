@@ -46,12 +46,16 @@ export async function Cabecera() {
 
         <div className="flex items-center gap-4">
           {rol === "SUPERADMIN" && <VolverAdmin />}
-          <Link href="/ayuda" className="text-sm font-medium text-muted-foreground hover:text-foreground" data-testid="enlace-ayuda">
-            Ayuda
-          </Link>
-          <div className="text-right text-sm leading-tight">
-            <p className="font-medium">{name}</p>
-            <p className="text-muted-foreground">{ETIQUETA_ROL[rol]}</p>
+          {/* «Ayuda» va a la altura del nombre (misma línea base), no centrado
+              entre el nombre y el rol; «Salir» sí queda centrado con el bloque. */}
+          <div className="flex items-baseline gap-4">
+            <Link href="/ayuda" className="text-sm font-medium text-muted-foreground hover:text-foreground" data-testid="enlace-ayuda">
+              Ayuda
+            </Link>
+            <div className="text-right text-sm leading-tight" data-testid="usuario-cabecera">
+              <p className="font-medium">{name}</p>
+              <p className="text-muted-foreground">{ETIQUETA_ROL[rol]}</p>
+            </div>
           </div>
           <form
             action={async () => {
