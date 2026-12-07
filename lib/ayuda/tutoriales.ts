@@ -12,7 +12,7 @@ export interface Tutorial {
   clave: string;
   titulo: string;
   descripcion: string;
-  /** Quién lo necesita: en /ayuda se le destaca a ese rol («Recomendado para tu rol»). */
+  /** De qué rol es el video: decide quién lo ve en /ayuda y a quién se le destaca. */
   rol: Rol;
   /** Duración aproximada, para mostrarla en la tarjeta. */
   duracion: string;
@@ -93,12 +93,36 @@ export const rutaSubtitulos = (t: Tutorial) => `/tutoriales/${t.clave}.vtt?v=${V
 export const rutaPoster = (t: Tutorial) => `/tutoriales/${t.clave}.jpg?v=${VERSION_MEDIOS}`;
 
 /**
- * Los seis vídeos van siempre en orden, del 1 al 6 (siguen un mismo caso
- * práctico); a cada usuario se le destacan los de su rol. Al gestor académico
- * se le destaca el del administrador: es el que enseña a crear aulas, cuentas
- * y matrículas, que es justo su trabajo.
+ * QUÉ VIDEOS VE CADA ROL en /ayuda (regla del colegio, 07/12/2026):
+ *  - Administrador: todos.
+ *  - Director, docente y gestor académico: los de director, docente y alumnos
+ *    (no el del administrador).
+ *  - Alumnos: sólo los de alumnos.
+ * Sin sesión (el enlace «Mira los tutoriales» del inicio de sesión, que usan
+ * sobre todo los alumnos nuevos) se ven también sólo los de alumnos.
+ */
+const DIRECCION_Y_AULA: readonly Rol[] = ["DIRECTOR", "DOCENTE", "ESTUDIANTE"];
+const VIDEOS_QUE_VE: Record<Rol, readonly Rol[]> = {
+  SUPERADMIN: ["SUPERADMIN", "DIRECTOR", "DOCENTE", "ESTUDIANTE"],
+  DIRECTOR: DIRECCION_Y_AULA,
+  DOCENTE: DIRECCION_Y_AULA,
+  GESTOR: DIRECCION_Y_AULA,
+  ESTUDIANTE: ["ESTUDIANTE"],
+};
+const SIN_SESION: readonly Rol[] = ["ESTUDIANTE"];
+
+/** Los videos que le corresponden a quien mira, siempre en orden (siguen un mismo caso práctico). */
+export function tutorialesPara(rol: Rol | null): Tutorial[] {
+  const visibles = rol ? VIDEOS_QUE_VE[rol] : SIN_SESION;
+  return TUTORIALES.filter((t) => visibles.includes(t.rol));
+}
+
+/**
+ * A cada usuario se le destacan los de su rol. El gestor académico no tiene
+ * video propio ni ve el del administrador: se le destaca el del director, que
+ * es el más cercano a su trabajo de gestión del colegio.
  */
 export function recomendadoPara(t: Tutorial, rol: Rol | null): boolean {
-  if (rol === "GESTOR") return t.rol === "SUPERADMIN";
+  if (rol === "GESTOR") return t.rol === "DIRECTOR";
   return rol !== null && t.rol === rol;
 }

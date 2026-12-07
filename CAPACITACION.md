@@ -1,6 +1,17 @@
 # Capacitación: videotutoriales y manual de usuario
 
-La capacitación está **incrustada en la plataforma**, en **/ayuda** (enlace «Ayuda» en la cabecera de todos los roles y «Mira los tutoriales» en el inicio de sesión). Los seis videos van siempre en orden, del 1 al 6 (siguen un mismo caso práctico), y a cada usuario se le destacan los de su rol con un borde azul y la etiqueta «Recomendado para tu rol».
+La capacitación está **incrustada en la plataforma**, en **/ayuda** (enlace «Ayuda» en la cabecera de todos los roles y «Mira los tutoriales» en el inicio de sesión). Cada rol ve sólo los videos que le corresponden, siempre en orden (siguen un mismo caso práctico), y los de su propio rol van destacados con un borde azul y la etiqueta «Recomendado para tu rol»:
+
+| Quién | Ve los videos | Destacados |
+|---|---|---|
+| Administrador | 1 a 6 (todos) | 1 |
+| Director | 2 a 6 (director, docente y alumnos; no el del administrador) | 2 |
+| Docente | 2 a 6 | 3 y 4 |
+| Gestor académico | 2 a 6 | 2 (no tiene video propio; el del director es el más cercano a su trabajo) |
+| Estudiante | 5 y 6 (sólo los de alumnos) | 5 y 6 |
+| Sin sesión (enlace del inicio de sesión) | 5 y 6 | — |
+
+La regla está en `tutorialesPara` y `recomendadoPara`, en `lib/ayuda/tutoriales.ts`. Ocultar una tarjeta no protege el archivo: los videos están en `public/` y el manual (que se descarga desde /ayuda) cubre los cuatro roles.
 
 Todo el recorrido sigue un mismo caso práctico de **Geometría Analítica** (pendiente y ecuación de la recta), con datos ficticios: Colegio Demo Pitágoras, la directora Rosa Méndez, el docente Carlos Rivas y la estudiante Lucía Torres.
 
@@ -28,13 +39,12 @@ Todo el recorrido sigue un mismo caso práctico de **Geometría Analítica** (pe
 `node qa/pmv3-ayuda.mjs` comprueba lo siguiente:
 
 - La página carga por rol y sin sesión.
-- Están los seis videos, con su póster y sus subtítulos, en orden del 1 al 6 y en una sola cuadrícula.
-- Cada tarjeta carga el video, el póster y los subtítulos de su propio número.
-- A cada rol se le destacan los suyos («Recomendado para tu rol»): administrador 1, director 2, docente 3 y 4, estudiante 5 y 6.
+- Cada rol ve sólo sus videos, en orden, según la tabla de arriba (administrador, director, docente, gestor académico, estudiante y sin sesión), con los suyos destacados («Recomendado para tu rol»).
+- Cada tarjeta carga el video, el póster y los subtítulos de su propio número, y los seis archivos de cada tipo se sirven bien.
 - Los subtítulos empiezan apagados (se activan con CC).
 - Los MP4 se sirven por rangos, para poder saltar dentro del video.
 - El manual se descarga.
-- Los enlaces «Ayuda» y «Mira los tutoriales» están en su sitio.
+- Los enlaces «Ayuda» y «Mira los tutoriales» están en su sitio, y en la cabecera «Ayuda» va a la altura del nombre del usuario.
 
 ## Mejora incluida: ortografía en los borradores de IA
 
