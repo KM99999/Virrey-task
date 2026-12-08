@@ -8,6 +8,9 @@
 >
 > **T4 — puente TypeScript↔Python**: el servidor Next.js valida paquetes con
 > `lib/ingesta/servidor.ts` → `validar_paquete.py`; ver [`PUENTE_T4.md`](PUENTE_T4.md).
+>
+> **T5 — esquema de base de datos** (sólo diseño, sin migración aplicada):
+> [`ESQUEMA_BD_T5.md`](ESQUEMA_BD_T5.md) y el borrador en `bd_t5/`.
 
 Paquete Python independiente que verifica, con SymPy, los ejercicios de los
 paquetes curriculares **sin confiar** en las respuestas que traen ni en su campo

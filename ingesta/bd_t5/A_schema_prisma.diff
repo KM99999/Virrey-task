@@ -1,0 +1,128 @@
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -298,6 +298,9 @@
+   actividadContenido ActividadContenido[]
+   logsComoAutor      LogAuditoria[]       @relation("AutorDeLog")
+ 
++  // T5 (propuesta A): paquetes curriculares que importó esta cuenta.
++  paquetesImportados PaqueteCurricular[] @relation("ImportadorDelPaquete")
++
+   @@index([rol])
+   @@index([institucionId])
+   @@map("usuarios")
+@@ -924,11 +927,16 @@
+   errores        RegistroError[]
+   tareas         Tarea[]
+ 
++  /// T5 (propuesta A): paquete v2.2 que CREÓ este tema (null = no importado).
++  paqueteId String?
++  paquete   PaqueteCurricular? @relation(fields: [paqueteId], references: [id], onDelete: Restrict)
++
+   @@index([materiaId, orden])
+   @@index([motor, nivel])
+   @@index([estado, actualizadoEn])
+   @@index([etapa, cursoMin])
+   @@index([institucionId])
++  @@index([paqueteId])
+   @@map("nodos_conocimiento")
+ }
+ 
+@@ -1043,6 +1051,12 @@
+ 
+   sesionesTutoria SesionTutoria[]
+ 
++  /// T5 (propuesta A): paquete v2.2 del que se importó (null = no importado).
++  paqueteId     String?
++  paquete       PaqueteCurricular? @relation(fields: [paqueteId], references: [id], onDelete: Restrict)
++  /// T5 (propuesta A): `capacidad_asociada` del contrato v2.2 (texto exacto CNEB).
++  capacidadCneb String?
++
+   /// UNICIDAD (PMV 3 · HITO 1). Hasta el PMV 2 había aquí un
+   /// `@@unique([motor, nivel, enunciado])` global. Con bancos privados esa
+   /// restricción FILTRARÍA información entre docentes —"ya existe un ejercicio
+@@ -1069,6 +1083,7 @@
+   @@index([etapa, cursoMin])
+   @@index([institucionId])
+   @@index([habilidadId])
++  @@index([paqueteId])
+   @@map("ejercicios")
+ }
+ 
+@@ -1151,9 +1166,16 @@
+   creadoEn      DateTime @default(now())
+   actualizadoEn DateTime @default(now()) @updatedAt
+ 
++  /// T5 (propuesta A): paquete v2.2 del que se importó (null = no importado).
++  paqueteId     String?
++  paquete       PaqueteCurricular? @relation(fields: [paqueteId], references: [id], onDelete: Restrict)
++  /// T5 (propuesta A): `capacidad_asociada` del contrato v2.2 (texto exacto CNEB).
++  capacidadCneb String?
++
+   @@index([nodoId, estado])
+   @@index([ambito, autorId])
+   @@index([institucionId])
++  @@index([paqueteId])
+   @@map("procedimientos")
+ }
+ 
+@@ -1742,3 +1764,60 @@
+ 
+   @@map("imagenes_contenido")
+ }
++
++// ── T5 (propuesta A) — Paquetes curriculares v2.2 ───────────────────────────
++
++/// Resultado de UN intento de importar un paquete v2.2.
++///   · IMPORTADO: la transacción se confirmó; el contenido cuelga de esta fila.
++///   · RECHAZADO: la validación (T1–T3) encontró errores; no se importó nada.
++///   · FALLIDO:   validado, pero la transacción falló y se revirtió entera.
++enum EstadoPaquete {
++  IMPORTADO
++  RECHAZADO
++  FALLIDO
++}
++
++/// Registro de cada paquete curricular v2.2 (uno por intento). Sólo existe
++/// para el CATÁLOGO MAESTRO: el contrato fija `institucion_id = null`.
++/// Las restricciones que Prisma no expresa viven en SQL (ver la migración):
++///   · `paquetes_curriculares_sha256_importado`: sha256 único entre IMPORTADO.
++///   · `paquetes_curriculares_importado_completo`: un IMPORTADO trae su identificación.
++model PaqueteCurricular {
++  id              String          @id @default(cuid())
++  /// SHA-256 de los bytes exactos del archivo (Anexo 3).
++  sha256          String
++  estado          EstadoPaquete
++  /// `metadata_catalogo.codigo_paquete`. NO es único: ver ESQUEMA_BD_T5.md (D2).
++  codigoPaquete   String?
++  /// `metadata_catalogo.version` ("2.2").
++  versionContrato String?
++  marcoCurricular String?
++  /// Identificación CNEB del paquete (`unidad.*`), tal como la validó T3.
++  etapa           EtapaEducativa?
++  /// Grado dentro de la etapa (`grado_minimo` "1.º Grado" → 1).
++  grado           Int?
++  /// Deducido del catálogo CNEB ("Ciclo VI"); el contrato no lo trae.
++  ciclo           String?
++  rama            String?
++  competencia     String?
++  /// Id de la competencia en el catálogo CNEB usado al validar.
++  competenciaId   String?
++  capacidades     String[]        @default([])
++  desempeno       String?
++  /// Conteos (métodos, procedimientos, ejercicios, errores, advertencias…).
++  resumen         Json            @default("{}")
++  /// Informe completo de la validación T1–T3 (hallazgos), sin el paquete.
++  informe         Json            @default("{}")
++
++  importadoPorId String?
++  importadoPor   Usuario? @relation("ImportadorDelPaquete", fields: [importadoPorId], references: [id], onDelete: SetNull)
++  creadoEn       DateTime @default(now())
++
++  temas          NodoConocimiento[]
++  ejercicios     Ejercicio[]
++  procedimientos Procedimiento[]
++
++  @@index([codigoPaquete])
++  @@index([estado, creadoEn])
++  @@map("paquetes_curriculares")
++}
