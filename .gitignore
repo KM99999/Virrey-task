@@ -11,6 +11,21 @@ dist/
 .env
 .env.local
 .env.*.local
+# Cualquier otra variante (.env.dev, .env.production…); sólo la plantilla se sube.
+.env*
+!.env.example
+
+# Material de referencia del cliente (credenciales, conversaciones, PDF de
+# libros con copyright): nunca entra al repositorio.
+docs/
+*.pdf
+!public/**/*.pdf
+
+# Pipeline de ingesta (Python): entorno virtual, cachés y salidas locales.
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
 
 # Next.js
 /.next/
