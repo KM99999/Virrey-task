@@ -30,7 +30,9 @@ def test_item_correcto_sale_con_cero():
         "respuesta_normalizada",
         "combinaciones_verificadas",
         "combinaciones_totales",
+        "codigo",
     }
+    assert resultado["codigo"] is None
 
 
 def test_item_incorrecto_sale_con_uno():
@@ -77,6 +79,42 @@ def test_modo_paquete_sintetico():
     ids = [r["id"] for r in documento["resultados"]]
     assert ids == ["ejercicio:1", "ejercicio:2", "procedimiento:1:ahora_tu"]
     assert documento["resultados"][1]["combinaciones_totales"] == 4
+
+
+def test_modo_paquete_t2_cadenas_y_locuciones():
+    paquete = {
+        "procedimientos": [
+            {
+                "orden": 1,
+                "introduccion_avatar": "Vamos a despejar la incógnita.",
+                "pasos": [
+                    {"orden": 1, "formula_katex": r"3x + 2 = 11 \implies 3x = 9", "locucion_avatar": "Restamos dos."},
+                    {"orden": 2, "formula_katex": r"3x = 9 \implies x = 4", "locucion_avatar": r"Dividimos \frac{9}{3}"},
+                ],
+                "ahora_tu": {"enunciado_katex": "x + 1 = 2", "respuesta_correcta": "1", "pista": "Resta uno."},
+            }
+        ],
+        "metodos": [
+            {
+                "orden": 1,
+                "formula_katex": r"x - a = b \implies x = a + b",
+                "ejemplo_katex": r"x + 2 = 5 \implies x = 5 - 2 = 3",
+                "explicacion_avatar": "Pasamos el término al otro lado.",
+                "locucion_avatar": "Así de fácil.",
+            }
+        ],
+    }
+    codigo, documento, _ = ejecutar(paquete, "--paquete")
+    assert codigo == 1
+    por_id = {r["id"]: r for r in documento["resultados"]}
+    assert len(por_id) == 11
+    assert por_id["procedimiento:1:paso:1:formula_katex"]["ok"]
+    assert por_id["procedimiento:1:paso:2:formula_katex"]["codigo"] == "implicacion_invalida"
+    assert por_id["procedimiento:1:paso:2:locucion_avatar"]["codigo"] == "latex_en_locucion"
+    assert por_id["metodo:1:formula_katex"]["ok"] and por_id["metodo:1:ejemplo_katex"]["ok"]
+    assert documento["resumen"] == {"total": 11, "verificados": 9, "fallidos": 2}
+    # La salida nunca repite el texto de las locuciones.
+    assert "Restamos dos" not in json.dumps(documento, ensure_ascii=False)
 
 
 def test_limite_de_combinaciones_por_argumento():

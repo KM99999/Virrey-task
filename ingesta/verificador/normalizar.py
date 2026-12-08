@@ -43,7 +43,7 @@ from sympy.sets.conditionset import ConditionSet
 from sympy.sets.fancysets import ImageSet
 
 from .base import ErrorLimite, ErrorMatematico, ErrorNoSoportado, ErrorSintaxis, Limites
-from .latex import latex_a_plano
+from .latex import comprobar_sin_huecos, latex_a_plano
 
 # ── Léxico ───────────────────────────────────────────────────────────────────
 
@@ -119,6 +119,8 @@ def _preparar(texto: object, lim: Limites) -> str:
         raise ErrorSintaxis("se esperaba un texto")
     if len(texto) > lim.max_longitud:
         raise ErrorLimite(f"la entrada supera {lim.max_longitud} caracteres")
+    # T2: un hueco `{nombre}` que llega hasta aquí no se sustituyó.
+    comprobar_sin_huecos(texto)
     if "\\" in texto or "$" in texto:
         texto = latex_a_plano(texto, lim)
     for original, plano in _EQUIVALENCIAS_UNICODE.items():
@@ -382,6 +384,51 @@ def analizar_enunciado(texto: object, limites: Limites | None = None) -> sp.Expr
         if ficha.tipo in {"LCOR", "RCOR", "LLLAVE", "RLLAVE", "COMA", "PYC", "UNION", "VACIO", "REALES", "INF", "SEP"}:
             raise ErrorSintaxis("el enunciado contiene símbolos de conjunto o lista")
     return _analizar_fichas(fichas, lim)
+
+
+@dataclass(frozen=True)
+class Proposicion:
+    """Un enunciado de una cadena: `t0 op t1` o una igualdad encadenada
+    `t0 = t1 = t2 …` (todas `=`). Sin relación, `terminos` tiene uno solo."""
+
+    op: str | None
+    terminos: tuple[sp.Expr, ...]
+
+
+def analizar_proposicion(texto: object, limites: Limites | None = None) -> Proposicion:
+    """Como `analizar_enunciado`, pero admite igualdades encadenadas (`x = 14 - 6 = 8`).
+
+    Más de una relación sólo se admite si todas son `=`.
+    """
+    lim = limites or Limites()
+    fichas = tokenizar(_preparar(texto, lim), lim)
+    for ficha in fichas:
+        if ficha.tipo in {"LCOR", "RCOR", "LLLAVE", "RLLAVE", "COMA", "PYC", "UNION", "VACIO", "REALES", "INF", "SEP"}:
+            raise ErrorSintaxis("el enunciado contiene símbolos de conjunto o lista")
+    trozos: list[list[Ficha]] = [[]]
+    operadores: list[str] = []
+    nivel = 0
+    for ficha in fichas:
+        if ficha.tipo in _ABREN:
+            nivel += 1
+        elif ficha.tipo in _CIERRAN:
+            nivel -= 1
+        if ficha.tipo == "REL" and nivel == 0:
+            operadores.append(ficha.valor or "=")
+            trozos.append([])
+            continue
+        trozos[-1].append(ficha)
+    if any(not trozo for trozo in trozos):
+        raise ErrorSintaxis("falta un miembro en la relación")
+    if len(operadores) > 1 and any(op != "=" for op in operadores):
+        raise ErrorNoSoportado("sólo se encadenan igualdades (a = b = c)")
+    terminos = []
+    for trozo in trozos:
+        termino = _analizar_fichas(trozo, lim)
+        if isinstance(termino, Relacion):  # no puede ocurrir: no quedan relaciones
+            raise ErrorSintaxis("relación inesperada")
+        terminos.append(termino)
+    return Proposicion(operadores[0] if operadores else None, tuple(terminos))
 
 
 def analizar_expresion(texto: object, limites: Limites | None = None) -> sp.Expr:

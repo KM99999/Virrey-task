@@ -8,9 +8,12 @@ Uso (desde la carpeta `ingesta/`):
 Entrada:
     · un ítem             {"enunciado": "5x - 10 = 20", "respuesta": "6"}
     · una lista de ítems  {"items": [ {...}, {...} ]}
+    · una cadena          {"tipo": "cadena", "formula": "3x = 12 \\implies x = 4"}
+    · una locución        {"tipo": "locucion", "texto": "...", "huecos": ["a"]}
     · con --paquete       un paquete curricular v2.2 (se verifican sus
-                          ejercicios y los «ahora_tu» de sus procedimientos;
-                          NO se valida el resto del contrato: eso es la T3)
+                          ejercicios, los «ahora_tu», las fórmulas KaTeX de
+                          métodos y pasos como cadenas, y las locuciones del
+                          avatar; NO se valida el resto del contrato: T3)
 
 Salida (stdout, UTF-8):
     {"version": 1, "ok": bool,
@@ -18,7 +21,8 @@ Salida (stdout, UTF-8):
      "resultados": [{"id": ..., "ok": bool, "motivo": str,
                      "respuesta_normalizada": str|null,
                      "combinaciones_verificadas": n,
-                     "combinaciones_totales": n, "detalle": {...}}]}
+                     "combinaciones_totales": n, "detalle": {...},
+                     "codigo": str|null}]}
 
 Código de salida: 0 todo verificado · 1 algún ítem no se verifica ·
 2 entrada inválida o error de uso. Los diagnósticos van a stderr y nunca
@@ -67,8 +71,17 @@ def items_desde_paquete(paquete: Any) -> list[dict[str, Any]]:
             item["respuesta"] = ejercicio.get("respuesta_correcta")
         items.append(item)
     for posicion, procedimiento in enumerate(paquete.get("procedimientos") or [], start=1):
-        ahora = procedimiento.get("ahora_tu") if isinstance(procedimiento, dict) else None
-        orden = procedimiento.get("orden", posicion) if isinstance(procedimiento, dict) else posicion
+        if not isinstance(procedimiento, dict):
+            continue
+        orden = procedimiento.get("orden", posicion)
+        _agregar_locucion(items, f"procedimiento:{orden}:introduccion_avatar", procedimiento, "introduccion_avatar")
+        for pos_paso, paso in enumerate(procedimiento.get("pasos") or [], start=1):
+            if not isinstance(paso, dict):
+                continue
+            prefijo = f"procedimiento:{orden}:paso:{paso.get('orden', pos_paso)}"
+            _agregar_cadena(items, f"{prefijo}:formula_katex", paso, "formula_katex")
+            _agregar_locucion(items, f"{prefijo}:locucion_avatar", paso, "locucion_avatar")
+        ahora = procedimiento.get("ahora_tu")
         if isinstance(ahora, dict):
             items.append(
                 {
@@ -77,7 +90,28 @@ def items_desde_paquete(paquete: Any) -> list[dict[str, Any]]:
                     "respuesta": ahora.get("respuesta_correcta"),
                 }
             )
+            _agregar_locucion(items, f"procedimiento:{orden}:ahora_tu:pista", ahora, "pista")
+    for posicion, metodo in enumerate(paquete.get("metodos") or [], start=1):
+        if not isinstance(metodo, dict):
+            continue
+        prefijo = f"metodo:{metodo.get('orden', posicion)}"
+        _agregar_cadena(items, f"{prefijo}:formula_katex", metodo, "formula_katex")
+        _agregar_cadena(items, f"{prefijo}:ejemplo_katex", metodo, "ejemplo_katex")
+        _agregar_locucion(items, f"{prefijo}:explicacion_avatar", metodo, "explicacion_avatar")
+        _agregar_locucion(items, f"{prefijo}:locucion_avatar", metodo, "locucion_avatar")
     return items
+
+
+def _agregar_cadena(items: list[dict[str, Any]], ident: str, origen: dict[str, Any], campo: str) -> None:
+    """Fórmula KaTeX (con o sin `\\implies`): se valida como cadena (T2). Campo ausente → no se añade."""
+    if campo in origen and origen[campo] is not None:
+        items.append({"id": ident, "tipo": "cadena", "formula": origen[campo]})
+
+
+def _agregar_locucion(items: list[dict[str, Any]], ident: str, origen: dict[str, Any], campo: str) -> None:
+    """Texto hablado por el avatar: no puede contener LaTeX (T2). Campo ausente → no se añade."""
+    if campo in origen and origen[campo] is not None:
+        items.append({"id": ident, "tipo": "locucion", "texto": origen[campo]})
 
 
 def _leer_items(datos: Any, paquete: bool) -> list[Any]:

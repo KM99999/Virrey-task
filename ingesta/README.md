@@ -1,9 +1,10 @@
-# Verificador matemático de la ingesta curricular (T1)
+# Verificador matemático de la ingesta curricular (T1 + T2)
 
 Paquete Python independiente que verifica, con SymPy, los ejercicios de los
 paquetes curriculares **sin confiar** en las respuestas que traen ni en su campo
-`verificado_sympy`. Todavía no está conectado a la aplicación Next.js: el puente
-TypeScript↔Python es la tarea T4.
+`verificado_sympy` (T1), y valida el LaTeX, las cadenas de implicaciones y las
+locuciones del avatar (T2). Todavía no está conectado a la aplicación Next.js:
+el puente TypeScript↔Python es la tarea T4.
 
 - Python 3.12 · SymPy 1.14.0 (fijado en `requirements.txt`)
 - Sin dependencias de la base de datos, de Prisma ni de la aplicación.
@@ -27,12 +28,25 @@ límite de tiempo).
 
 ## Contrato de entrada (stdin, JSON UTF-8, máx. 2 MiB, máx. 500 ítems)
 
-Un ítem, `{"items": [ ... ]}`, o — con `--paquete` — un paquete v2.2 del que se
-extraen los `ejercicios` y los `ahora_tu` de los `procedimientos` (el resto del
-contrato **no** se valida aquí: es la T3).
+Un ítem, `{"items": [ ... ]}`, o — con `--paquete` — un paquete v2.2. Del
+paquete se extraen (el resto del contrato **no** se valida aquí: es la T3):
+
+| Origen en el paquete | Ítem | `id` |
+|---|---|---|
+| `ejercicios[]` | ejercicio | `ejercicio:<orden>` |
+| `procedimientos[].ahora_tu` | ejercicio | `procedimiento:<o>:ahora_tu` |
+| `procedimientos[].pasos[].formula_katex` | cadena | `procedimiento:<o>:paso:<p>:formula_katex` |
+| `metodos[].formula_katex`, `ejemplo_katex` | cadena | `metodo:<o>:formula_katex`… |
+| `procedimientos[].introduccion_avatar`, `pasos[].locucion_avatar`, `ahora_tu.pista`, `metodos[].explicacion_avatar`, `locucion_avatar` | locución | `…:locucion_avatar`… |
+
+Campos de un ítem:
 
 | Campo | Tipo | Notas |
 |---|---|---|
+| `tipo` | texto | `ejercicio` (por defecto), `cadena` o `locucion` (T2). |
+| `formula` | texto | `cadena`: fórmula KaTeX, con o sin `\implies`. |
+| `texto` | texto | `locucion`: lo que dirá el avatar. |
+| `huecos` | lista | `locucion`: nombres de huecos `{a}` admitidos en el texto. |
 | `id` | texto/número | Opcional; se devuelve tal cual (máx. 64 caracteres). |
 | `enunciado` | texto | Expresión o UNA relación (`=`, `<`, `>`, `<=`, `>=`) en una incógnita. |
 | `respuesta` | texto/entero | Ejercicio normal. |
@@ -57,15 +71,22 @@ contrato **no** se valida aquí: es la T3).
       "respuesta_normalizada": "{2}",
       "combinaciones_verificadas": 36,
       "combinaciones_totales": 36,
-      "detalle": {}
+      "detalle": {},
+      "codigo": null
     }
   ]
 }
 ```
 
 - `respuesta_normalizada`: la solución **calculada** en forma canónica (en una
-  plantilla, la de la primera combinación verificada); `null` si no se pudo.
-- `detalle.fallos`: hasta 5 combinaciones fallidas con sus valores y motivo.
+  plantilla, la de la primera combinación verificada; en una cadena, el
+  conjunto solución del último enunciado); `null` si no se pudo.
+- `codigo` (T2): `null` si `ok`; si no, la clase del fallo (tabla de errores
+  más abajo).
+- `detalle.fallos`: hasta 5 combinaciones fallidas con sus valores, `codigo` y
+  motivo. `detalle.enunciados` (cadenas): `[{indice, ok, codigo?, motivo?,
+  posicion?}]` y `detalle.enunciado_fallido`. `detalle.errores` /
+  `detalle.avisos` (locuciones).
 - **Código de salida:** `0` todo verificado · `1` algún ítem no se verifica ·
   `2` entrada inválida (JSON roto, demasiado grande, sin ítems).
 - stderr sólo lleva diagnósticos; ni stdout ni stderr repiten enunciados ni
@@ -91,11 +112,128 @@ Formatos de respuesta normalizados (y probados):
 | Vacío / todos los reales | `∅`, `{}`, `\emptyset` / `ℝ`, `\mathbb{R}` | `∅` / `ℝ` |
 | Inecuación como respuesta | `x > 2` | `(2, ∞)` |
 
-Subconjunto de LaTeX admitido: `\frac` `\dfrac` `\tfrac` `\sqrt{}` `^{}`
-`\cdot` `\times` `\div` `\left` `\right` `\le(q)` `\ge(q)` `\infty` `\pi`
-`\cup` `\emptyset` `\varnothing` `\mathbb{R}` `\{ \}` `\lbrace \rbrace` y
-espaciados. Con LaTeX, las llaves sueltas son agrupación; en una plantilla los
-huecos dentro de un comando se escriben con doble llave: `\frac{x}{{a}}`.
+## LaTeX (T2)
+
+Código: `verificador/latex.py`. Todo el LaTeX se traduce a la notación plana de
+T1 y la analiza el **mismo** analizador de T1; nunca se evalúa texto.
+
+### Comandos admitidos (lista blanca)
+
+| Comando | Equivale a / notas |
+|---|---|
+| `\frac{a}{b}` `\dfrac` `\tfrac` | `(a)/(b)`; argumentos obligatoriamente entre llaves y no vacíos |
+| `\sqrt{a}` | `sqrt(a)`; `\sqrt[n]{}` se rechaza |
+| `^{…}` | potencia (`^2` también) |
+| `\cdot` `\times` `\div` | `*` `*` `/` |
+| `\le` `\leq` `\ge` `\geq` `<` `>` `=` | relaciones |
+| `\infty` `\pi` `\emptyset` `\varnothing` `\cup` `\mathbb{R}` | `∞` `π` `∅` `∪` `ℝ` (otro `\mathbb` se rechaza) |
+| `\{ \}` `\lbrace \rbrace` | llaves de **conjunto** (equivalentes) |
+| `\left` `\right` | se eliminan tras comprobar que van emparejados |
+| `\text{…}` `\mbox{…}` | sólo el conector `o`/`ó` (`x = 2 \text{ o } x = 3`) o vacío |
+| `\,` `\;` `\:` `\!` `\quad` `\qquad` | espaciado (se ignora) |
+| `\implies` `\Rightarrow` `\Longrightarrow` `⇒` | sólo como **separador de cadena** (ver abajo) |
+
+Cualquier otro comando (`\int`, `\sum`, `\alpha`, `\def`, `\input`,
+`\begin`…), y los caracteres `_` `&` `#` `%` `~`, dan `comando_no_admitido`.
+
+### Normalización
+
+`normalizar_latex(texto)` devuelve la forma canónica, idempotente: quita `$`,
+`\lbrace`/`\rbrace` → `\{`/`\}`, `\leq` → `\le`, `\geq` → `\ge`,
+`\varnothing` → `\emptyset`, `\dfrac`/`\tfrac` → `\frac`, y colapsa espacios.
+Antes comprueba la estructura y rechaza comandos desconocidos.
+
+**Estructura** (`latex_mal_formado`): llaves de agrupación y de conjunto
+equilibradas y **sin cruzarse** (comparten una pila: `{\{ 1 }\}` es
+inválido), `\left`/`\right` emparejados, sin `\` final, argumentos presentes y
+no vacíos (`\frac{}{2}`, `\frac{1}`), implicaciones fuera de llaves.
+
+### Huecos de plantilla
+
+- Un hueco es `{nombre}`: letra minúscula inicial, después minúsculas, dígitos o
+  `_` (máx. 16): `{a}`, `{b}`, `{c}`, `{x_sol}`. Los nombres `pi`, `sqrt`,
+  `raiz`, `inf` y `o` están reservados y no pueden declararse.
+- En LaTeX, `{x}` justo detrás de un comando con argumentos (`\frac`, `\sqrt`,
+  `\text`, `\mathbb`), de `}` o de `^`/`_` es un **argumento**, no un hueco. Un
+  hueco dentro de un argumento se escribe con doble llave:
+  `\frac{{a}}{2}`. Escribir `\frac{a}{2}` con `a` declarada da
+  `hueco_sin_resolver` («escríbalo con doble llave»), para no confundir la
+  letra con el hueco.
+- Se sustituyen **sólo** los huecos declarados, siempre entre paréntesis
+  (`{b}` con `-3` → `(-3)`), y sólo con valores de caracteres seguros
+  (`0-9 a-z / + - * ^ ( ) .`, máx. 120). Después, el texto resultante se
+  valida entero con la gramática de T1.
+- Un hueco que queda sin resolver (no declarado, o un texto sin plantilla que
+  aún tiene `{a}`) da `hueco_sin_resolver` y **nunca** se evalúa.
+
+### Cadenas de implicaciones
+
+`verificar_cadena(formula)` (ítem `tipo: "cadena"`):
+
+1. Se parte por `\implies` / `\Rightarrow` / `\Longrightarrow` / `⇒` al nivel
+   superior. Un enunciado vacío (`\implies x = 1`, `a \implies \implies b`) o
+   una implicación dentro de llaves es `latex_mal_formado`; más de 12
+   enunciados, `limite_excedido`.
+2. **Cada enunciado se valida por separado** y debe ser una igualdad o
+   desigualdad:
+   - sin la incógnita → es una identidad y debe cumplirse (`14 - 6 = 8`,
+     `(a+b)^2 = a^2 + 2 \cdot a \cdot b + b^2`); si no, `enunciado_falso`;
+   - `a = b = c` → los miembros tras el primero deben ser iguales entre sí
+     (`x = 14 - 6 = 8`; con `= 9` da `enunciado_falso`);
+   - sólo la incógnita → se resuelve sobre ℝ;
+   - incógnita y parámetros (`x - a = b`) → sólo igualdades, despejadas de
+     forma exacta.
+3. **Cada paso** `Pᵢ ⇒ Pᵢ₊₁` debe ser válido: toda solución de `Pᵢ` cumple
+   `Pᵢ₊₁` (`x = 2 ⇒ x² = 4` vale; `x² = 4 ⇒ x = 2` da `implicacion_invalida`).
+4. La cadena es válida **sólo si todo** lo anterior lo es. `motivo` dice
+   «enunciado k de n: …»; `detalle.enunciados` informa de cada uno.
+
+Ejemplos:
+
+| Fórmula | Resultado |
+|---|---|
+| `x - a = b \implies x = a + b` | ✔ `{a + b}` |
+| `x + 6 = 14 \implies x = 14 - 6 = 8` | ✔ `{8}` |
+| `3x + 3 = 15 \implies 3x = 12 \implies x = 5` | ✘ enunciado 3, `implicacion_invalida` |
+| `3x = 12 \implies x = \sqrt[3]{64}` | ✘ enunciado 2, `comando_no_admitido` |
+| `3x = 12 \implies` | ✘ `latex_mal_formado` |
+
+### Locución del avatar
+
+`validar_locucion(texto, huecos=…, estricto=False)` (ítem `tipo: "locucion"`).
+El texto se lee en voz alta, así que **no** puede llevar LaTeX:
+
+- **Error** `latex_en_locucion`: cualquier comando `\…`, `$`, llaves (salvo
+  huecos declarados en `huecos`), `^` o `_`.
+- **Error** `locucion_vacia`, `caracter_no_admitido` (caracteres de control),
+  `limite_excedido` (> 2000 caracteres).
+- **Aviso** `notacion_en_locucion` (error con `estricto=True`): notación
+  simbólica que conviene decir con palabras (`=`, `<`, `>`, `+`, `*`, `/`,
+  `√`, `²`, `³`, `2x`).
+- Se admite la puntuación normal: `. , ; : ¿ ? ¡ ! ( ) « » — - … %` y comillas.
+
+### Errores estructurados
+
+Cada error es una subclase de `ErrorVerificacion` con `codigo`, `motivo` y, si
+se conoce, `posicion` (índice en el texto). Todo falla cerrado.
+
+| `codigo` | Significado |
+|---|---|
+| `latex_mal_formado` | estructura LaTeX rota (llaves, `\left`/`\right`, argumentos) |
+| `comando_no_admitido` | comando o carácter fuera de la lista blanca |
+| `texto_no_admitido` | `\text{…}` con algo distinto del conector «o» |
+| `hueco_sin_resolver` | `{a}` sin valor, no declarado o mal ubicado |
+| `expresion_invalida` | sintaxis matemática inválida para la gramática de T1 |
+| `matematica_indefinida` | división por cero, valor no real… |
+| `no_soportado` | construcción válida pero fuera del alcance (o indecidible) |
+| `limite_excedido` | algún límite superado o tiempo agotado |
+| `respuesta_incorrecta` / `combinaciones_fallidas` | la respuesta no coincide |
+| `enunciado_falso` / `implicacion_invalida` | cadena: enunciado o paso incorrecto |
+| `latex_en_locucion`, `locucion_vacia`, `caracter_no_admitido` | locución |
+| `error_interno` | fallo inesperado del verificador (nunca se verifica) |
+
+`validar_latex(texto)` devuelve `InformeLatex(ok, normalizado, errores)` sin
+lanzar excepciones.
 
 ## Modelo de seguridad
 
@@ -130,7 +268,14 @@ usan `eval` por dentro, así que **no se usan**; tampoco `eval`, `exec`,
   raíces n-ésimas. Sin sistemas de ecuaciones.
 - No comprueba la **forma** de una respuesta (p. ej. que una factorización esté
   factorizada): sólo su equivalencia.
-- Sin `\text`, `\mbox`, `\implies` ni pasos de procedimientos: es la T2.
+- LaTeX: sin subíndices, matrices, sistemas, `\sqrt[n]{}`, `\mathbb` distinto
+  de ℝ ni texto en las fórmulas (salvo «o»). Productos de letras explícitos:
+  `2 \cdot a \cdot b`, no `2ab`.
+- Cadenas: las desigualdades con parámetros no se verifican (`no_soportado`);
+  un paso sólo se comprueba en un sentido (`Pᵢ ⇒ Pᵢ₊₁`), no la equivalencia;
+  un enunciado sin relación (`2x + 3`) no se admite.
+- Locución: la detección de notación es heurística (aviso, no error), y no se
+  comprueba que la locución describa el mismo paso que la fórmula.
 - El límite de tiempo sólo aplica con aislamiento de proceso (la CLI por
   defecto); las funciones de biblioteca llamadas directamente no lo tienen.
 - Las respuestas decimales son exactas: `0.33` **no** equivale a `1/3`.
