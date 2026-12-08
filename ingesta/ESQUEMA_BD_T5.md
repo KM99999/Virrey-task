@@ -179,11 +179,13 @@ SQL **propuesto, no ejecutable**, sólo como referencia:
 ALTER TABLE "ejercicios" ADD COLUMN "formulaKatex" TEXT, ADD COLUMN "locucionAvatar" TEXT;
 -- (NOT NULL sólo si D1 los hace obligatorios Y tras rellenar los existentes: nunca en T5)
 
--- B2 (D2): identidad del capítulo
-ALTER TABLE "paquetes_curriculares" ADD COLUMN "capitulo" INTEGER;
--- y una de estas unicidades, según la respuesta:
--- CREATE UNIQUE INDEX … ON "paquetes_curriculares"("codigoPaquete") WHERE "estado" = 'IMPORTADO' AND <vigente>;
--- CREATE UNIQUE INDEX … ON "paquetes_curriculares"("etapa","grado","rama","capitulo","competenciaId") WHERE …;
+-- B2 (D2): identidad del capítulo. Dirección elegida: identificador OFICIAL del
+-- catálogo, que el catálogo actual NO tiene (§6.4). Forma prevista sólo si el
+-- catálogo llega a incluirlo:
+ALTER TABLE "paquetes_curriculares" ADD COLUMN "capituloId" TEXT;
+-- La unicidad «un paquete vigente por (capituloId, competenciaId)» depende
+-- además de N2 (qué es «vigente») y de D4:
+-- CREATE UNIQUE INDEX … ON "paquetes_curriculares"("capituloId","competenciaId") WHERE "estado" = 'IMPORTADO' AND <vigente>;
 
 -- B3 (D3): trazabilidad del desempeño
 ALTER TABLE "paquetes_curriculares" ADD COLUMN "desempenoIndiceCatalogo" INTEGER;
@@ -204,7 +206,7 @@ ALTER TABLE "paquetes_curriculares"
 | Decisión | Efecto en el esquema |
 |---|---|
 | **D1** | B1. Mientras tanto, `metadatos`. |
-| **D2** | B2: el n.º de capítulo (`orden` o columna), la `clave` del tema, la unicidad del paquete y la reimportación. **Bloquea T6.** |
+| **D2** | B2: el identificador del capítulo, la `clave` del tema, la unicidad del paquete y la reimportación. Dirección elegida: identificador oficial del catálogo, **ausente en el catálogo actual** (§6.4). B2 queda sin preparar. **Bloquea T6.** |
 | **D3** | B3, opcional. No cambia lo que se guarda: `desempeno` es texto. |
 | **D4** | B4: la cardinalidad tema ↔ paquete y la marca de revisión. **Bloquea** los capítulos con varias competencias. |
 | **D5** | Ninguno. Sólo cambia la política de validación (T3/T4). |
@@ -271,7 +273,7 @@ Recomendación: **(a)**. Con ella, A no necesita `paqueteId` en `reglas_matemati
 | | Pregunta | Bloquea | Comportamiento hoy |
 |---|---|---|---|
 | D1 | ¿`formula_katex`/`locucion_avatar` obligatorios en ejercicios? | No bloquea A ni T6 (se guardan en `metadatos`) | Opcionales con advertencia (T3) |
-| D2 | Identificador autoritativo del capítulo | **T6**: la `clave` del tema, la unicidad y la reimportación | Se deduce de `codigo_paquete` si encaja con el patrón |
+| D2 | Identificador autoritativo del capítulo | **T6**: la `clave` del tema, la unicidad y la reimportación | **Dirección elegida:** el identificador oficial del catálogo. **El catálogo actual no lo tiene** (§6.4). Hoy el capítulo se deduce de `codigo_paquete` si encaja con el patrón (sólo advertencias). |
 | D3 | ¿Desempeño literal MINEDU? | No | Advertencia |
 | D4 | Capítulos con varias competencias y marca de revisión | **T6** para esos capítulos | Error `capacidad_de_otra_competencia` |
 | D5 | Conteos estrictos o advertencias | No (es política) | Advertencias |
@@ -350,8 +352,12 @@ diagnóstico ni a las lecciones. Por eso el riesgo real depende de **N1**.
 - No se hace única en A.
   - Una restricción global impediría reimportar una versión corregida (N2).
   - Una por `(codigo, sha256)` sería redundante con el sha256.
-- La identidad del capítulo, y si `codigo_paquete` lo identifica de forma
-  estable, es D2.
+- La identidad del capítulo es D2. La dirección elegida es el identificador
+  oficial del catálogo, que hoy no existe (§6.4).
+- `codigo_paquete` **no** sirve como identidad estable:
+  - lleva la versión del contrato (`V2_2`);
+  - su número de capítulo es una posición;
+  - su formato no está confirmado.
 - Hoy sólo hay un ejemplo del formato, y T3 lo trata como «no confirmado».
 
 ### 6.3 Estabilidad del tema, integridad y aislamiento
@@ -382,6 +388,117 @@ diagnóstico ni a las lecciones. Por eso el riesgo real depende de **N1**.
   - Esas consultas no se ejecutaron: T5 no se conecta a ninguna base de datos.
 - **Columnas NULL durante el despliegue.** Todas las de A lo son, y deben
   seguir así: el contenido no importado nunca tendrá paquete.
+
+### 6.4 D2 — dirección confirmada y brecha del catálogo
+
+**Dirección elegida por el equipo:**
+
+- La identidad canónica del capítulo es el **identificador oficial y estable
+  del catálogo curricular MINEDU/CNEB** del proyecto.
+- Se valida contra el catálogo antes de importar.
+- Se usa para identificar el paquete, encontrar el capítulo, detectar
+  duplicados y reimportar.
+- **Nunca** se genera a partir del título ni de la posición.
+
+**Lo que contiene el catálogo real** (`catalogo_cneb_secundaria_minedu_v2.json`,
+leído sin copiarlo; sólo se describe su estructura):
+
+| Ruta | Contenido |
+|---|---|
+| `$.marco_curricular`, `$.nivel` | Textos del marco y de la etapa |
+| `$.ciclos` | Ciclo VI y VII → lista de grados |
+| `$.competencias[]` | `id` (4 valores, `COMP_…`, distintos), `nombre`, `capacidades[]`, `desempenos_referenciales_por_grado`, `ramas_afines[]` |
+| `$.instrucciones_para_llm_ingesta[]` | 5 instrucciones en prosa |
+
+**Brecha (D2 no queda resuelto):**
+
+1. **El catálogo no tiene capítulos.** No hay ninguna lista ni campo de
+   capítulo, unidad o tema, ni ningún identificador por debajo de la
+   competencia. El único identificador estable que trae es
+   `competencias[].id`, que identifica la **competencia**, no el capítulo.
+   - Las apariciones de «capítulo» están sólo en las instrucciones en prosa.
+2. **El capítulo pertenece al libro, no al CNEB.**
+   - Las instrucciones del catálogo dicen «analiza el capítulo completo del
+     libro». El CNEB define competencias, capacidades y desempeños por grado,
+     no capítulos.
+   - Por eso un identificador «oficial MINEDU» de capítulo no puede salir de
+     este catálogo.
+   - Ni el paquete ni el catálogo identifican el **libro** de origen. Así, el
+     «capítulo 1» de dos libros distintos sería indistinguible.
+3. **El contrato v2.2 tampoco tiene campo de capítulo.**
+   - El único rastro es el patrón **no confirmado** de `codigo_paquete`
+     (`SEC-1-ALG-CAP01-V2_2`), del que T3 deduce un número sólo como
+     advertencia (`codigo_paquete_formato_no_confirmado`,
+     `capitulo_no_identificado`).
+   - El número `CAPnn` es la **posición** del capítulo en el libro: usarlo
+     contradice la regla «no deducir de la posición».
+   - El sufijo `V2_2` es la versión del **contrato**: si `codigo_paquete`
+     entero fuera la identidad, cada versión del contrato crearía otro capítulo.
+4. **Un capítulo puede dar varios paquetes.**
+   - La instrucción 4 del catálogo pide separar un capítulo con varias
+     competencias en varios paquetes JSON v2.2.
+   - Por tanto, la identidad del **paquete** no es la del **capítulo**: haría
+     falta, como mínimo, `(capítulo, competencia)`. Se cruza con D4.
+
+**Unicidad y estabilidad:**
+
+- **Verificadas** sólo para `competencias[].id`: son 4 valores distintos.
+  - Su estabilidad entre versiones del catálogo **no** se puede verificar: el
+    catálogo no trae un campo de versión propio.
+- **Para el capítulo no hay nada que verificar**, porque el identificador no
+  existe.
+
+**Alternativa determinista propuesta para revisión (no adoptada):**
+
+- **(R1) Recomendada: ampliar el catálogo, cambio del cliente.**
+  - El catálogo añade una lista `capitulos[]`, cada uno con:
+    - `id` oficial y estable;
+    - etapa y grado;
+    - rama;
+    - `competencia_ids[]`;
+    - título;
+    - identificador del libro o fuente.
+  - El contrato añade un campo `capitulo_id` (p. ej. en `unidad`), que T3
+    validaría contra esa lista por coincidencia exacta.
+  - Es la única forma de cumplir la dirección elegida tal como está escrita.
+  - Requiere: el catálogo ampliado del cliente, una extensión del contrato
+    (hoy sería `campo_desconocido`) y un cambio en T3, fuera de este alcance.
+- **(R2) Provisional, sólo si el cliente la acepta expresamente.**
+  - Identidad compuesta **sólo de campos validados**:
+    `(etapa del catálogo, grado, rama, competencia_id, número CAPnn de codigo_paquete)`,
+    sin el sufijo de versión.
+  - Es determinista, pero tiene tres debilidades:
+    - el número es una posición en el libro;
+    - el formato del código no está confirmado;
+    - no distingue entre libros.
+  - **No cumple** la dirección elegida. Se documenta sólo como opción a revisar.
+
+**Correspondencia con `NodoConocimiento.clave` (la forma no depende de R1/R2; su valor sí):**
+
+- `clave = "cneb:" + <identificador canónico normalizado>`. El espacio de nombres
+  `cneb:` no lo usa la semilla, cuyas claves son `aritmetica`,
+  `fracciones.suma`…
+- **No** se usa `claveUnica()` (`lib/docente/curriculo.ts`). Ese ayudante deriva
+  la clave del **título** y añade `-2`, `-3`… si choca. Para la identidad
+  canónica, una colisión es un **error**, no un sufijo.
+- Con varios paquetes por capítulo (D4), queda pendiente si hay un tema por
+  capítulo o uno por `(capítulo, competencia)`.
+
+**Uso previsto una vez exista el identificador:**
+
+| Uso | Regla | Estado |
+|---|---|---|
+| Unicidad del paquete | sha256 único entre IMPORTADO (A, sin cambios) **más** «un paquete vigente por `(capituloId, competenciaId)`» | La segunda parte espera a **N2** (qué es «vigente») y **D4** |
+| Búsqueda del capítulo | `NodoConocimiento.clave = "cneb:" + capituloId` | Espera al identificador (R1/R2) |
+| Detección de duplicados | Archivo idéntico → sha256 (confirmado). Mismo capítulo y competencia con otro sha256 → es una reimportación, no un duplicado. | — |
+| Reimportación | Encontrar el paquete y el tema vigentes por la identidad; qué hacer con ellos | **N2**. Hasta entonces, rechazar. |
+
+**Cambios en los borradores:**
+
+- **Ninguno.** El catálogo no respalda una columna de capítulo, así que
+  `A_schema_prisma.diff` y `A_paquetes_curriculares.sql` no cambian.
+- `codigoPaquete` sigue sin ser único.
+- B2 (§4.3) muestra la forma que tendría `capituloId` si R1 se aprueba.
 
 ## 7. Hito 3 — diseño (no implementado)
 
@@ -453,8 +570,9 @@ diagnóstico ni a las lecciones. Por eso el riesgo real depende de **N1**.
 
 **Prerrequisitos de T6:**
 
-1. Respuestas a **D2**, **N1** y **N2**, y a D4 para los capítulos con varias
-   competencias.
+1. El **identificador oficial de capítulo** en el catálogo (D2: dirección
+   elegida, pero el catálogo no lo tiene, §6.4). Respuestas a **N1** y **N2**,
+   y a D4 para los capítulos con varias competencias.
 2. La aprobación de la propuesta A, y de B6 si N1 da un motor no nulo.
 3. Que la instanciación de plantillas acepte listas de valores (§4.2).
 4. Elegir el destino de los métodos (§4.4).

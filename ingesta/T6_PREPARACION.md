@@ -5,8 +5,9 @@
 > tocó `prisma/schema.prisma` ni `prisma/migrations/`. No se conectó a ninguna
 > base de datos.
 >
-> El cliente **todavía no ha respondido** D2, N1 y N2, ni ha aprobado el
-> borrador A de T5. Este documento **no supone ninguna respuesta**: cada punto
+> **D2:** el equipo eligió la dirección (identificador oficial de capítulo del
+> catálogo), pero el catálogo actual **no lo contiene** (§6.1). **N1** y **N2**
+> siguen sin respuesta, y el borrador A de T5 sin aprobar. Este documento **no supone ninguna respuesta**: cada punto
 > que depende de ellas lleva la marca **⏳ CLIENTE (Dn/Nn)**.
 >
 > Las marcas **🔧 T6** señalan decisiones técnicas propias de T6, que se toman
@@ -112,7 +113,7 @@ Decisiones de esta secuencia:
 | `metadata_catalogo.codigo_paquete`, `version`, `marco_curricular` | `codigoPaquete`, `versionContrato`, `marcoCurricular` | Confirmado (A2). Que `codigoPaquete` sea único es **⏳ CLIENTE (D2/N2)**. |
 | `unidad.etapa` / `grado_minimo` / ciclo deducido / `rama_disciplinaria` / `competencia_minedu` / `capacidades_minedu` / `desempeno_minedu` | Columnas del paquete (A) | Confirmado (A1, A2). |
 | `unidad.tema` | `NodoConocimiento.titulo` | Confirmado. El título del contrato llega a 200 caracteres y el editor admite 160 (§3.4). |
-| identificador del capítulo | `NodoConocimiento.clave` (única global) y quizá `orden` | **⏳ CLIENTE (D2).** Ver §6.1. |
+| identificador del capítulo | `NodoConocimiento.clave = "cneb:" + <id canónico>` | Dirección D2 elegida: el id oficial del catálogo. **El catálogo actual no lo tiene** (§6.1; T5 §6.4). |
 | `unidad.etapa`, `grado_minimo` | `etapa = SECUNDARIA`, `cursoMin = n` | Confirmado. |
 | — | `materiaId` = materia `MAT`, `institucionId = null`, `autorId` = el SUPERADMIN | Confirmado (R5, IC). |
 | `unidad.tiene_motor`, `motor_id` | `NodoConocimiento.motor` (enum `Tema`) | **⏳ CLIENTE (N1).** Sin correspondencia, `motor = null`. |
@@ -365,19 +366,53 @@ export const parametroSchema = z.union([parametroRangoSchema /* el actual, sin c
 
 ## 6. Duplicados y versionado
 
-### 6.1 Identidad del capítulo y clave del tema — ⏳ CLIENTE (D2)
+### 6.1 Identidad del capítulo y clave del tema — dirección D2 elegida, ⏳ falta el identificador
 
-- `NodoConocimiento.clave` es única global y la semilla usa claves como
-  `aritmetica` o `fracciones.suma` (`upsert` por `clave` en cada despliegue).
-- **Sea cual sea la respuesta a D2, la clave importada debe vivir en un espacio
-  de nombres reservado** que la semilla no use. Por ejemplo `cneb:` seguido del
-  identificador de capítulo. Es un supuesto 🔧: el formato concreto depende de D2.
-- Sin D2 no se puede decidir:
-  - de qué campo sale el identificador: `codigo_paquete` completo, el capítulo
-    deducido de su patrón (hoy sólo advertencia en T3), o una combinación de
-    etapa, grado, rama, capítulo y competencia;
-  - si `orden` del tema es el número de capítulo;
-  - la unicidad de `codigoPaquete` (T5 B2).
+**Dirección elegida (equipo):**
+
+- La identidad canónica es el **identificador oficial y estable de capítulo
+  del catálogo MINEDU/CNEB**, validado contra el catálogo antes de importar.
+- Nunca se deriva del título ni de la posición.
+
+**Resultado de la inspección (detalle en T5 §6.4):**
+
+- El catálogo real **no contiene capítulos**: sólo `ciclos`, `competencias[]`
+  (`id`, `nombre`, `capacidades`, desempeños por grado, ramas afines) e
+  instrucciones.
+- El contrato v2.2 tampoco tiene campo de capítulo.
+- `codigo_paquete` sólo da un número `CAPnn`, que es una posición en el libro,
+  con un formato sin confirmar y con la versión del contrato incluida.
+- **D2 no se puede dar por resuelto.**
+
+**Alternativas para revisión:**
+
+- **R1 (recomendada):** el cliente amplía el catálogo con `capitulos[].id`, y
+  el contrato añade `capitulo_id`, validado por T3.
+- **R2 (provisional, sólo con aceptación expresa):** identidad compuesta de
+  etapa, grado, rama, `competencia_id` y `CAPnn`, sin versión. No cumple la
+  dirección elegida.
+
+**Lo que sí queda fijado:**
+
+- `clave = "cneb:" + <id canónico normalizado>`, en un espacio de nombres que
+  la semilla no usa.
+- **No** se usa `claveUnica()`: deriva la clave del título y añade sufijos.
+  Una colisión de clave canónica es un error (`colision_clave_tema`).
+- **Identidad del paquete ≠ identidad del capítulo.** El catálogo pide separar
+  un capítulo con varias competencias en varios paquetes, así que el paquete
+  vigente se identifica por `(capítulo, competencia_id)`. Se cruza con D4.
+
+**Usos una vez exista el identificador:**
+
+| Uso | Regla | Pendiente |
+|---|---|---|
+| Unicidad del paquete | sha256 (confirmado) + un paquete vigente por `(capituloId, competenciaId)` | N2, D4 |
+| Búsqueda del capítulo | Por `clave` | El identificador |
+| Duplicados | sha256 idéntico → 409. Misma identidad con otro sha256 → reimportación (§6.3) | — |
+| Reimportación | Por la identidad | N2; hasta entonces, rechazar |
+
+- El borrador A **no cambia**. La columna `capituloId` (T5 B2) sólo se añadiría
+  con R1 aprobada.
 
 ### 6.2 Duplicado exacto — confirmado (A3)
 
@@ -526,7 +561,7 @@ Análisis completo en T5 §6.1. Para el diseño del importador:
 
 | | Pregunta | Qué bloquea | Sin respuesta, T6 puede… |
 |---|---|---|---|
-| **D2** | Identificador autoritativo del capítulo | Clave del tema, unicidad de `codigoPaquete`, detección de reimportación, B6 | Nada que cree temas de forma definitiva |
+| **D2** | Dirección elegida: id oficial de capítulo del catálogo. **El catálogo no lo tiene**: falta que el cliente lo aporte (R1) o que acepte R2 (§6.1) | Clave del tema, unicidad del paquete, detección de reimportación, B6 | Nada que cree temas de forma definitiva |
 | **N1** | `motor_id` → motor de la app (`Tema`) | Que lo importado llegue al diagnóstico y las lecciones; si se aplica `ejercicios_maestro_unico`; arreglo de la semilla | Importar con `motor = null`, si el cliente acepta que no llegue al alumno |
 | **N2** | Reimportar un capítulo corregido | Versionado (§6.3) | Rechazar la reimportación (opción d) |
 | **A** | Aprobación del borrador de migración de T5 | Toda persistencia del paquete (`paquetes_curriculares`, `paqueteId`, `capacidadCneb`) | **Nada en la base de datos** |
@@ -577,7 +612,8 @@ explícita sobre §3.4.
 
 ## 12. Lista de implementación
 
-- [ ] Respuestas a D2, N1 y N2, y aprobación de A (§10). Preguntar N3.
+- [ ] Identificador oficial de capítulo en el catálogo (D2, R1) o aceptación
+      expresa de R2. Respuestas a N1 y N2, y aprobación de A (§10). Preguntar N3.
 - [ ] Decidir los límites contrato/app, el SVG y el KaTeX (§3.4–§3.6).
 - [ ] Confirmar Python en el despliegue y la exposición de la Data API.
 - [ ] Adoptar A: diff y migración juntos; `migrate dev` en una base desechable; staging.
@@ -600,7 +636,10 @@ explícita sobre §3.4.
 - Lo importado es catálogo maestro: `institucionId = null`, sólo lectura global (R5).
 - Metadatos CNEB (R6, A1, A2) y métricas por capacidad (R7).
 - Sólo se aprueba lo verificado por SymPy (R8). Pizarra y voz separadas (R9).
-- Un paquete = un capítulo = un tema.
+- Un paquete = un capítulo = un tema. Pero las instrucciones del catálogo
+  permiten varios paquetes por capítulo si hay varias competencias (D4).
+- D2, dirección del equipo: la identidad canónica es el id oficial de capítulo
+  del catálogo. **Verificado:** el catálogo actual no lo contiene (§6.1).
 - El ejemplo del cliente fija los nombres y tipos de campo.
 - El catálogo sólo cubre Secundaria (D8).
 
