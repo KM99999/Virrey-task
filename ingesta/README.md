@@ -1,5 +1,11 @@
 # Verificador matemático de la ingesta curricular (T1 + T2)
 
+> **T3 — contrato JSON v2.2**: el validador de paquetes completos está en
+> `contrato/` y se documenta en [`CONTRATO_V2_2.md`](CONTRATO_V2_2.md); las
+> decisiones pendientes del cliente, en
+> [`T3_CLIENT_DECISIONS.md`](T3_CLIENT_DECISIONS.md). Uso:
+> `python -m contrato.cli --catalogo RUTA/catalogo_cneb.json < paquete.json`.
+
 Paquete Python independiente que verifica, con SymPy, los ejercicios de los
 paquetes curriculares **sin confiar** en las respuestas que traen ni en su campo
 `verificado_sympy` (T1), y valida el LaTeX, las cadenas de implicaciones y las
