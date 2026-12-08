@@ -56,7 +56,8 @@
     "qa:pmv3-h3a": "node qa/pmv3-h3a-analogia.mjs",
     "qa:pmv3-h3b": "node qa/pmv3-h3b-profesor.mjs",
     "qa:pmv3-h4": "node --experimental-strip-types --no-warnings qa/pmv3-h4-habilidades.mjs",
-    "qa:pmv3-h5b-consumo": "node --experimental-strip-types --no-warnings qa/pmv3-h5b-consumo.mjs"
+    "qa:pmv3-h5b-consumo": "node --experimental-strip-types --no-warnings qa/pmv3-h5b-consumo.mjs",
+    "qa:ingesta-puente": "node --experimental-strip-types --no-warnings qa/ingesta-puente.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.2.1",

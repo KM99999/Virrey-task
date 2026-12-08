@@ -5,12 +5,15 @@
 > decisiones pendientes del cliente, en
 > [`T3_CLIENT_DECISIONS.md`](T3_CLIENT_DECISIONS.md). Uso:
 > `python -m contrato.cli --catalogo RUTA/catalogo_cneb.json < paquete.json`.
+>
+> **T4 — puente TypeScript↔Python**: el servidor Next.js valida paquetes con
+> `lib/ingesta/servidor.ts` → `validar_paquete.py`; ver [`PUENTE_T4.md`](PUENTE_T4.md).
 
 Paquete Python independiente que verifica, con SymPy, los ejercicios de los
 paquetes curriculares **sin confiar** en las respuestas que traen ni en su campo
 `verificado_sympy` (T1), y valida el LaTeX, las cadenas de implicaciones y las
-locuciones del avatar (T2). Todavía no está conectado a la aplicación Next.js:
-el puente TypeScript↔Python es la tarea T4.
+locuciones del avatar (T2). La aplicación Next.js lo invoca desde el servidor
+mediante el puente de T4 ([`PUENTE_T4.md`](PUENTE_T4.md)), sin persistencia.
 
 - Python 3.12 · SymPy 1.14.0 (fijado en `requirements.txt`)
 - Sin dependencias de la base de datos, de Prisma ni de la aplicación.
@@ -28,9 +31,10 @@ Opciones: `--max-combinaciones N` (por defecto 1000), `--tiempo S` (segundos
 por ítem, por defecto 10), `--sin-aislamiento` (sólo pruebas: sin proceso hijo ni
 límite de tiempo).
 
-> `python -I` (modo aislado) excluye la carpeta actual de la ruta de módulos; si
-> se usa, hay que lanzar el verificador con la ruta de `ingesta/` explícita. Se
-> decidirá en T4 junto con el puente.
+> `python -I` (modo aislado) excluye la carpeta actual de la ruta de módulos.
+> Para ese modo existe el lanzador `validar_paquete.py` (T4), que sólo añade su
+> propia carpeta al final de `sys.path`:
+> `python -I validar_paquete.py --catalogo RUTA/catalogo_cneb.json < paquete.json`.
 
 ## Contrato de entrada (stdin, JSON UTF-8, máx. 2 MiB, máx. 500 ítems)
 
