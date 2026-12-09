@@ -1,0 +1,15 @@
+{
+  "_aviso": "CATÁLOGO SINTÉTICO DE DEMOSTRACIÓN. No es el CNEB ni contenido del cliente. Sólo para la pantalla /admin/revision en desarrollo.",
+  "marco_curricular": "CNEB - Catálogo sintético de demostración",
+  "nivel": "Educación Secundaria",
+  "ciclos": { "Ciclo VI": ["1.º Grado", "2.º Grado"], "Ciclo VII": ["3.º Grado", "4.º Grado", "5.º Grado"] },
+  "competencias": [
+    {
+      "id": "COMP_DEMO_ALG",
+      "nombre": "Resuelve problemas de demostración de equivalencia",
+      "ramas_afines": ["Álgebra"],
+      "capacidades": ["Traduce datos de demostración", "Comunica relaciones de demostración", "Usa estrategias de demostración"],
+      "desempenos_referenciales_por_grado": { "1.º Grado": ["Desempeño de demostración de primer grado."] }
+    }
+  ]
+}

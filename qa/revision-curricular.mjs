@@ -1,0 +1,257 @@
+// REVISIÓN CURRICULAR (`/admin/revision`) — pruebas sin servidor.
+//
+//   INGESTA_PGLITE_DIR=<carpeta FUERA del proyecto con @electric-sql/{pglite,pglite-socket}> \
+//   node --experimental-transform-types --no-warnings qa/revision-curricular.mjs
+//
+// Qué se prueba:
+//   M · modelo de vista (puro): metadatos con «falta» explícito, pistas ≠ 3,
+//       estados «sin validar» sin validación, rutas de hallazgos.
+//   V · manejador de POST /api/admin/revision/validar con dependencias
+//       inyectadas: 401/403 sin llamar al validador, 415/413/400, sólo
+//       capítulos de demostración, la petición no elige catálogo ni opciones,
+//       un fallo del validador se devuelve tal cual (nunca como «validado»).
+//   P · validador REAL (Python T1–T3) sobre los capítulos de demostración,
+//       si hay intérprete: el correcto pasa; el de errores da los errores
+//       esperados. Sin intérprete, se OMITE y lo dice.
+//   B · capítulos de la base de datos (PGlite, si hay INGESTA_PGLITE_DIR):
+//       sólo catálogo base importado; nunca el banco privado ni el catálogo
+//       de un colegio que cuelguen del mismo tema; sólo lectura.
+
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createRequire, register } from "node:module";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+register("./s1-cargador.mjs", import.meta.url);
+const imp = (f) => import(pathToFileURL(path.join(RAIZ, f)).href);
+
+let ok = 0;
+const fallos = [];
+const omitidas = [];
+function check(nombre, condicion, detalle = "") {
+  if (condicion) {
+    ok++;
+    console.log(`  ✓ ${nombre}`);
+  } else {
+    fallos.push(nombre);
+    console.log(`  ✗ ${nombre}${detalle ? ` — ${detalle}` : ""}`);
+  }
+}
+
+// La base (si la hay) se prepara ANTES de importar `fuentes.ts`: `lib/prisma.ts`
+// reutiliza `globalThis.prisma`, y así las consultas van SÓLO a esta base local.
+async function prepararBase() {
+  const DIR = process.env.INGESTA_PGLITE_DIR;
+  if (!DIR) return null;
+  const reqPg = createRequire(path.join(path.resolve(DIR), "package.json"));
+  const { PGlite } = reqPg("@electric-sql/pglite");
+  const { PGLiteSocketServer } = reqPg("@electric-sql/pglite-socket");
+  const db = new PGlite();
+  const dirMig = path.join(RAIZ, "prisma", "migrations");
+  for (const m of readdirSync(dirMig).filter((d) => /^\d/.test(d)).sort()) await db.exec(readFileSync(path.join(dirMig, m, "migration.sql"), "utf8"));
+  const servidor = new PGLiteSocketServer({ db, port: 0, host: "127.0.0.1" });
+  await servidor.start();
+  const URL_LOCAL = `postgresql://postgres:local@127.0.0.1:${servidor.server.address().port}/postgres?sslmode=disable&connection_limit=1`;
+  const { PrismaClient } = createRequire(path.join(RAIZ, "package.json"))("@prisma/client");
+  const prisma = new PrismaClient({ datasources: { db: { url: URL_LOCAL } } });
+  globalThis.prisma = prisma;
+  return { prisma, servidor, db };
+}
+const base = await prepararBase();
+
+const modelo = await imp("lib/revision/modelo.ts");
+const { PAQUETES_DEMOSTRACION } = await imp("lib/revision/demostracion.ts");
+const { manejarValidacionRevision } = await imp("lib/revision/validar.ts");
+const fuentes = await imp("lib/revision/fuentes.ts");
+const correcto = PAQUETES_DEMOSTRACION.find((p) => p.id === "demo-ecuaciones").paquete;
+const conErrores = PAQUETES_DEMOSTRACION.find((p) => p.id === "demo-con-errores").paquete;
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · M. Modelo de vista");
+{
+  const m = modelo.metadatosCneb(correcto, null);
+  const v = (e) => m.find((x) => x.etiqueta === e);
+  check("metadatos: competencia, grado y etapa salen del paquete", v("Competencia").valor === correcto.unidad.competencia_minedu && v("Grado").valor === "1.º Grado" && v("Etapa").valor === "Secundaria");
+  check("metadatos: sin validar, el CICLO no se inventa (null, con nota)", v("Ciclo CNEB").valor === null && /Validar/.test(v("Ciclo CNEB").nota));
+  check("metadatos: con la identificación del validador, el ciclo es el suyo", modelo.metadatosCneb(correcto, { ciclo: "Ciclo VI", capitulo: 90 }).find((x) => x.etiqueta === "Ciclo CNEB").valor === "Ciclo VI");
+  check("metadatos: lo que falta queda como null (identificador de capítulo)", v("Identificador de capítulo").valor === null);
+  const vacio = modelo.metadatosCneb({}, null);
+  check("metadatos de un paquete vacío: todo null, sin excepciones", vacio.every((x) => x.valor === null));
+
+  const r = modelo.recuentos(conErrores);
+  check("recuentos: 5 ejercicios, 1 plantilla, 2 sin exactamente 3 pistas", r.ejercicios === 5 && r.plantillas === 1 && r.pistasDistintasDeTres === 2, JSON.stringify(r));
+  check("recuentos del capítulo correcto: todos con 3 pistas", modelo.recuentos(correcto).pistasDistintasDeTres === 0);
+
+  const sinValidar = modelo.comprobacionesEjercicio(correcto.ejercicios[0], "$.ejercicios[0]", false, []);
+  check("sin validación: LaTeX, respuesta y contrato «sin_validar» (nunca «ok»)", sinValidar.latex === "sin_validar" && sinValidar.respuesta === "sin_validar" && sinValidar.contrato === "sin_validar");
+  check("…y en un ejercicio normal las combinaciones «no_aplica»", sinValidar.combinaciones === "no_aplica");
+  const plantilla = modelo.comprobacionesEjercicio(correcto.ejercicios[3], "$.ejercicios[3]", true, []);
+  check("plantilla validada sin hallazgos: combinaciones ok, respuesta no aplica", plantilla.combinaciones === "ok" && plantilla.respuesta === "no_aplica");
+  const hs = [
+    { severidad: "error", componente: "T1", codigo: "respuesta_incorrecta", ruta: "$.ejercicios[1].respuesta_correcta", mensaje: "x" },
+    { severidad: "advertencia", componente: "T3", codigo: "conteo_insuficiente", ruta: "$.ejercicios[10].pistas", mensaje: "y" },
+  ];
+  const c1 = modelo.comprobacionesEjercicio(correcto.ejercicios[1], "$.ejercicios[1]", true, hs);
+  check("un error T1 del ejercicio 2 marca su respuesta como error", c1.respuesta === "error" && c1.latex === "ok");
+  check("…y el hallazgo de $.ejercicios[10] NO se atribuye a $.ejercicios[1]", c1.contrato === "ok" && !modelo.dentroDe("$.ejercicios[10].pistas", "$.ejercicios[1]"));
+  check("hallazgos generales del capítulo (no de un elemento)", modelo.delCapitulo([{ ruta: "$.ejercicios" }, { ruta: "$.unidad.tema" }, { ruta: "$.metodos[0].x" }]).length === 2);
+  check("huella: el orden de las claves no importa; el contenido sí", modelo.huellaContenido({ a: 1, b: 2 }) === modelo.huellaContenido({ b: 2, a: 1 }) && modelo.huellaContenido({ a: 1 }) !== modelo.huellaContenido({ a: 2 }));
+  check("un resultado de fallo de ejecución no produce hallazgos (ni «ok»)", modelo.hallazgos({ estado: "fallo_ejecucion", ok: false, fallo: {}, ejecucion: {} }).length === 0);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · V. POST /api/admin/revision/validar (manejador)");
+{
+  const llamadas = [];
+  const validarFalso = async (s) => {
+    llamadas.push(s);
+    return { estado: "validado", ok: true, errores: [], advertencias: [], resumen: {}, identificacion: {} };
+  };
+  const deps = (sobre = {}) => ({
+    usuario: { usuarioId: "sa", rol: "SUPERADMIN" },
+    demostracionActiva: true,
+    esIdDemostracion: fuentes.esIdDemostracion,
+    validar: validarFalso,
+    ...sobre,
+  });
+  const peticion = (cuerpo, cabeceras = {}) =>
+    new Request("http://local.invalid/api/admin/revision/validar", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...cabeceras },
+      body: typeof cuerpo === "string" ? cuerpo : JSON.stringify(cuerpo),
+    });
+  const valido = { capituloId: "demo:demo-ecuaciones", paquete: correcto };
+  const r = async (cuerpo, d = deps(), cab) => {
+    const res = await manejarValidacionRevision(peticion(cuerpo, cab), d);
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+
+  check("sin sesión → 401", (await r(valido, deps({ usuario: null }))).status === 401);
+  check("DOCENTE → 403", (await r(valido, deps({ usuario: { usuarioId: "d", rol: "DOCENTE" } }))).status === 403);
+  check("DIRECTOR → 403", (await r(valido, deps({ usuario: { usuarioId: "x", rol: "DIRECTOR" } }))).status === 403);
+  check("…y en ninguno de los tres se llegó a ejecutar el validador", llamadas.length === 0);
+  check("tipo distinto de JSON → 415", (await r(valido, deps(), { "content-type": "text/plain" })).status === 415);
+  check("Content-Length por encima del máximo → 413", (await r(valido, deps(), { "content-length": String(10 * 1024 * 1024) })).status === 413);
+  check("cuerpo real por encima del máximo (sin fiarse de Content-Length) → 413", (await r({ capituloId: "demo:demo-ecuaciones", paquete: { x: "a".repeat(3 * 1024 * 1024) } })).status === 413);
+  check("JSON roto → 400", (await r("{no es json")).status === 400);
+  check("sin paquete → 400", (await r({ capituloId: "demo:demo-ecuaciones" })).status === 400);
+  check("un id que no es de demostración (p. ej. un tema real) → 404", (await r({ capituloId: "ckxyz-tema-real", paquete: correcto })).status === 404);
+  check("un id «demo:» inventado → 404", (await r({ capituloId: "demo:../../etc", paquete: correcto })).status === 404);
+  check("con la demostración desactivada → 404", (await r(valido, deps({ demostracionActiva: false }))).status === 404);
+  check("…ninguno de esos rechazos ejecutó el validador", llamadas.length === 0);
+
+  const ok1 = await r({ ...valido, catalogo: "/etc/passwd", modo: "estricta", ajustes: { conteosEstrictos: true }, lanzador: "x.py" });
+  check("SUPERADMIN + demostración → 200 con el resultado del validador", ok1.status === 200 && ok1.json?.estado === "validado");
+  const s = llamadas.at(-1);
+  check("la petición NO elige catálogo, modo, ajustes ni lanzador (sólo viaja el paquete)", s && Object.keys(s).sort().join() === "modo,paquete" && s.modo === "predeterminada");
+  check("…y el paquete viaja tal cual (texto JSON)", s && JSON.parse(s.paquete).unidad.tema === correcto.unidad.tema);
+
+  const fallo = { estado: "fallo_ejecucion", ok: false, fallo: { tipo: "interprete_no_encontrado", mensaje: "El validador no está disponible.", reintentable: false }, ejecucion: {} };
+  const f = await r(valido, deps({ validar: async () => fallo }));
+  check("validador no disponible → se devuelve como fallo_ejecucion (no como validado)", f.status === 200 && f.json?.estado === "fallo_ejecucion" && f.json?.ok === false);
+  const largo = { estado: "validado", ok: false, errores: Array.from({ length: 500 }, (_, i) => ({ severidad: "error", componente: "T1", codigo: "c", ruta: `$.ejercicios[${i}]`, mensaje: "m".repeat(1000) })), advertencias: [], resumen: {}, identificacion: {} };
+  const l = await r(valido, deps({ validar: async () => largo }));
+  check("respuesta acotada: ≤ 200 hallazgos y mensajes ≤ 300 caracteres", l.json.errores.length === 200 && l.json.errores.every((h) => h.mensaje.length <= 300));
+
+  check("demostración: activa fuera de producción", fuentes.demostracionActiva({ NODE_ENV: "development" }) === true);
+  check("demostración: DESACTIVADA en producción por defecto", fuentes.demostracionActiva({ NODE_ENV: "production" }) === false);
+  check("demostración: en producción sólo con REVISION_CURRICULAR_DEMO=1 puesto a mano", fuentes.demostracionActiva({ NODE_ENV: "production", REVISION_CURRICULAR_DEMO: "1" }) === true);
+  check("los paquetes de demostración se entregan como copia (editarlos no altera el original)", (() => {
+    const p = fuentes.paqueteDemostracion("demo:demo-ecuaciones");
+    p.unidad.tema = "cambiado";
+    return fuentes.paqueteDemostracion("demo:demo-ecuaciones").unidad.tema !== "cambiado";
+  })());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · P. Validador REAL (Python T1–T3) sobre la demostración");
+{
+  const { leerConfiguracion } = await imp("lib/ingesta/configuracion.ts");
+  const { crearValidadorCurricular } = await imp("lib/ingesta/puente.ts");
+  const conf = leerConfiguracion({ INGESTA_CATALOGO_CNEB: "ingesta/demo-catalogo-sintetico.json" }, RAIZ);
+  if (!conf.ok || !existsSync(conf.configuracion.python)) {
+    omitidas.push("P (no hay intérprete de Python en este equipo)");
+    console.log("  · OMITIDA: no hay intérprete de Python (.venv) en este equipo.");
+  } else {
+    const validar = crearValidadorCurricular(conf);
+    const a = await validar({ paquete: JSON.stringify(correcto) });
+    check("capítulo correcto: validado, sin errores", a.estado === "validado" && a.ok && a.resumen.errores === 0, JSON.stringify(a.resumen ?? a.fallo));
+    check("…con verificaciones SymPy y combinaciones de plantilla reales", a.resumen?.verificacionesMatematicas > 0 && a.resumen?.combinacionesVerificadas > 0);
+    check("…y el ciclo lo deduce el catálogo (Ciclo VI)", a.identificacion?.ciclo === "Ciclo VI");
+    const b = await validar({ paquete: JSON.stringify(conErrores) });
+    const hay = (codigo, ruta) => b.errores?.some((h) => h.codigo === codigo && h.ruta === ruta);
+    check("capítulo con errores: no superado", b.estado === "validado" && !b.ok);
+    check("…respuesta incorrecta en el ejercicio 1 (T1)", hay("respuesta_incorrecta", "$.ejercicios[0].respuesta_correcta"));
+    check("…LaTeX mal formado en el ejercicio 2 (T2)", hay("latex_mal_formado", "$.ejercicios[1].enunciado_katex"));
+    check("…combinaciones de plantilla fallidas en el ejercicio 5 (T1)", hay("combinaciones_fallidas", "$.ejercicios[4].formula_respuesta"));
+    check("…implicación inválida en el ejemplo del método (T2)", hay("implicacion_invalida", "$.metodos[0].ejemplo_katex"));
+    check("…y las pistas ≠ 3 aparecen en sus ejercicios (2 y 4 pistas)", ["$.ejercicios[2].pistas", "$.ejercicios[3].pistas"].every((ruta) => b.advertencias?.some((h) => h.ruta === ruta)));
+    const texto = JSON.stringify([a, b]);
+    check("los informes no contienen rutas del sistema ni del intérprete", !/[A-Za-z]:\\|\/Users\/|\.venv|validar_paquete|catalogo-sintetico/.test(texto));
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · B. Capítulos guardados en la base de datos (sólo lectura)");
+if (!base) {
+  omitidas.push("B (falta INGESTA_PGLITE_DIR)");
+  console.log("  · OMITIDA: falta INGESTA_PGLITE_DIR.");
+} else {
+  const { prisma, servidor, db } = base;
+  try {
+    check("sin capítulos importados: la lista real está vacía (sólo demostración)", (await fuentes.listarCapitulos()).every((o) => o.fuente === "demostracion"));
+    await prisma.institucion.create({ data: { id: "col-a", nombre: "Colegio A (sintético)" } });
+    await prisma.usuario.createMany({ data: ["sa", "d1"].map((id) => ({ id, email: `${id}@ejemplo.invalid`, passwordHash: "x", nombre: id, rol: id === "sa" ? "SUPERADMIN" : "DOCENTE", institucionId: id === "sa" ? null : "col-a" })) });
+    await prisma.nodoConocimiento.createMany({
+      data: [
+        { id: "t-imp", clave: "cneb:SINT-CAP-07:COMP_SINT_ALG", titulo: "Unidad importada", motor: "ECUACIONES_LINEALES", etapa: "SECUNDARIA", cursoMin: 1, estado: "PUBLICADO" },
+        { id: "t-cole", clave: "tema-del-colegio", titulo: "Tema del colegio", institucionId: "col-a", estado: "PUBLICADO" },
+        { id: "t-falso", clave: "cneb:FALSO:X", titulo: "Clave cneb en un colegio", institucionId: "col-a", estado: "PUBLICADO" },
+      ],
+    });
+    const marca = (i) => ({ ingesta: { ordenPaquete: i, ruta: `$.ejercicios[${i - 1}]` } });
+    const E = (id, extra) => ({ id, nodoId: "t-imp", nivel: "BASICO", motor: "ECUACIONES_LINEALES", enunciado: `ENUNCIADO-${id}`, respuestaCorrecta: `R-${id}`, ...extra });
+    await prisma.ejercicio.createMany({
+      data: [
+        E("e-imp-2", { ambito: "MAESTRO", institucionId: null, autorId: "sa", estado: "PUBLICADO", metadatos: { ...marca(2), locucionAvatar: "Narración importada" }, pistas: ["p1", "p2"], validado: true, informeValidacion: { ingesta: { verificadoPor: ["T1", "T2", "T3"] } } }),
+        E("e-imp-1", { ambito: "MAESTRO", institucionId: null, autorId: "sa", estado: "PUBLICADO", metadatos: marca(1), pistas: ["p1", "p2", "p3"] }),
+        E("e-privado", { ambito: "DOCENTE", institucionId: "col-a", autorId: "d1", estado: "BORRADOR", metadatos: marca(3) }),
+        E("e-colegio", { ambito: "MAESTRO", institucionId: "col-a", autorId: "d1", estado: "PUBLICADO", metadatos: marca(4) }),
+        E("e-manual", { ambito: "MAESTRO", institucionId: null, autorId: "sa", estado: "PUBLICADO", metadatos: {} }),
+      ],
+    });
+    await prisma.procedimiento.createMany({
+      data: [
+        { id: "p-imp", nodoId: "t-imp", tipo: "PROCEDIMIENTO", ambito: "MAESTRO", institucionId: null, autorId: "sa", titulo: "Procedimiento importado", ejemplo: "3(x-1)=9", motor: "ECUACIONES_LINEALES", pasos: [{ explica: "Quitamos el paréntesis", escribe: "3x-3=9", tipo: "transformacion" }], metadatos: { ingesta: { ordenPaquete: 1, ruta: "$.procedimientos[0]", titulosPasos: ["Quitar paréntesis"] } } },
+        { id: "m-imp", nodoId: "t-imp", tipo: "METODO", ambito: "MAESTRO", institucionId: null, autorId: "sa", titulo: "Método importado", ejemplo: "x+4=10", motor: "ECUACIONES_LINEALES", metadatos: { ingesta: { ordenPaquete: 1, ruta: "$.metodos[0]" } } },
+        { id: "p-privado", nodoId: "t-imp", tipo: "PROCEDIMIENTO", ambito: "DOCENTE", institucionId: "col-a", autorId: "d1", titulo: "PRIVADO de d1", ejemplo: "1+1", motor: "ECUACIONES_LINEALES", metadatos: { ingesta: { ordenPaquete: 2 } } },
+      ],
+    });
+    const opciones = await fuentes.listarCapitulos();
+    const reales = opciones.filter((o) => o.fuente === "base_de_datos");
+    check("la lista real trae SÓLO el tema importado del catálogo base", reales.length === 1 && reales[0].id === "t-imp", JSON.stringify(reales));
+    const c = await fuentes.cargarCapitulo("t-imp");
+    const texto = JSON.stringify(c);
+    check("el capítulo real carga, de sólo lectura y sin revalidación", c?.fuente === "base_de_datos" && c.edicion.disponible === false && c.validacion.disponible === false);
+    check("…con los ejercicios importados del catálogo base, en el orden del paquete", c.paquete.ejercicios.length === 2 && c.paquete.ejercicios[0].enunciado_katex === "ENUNCIADO-e-imp-1");
+    check("…NUNCA el banco privado de un docente ni el catálogo del colegio", !texto.includes("e-privado") && !texto.includes("ENUNCIADO-e-privado") && !texto.includes("ENUNCIADO-e-colegio") && !texto.includes("PRIVADO de d1"));
+    check("…ni lo que no trae la marca del importador", !texto.includes("ENUNCIADO-e-manual"));
+    check("…métodos y procedimientos separados, con pasos y títulos", c.paquete.metodos.length === 1 && c.paquete.procedimientos[0].pasos[0].titulo === "Quitar paréntesis" && c.paquete.procedimientos[0].pasos[0].formula_katex === "3x-3=9");
+    check("…narración del ejercicio y pistas tal como están (2: discrepancia visible)", c.paquete.ejercicios[1].locucion_avatar === "Narración importada" && modelo.recuentos(c.paquete).pistasDistintasDeTres === 1);
+    check("…evidencia guardada al importar, sin reinterpretar", c.evidencia["$.ejercicios[1]"].validado === true && c.evidencia["$.ejercicios[1]"].verificadoPor.join() === "T1,T2,T3" && c.evidencia["$.ejercicios[0]"].validado === false);
+    check("…metadatos: grado y etapa del tema; competencia sólo como identificador; ciclo sin inventar", c.paquete.unidad.grado_minimo === "1.º Grado" && c.paquete.unidad.etapa === "Secundaria" && /COMP_SINT_ALG/.test(c.paquete.unidad.competencia_minedu) && modelo.metadatosCneb(c.paquete, null).find((x) => x.etiqueta === "Ciclo CNEB").valor === null);
+    check("…versión: no disponible (no se inventa)", c.publicacion.version === null);
+    check("un tema de colegio (aunque su clave empiece por cneb:) no se carga", (await fuentes.cargarCapitulo("t-falso")) === null && (await fuentes.cargarCapitulo("t-cole")) === null);
+    check("un id inexistente → null", (await fuentes.cargarCapitulo("no-existe")) === null);
+  } catch (e) {
+    check("la parte B se ejecuta sin errores", false, e?.message?.split("\n").slice(-3).join(" | "));
+  } finally {
+    await prisma.$disconnect();
+    await servidor.stop();
+    await db.close();
+  }
+}
+
+console.log(`\nRevisión curricular: ${ok} correctas, ${fallos.length} fallidas${omitidas.length ? `, omitidas: ${omitidas.join("; ")}` : ""}`);
+process.exit(fallos.length ? 1 : 0);

@@ -720,7 +720,11 @@ console.log("\n · H. Comprobaciones estáticas: rutas, bandera y cableado");
   // de arriba ya garantiza que no activa la bandera.
   check("4. ningún archivo .env* (salvo .env.example) versionado ni pendiente de versionar", !archivos.some((f) => /(^|\/)\.env/.test(f) && !/(^|\/)\.env\.example$/.test(f)));
   check("4. nada usa NEXT_PUBLIC_ para la ingesta", !archivos.some((f) => !f.startsWith("node_modules/") && f !== "qa/ingesta-admin.mjs" && /\.(ts|tsx|js|mjs|json)$/.test(f) && readFileSync(path.join(RAIZ, f), "utf8").includes("NEXT_PUBLIC_INGESTA")));
-  check("A. /admin/revision NO existe (fuera del alcance de T7)", !archivos.some((f) => f.startsWith("app/admin/revision") || f.startsWith("app/(admin)/revision")));
+  // T8 (revisión curricular): /admin/revision YA existe, pero sólo revisa y valida.
+  // Lo que T7 protegía sigue igual: ni la página, ni su ruta, ni sus módulos
+  // alcanzan la importación ni la publicación, ni miran la bandera.
+  const revision = archivos.filter((f) => /^(app\/admin\/revision|app\/api\/admin\/revision|components\/admin\/revision|lib\/revision)\//.test(f) && /\.(tsx?|jsx?)$/.test(f));
+  check("A. /admin/revision existe y no importa ni publica (sin importador, sin flujo T7, sin bandera)", revision.length > 0 && revision.every((f) => !/lib\/ingesta\/(importador|admin-|almacen)|INGESTA_CURRICULAR_HABILITADA|publicarCorreccionPendiente/.test(readFileSync(path.join(RAIZ, f), "utf8"))), revision.join(", "));
   check("A. ninguna página ni componente de cliente importa el flujo", !archivos.some((f) => /\.(tsx?|jsx?)$/.test(f) && !f.startsWith("qa/") && !f.startsWith("lib/ingesta/") && !f.startsWith("app/api/admin/ingesta/") && /lib\/ingesta\/admin-/.test(readFileSync(path.join(RAIZ, f), "utf8"))));
 }
 
