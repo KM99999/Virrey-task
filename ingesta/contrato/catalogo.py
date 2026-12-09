@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .esquema import PATRON_CAPITULO_ID
+from .esquema import PATRON_CAPITULO_ID, PREFIJO_CLAVE_DERIVADA
 
 MAX_BYTES_CATALOGO = 1024 * 1024
 _RE_PARENTESIS = re.compile(r"\s*\(.*\)\s*$")
@@ -169,6 +169,10 @@ def _capitulos(valor: Any, ids_competencia: set[str], ciclo_por_grado: dict[str,
         ident = _texto(cap.get("id"), f"{donde}.id")
         if not _RE_CAPITULO_ID.match(ident):
             raise ErrorCatalogo(f"{donde}.id: formato no admitido")
+        if ident.lower().startswith(PREFIJO_CLAVE_DERIVADA):
+            # Reservado a las claves DERIVADAS del importador: un id oficial
+            # nunca puede confundirse con una de ellas.
+            raise ErrorCatalogo(f"{donde}.id: el prefijo «{PREFIJO_CLAVE_DERIVADA}» está reservado")
         competencias = _lista_textos(cap.get("competencia_ids"), f"{donde}.competencia_ids")
         desconocidas = [c for c in competencias if c not in ids_competencia]
         if desconocidas:

@@ -171,3 +171,19 @@ def test_pertenencia_de_ejercicios_t6_1():
     unicos = [s for s in sentencias_sql if s.upper().startswith("CREATE UNIQUE INDEX") and "paquete_curricular_ejercicios" in s]
     assert any(s.endswith('("paqueteId", "ruta")') for s in unicos), unicos
     assert any(s.endswith('("paqueteId", "ejercicioId")') for s in unicos), unicos
+
+
+def test_origen_del_capitulo_d2():
+    """D2 (Virrey): id oficial o clave derivada `der.…`, y la base lo distingue."""
+    sql = BORRADOR.read_text(encoding="utf-8")
+    sentencias_sql = sentencias(sql)
+    assert "CREATE TYPE \"OrigenCapitulo\" AS ENUM ('CATALOGO', 'DERIVADA')" in sentencias_sql
+    tabla = sql.split('CREATE TABLE "paquetes_curriculares"', 1)[1].split(");", 1)[0]
+    assert '"origenCapitulo" "OrigenCapitulo",' in tabla
+    completo = next(s for s in sentencias_sql if "importado_completo" in s)
+    assert '"origenCapitulo" IS NOT NULL' in completo
+    origen = next(s for s in sentencias_sql if "paquetes_curriculares_origen_capitulo" in s)
+    assert "left(lower(\"capituloId\"), 4) = 'der.'" in origen
+    assert "(\"origenCapitulo\" = 'DERIVADA')" in origen
+    diff = DIFF.read_text(encoding="utf-8")
+    assert "+enum OrigenCapitulo {" in diff and "+  origenCapitulo  OrigenCapitulo?" in diff

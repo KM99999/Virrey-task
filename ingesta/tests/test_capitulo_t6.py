@@ -128,3 +128,21 @@ def test_catalogo_rechaza_capitulos_mal_formados(capitulos, motivo):
 
 def test_catalogo_sin_clave_capitulos():
     assert catalogo_desde_dict(CATALOGO).capitulos is None
+
+
+# ── D2 (Virrey): id oficial o clave derivada ────────────────────────────────
+
+
+def test_el_informe_dice_si_el_catalogo_trae_capitulos():
+    """El importador elige id oficial o clave derivada según esto; no lo adivina."""
+    assert validar(minimo(), catalogo_con_capitulos()).a_dict()["catalogo"] == {"capitulos": True}
+    assert validar(minimo(), catalogo_desde_dict(CATALOGO)).a_dict()["catalogo"] == {"capitulos": False}
+    assert validar(minimo(), None).a_dict()["catalogo"] == {"capitulos": None}
+
+
+@pytest.mark.parametrize("ident", ["der.sec1.algebra.x", "DER.otro", "Der.x"])
+def test_prefijo_de_clave_derivada_reservado_en_el_catalogo(ident):
+    datos = copy.deepcopy(CATALOGO)
+    datos["capitulos"] = [{"id": ident, "competencia_ids": ["COMP_SINT_ALG"]}]
+    with pytest.raises(ErrorCatalogo, match="reservado"):
+        catalogo_desde_dict(datos)

@@ -377,7 +377,23 @@ export const parametroSchema = z.union([parametroRangoSchema /* el actual, sin c
 
 ## 6. Duplicados y versionado
 
-### 6.1 Identidad del capítulo y clave del tema — dirección D2 elegida, ⏳ falta el identificador
+### 6.1 Identidad del capítulo y clave del tema — ✅ D2 decidido por Virrey (id oficial o clave derivada)
+
+> **Actualización (decisión de Virrey):** D2 queda **decidido**.
+>
+> - Si existe, se usa el id oficial y estable del catálogo, verificado por T3
+>   contra `capitulos[]`.
+> - Si el catálogo no trae `capitulos[]` (el real, hoy), se usa una clave
+>   **derivada, determinista y documentada**:
+>   `der.<etapa>-<grado>.<rama>.<tema>`. Se marca `origenCapitulo = DERIVADA` y
+>   **nunca** se presenta como oficial.
+> - El sha256 del archivo sigue siendo sólo el detector de duplicados.
+>
+> Algoritmo, normalización, colisiones y cambio de tema:
+> [`T6_1_INTEGRACION.md` §10.2](T6_1_INTEGRACION.md). Lo que sigue es el
+> análisis previo y se conserva como historia; la alternativa R2 (con `CAPnn`)
+> **no** se adoptó.
+
 
 **Dirección elegida (equipo):**
 
@@ -393,7 +409,8 @@ export const parametroSchema = z.union([parametroRangoSchema /* el actual, sin c
 - El contrato v2.2 tampoco tiene campo de capítulo.
 - `codigo_paquete` sólo da un número `CAPnn`, que es una posición en el libro,
   con un formato sin confirmar y con la versión del contrato incluida.
-- **D2 no se puede dar por resuelto.**
+- *(Antes de la decisión de Virrey)* D2 no podía darse por resuelto con el
+  catálogo solo: de ahí la clave derivada.
 
 **Alternativas para revisión:**
 

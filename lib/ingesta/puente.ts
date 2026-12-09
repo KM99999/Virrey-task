@@ -251,6 +251,15 @@ function entero(valor: unknown, campo: string): number {
   return valor;
 }
 
+/** `catalogo.capitulos` del informe (D2). Ausente = desconocido; mal formado = fallo. */
+function catalogoConCapitulos(valor: unknown): boolean | null {
+  if (valor === undefined) return null;
+  exigir(valor !== null && typeof valor === "object" && !Array.isArray(valor), "catalogo no válido");
+  const c = (valor as Record<string, unknown>).capitulos;
+  exigir(c === null || typeof c === "boolean", "catalogo.capitulos no válido");
+  return c as boolean | null;
+}
+
 function booleano(valor: unknown, campo: string): boolean {
   exigir(typeof valor === "boolean", `${campo} no es booleano`);
   return valor;
@@ -342,6 +351,7 @@ export function interpretarInforme(documento: unknown, ejecucion: MetadatosEjecu
     politicaLote: d.politica_lote as "revertir" | "omitir_items",
     sha256: (d.sha256 as string | null) ?? null,
     identificacion,
+    catalogoConCapitulos: catalogoConCapitulos(d.catalogo),
     resumen,
     itemsInvalidos: (d.items_invalidos as unknown[]).map((x) => texto(x, "items_invalidos")),
     errores,

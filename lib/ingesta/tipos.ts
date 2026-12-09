@@ -112,6 +112,11 @@ export interface ResultadoValidado {
   politicaLote: "revertir" | "omitir_items";
   sha256: string | null;
   identificacion: Identificacion;
+  /**
+   * D2 (Virrey): ¿el catálogo con el que se validó trae `capitulos[]`?
+   * `null` = desconocido (sin catálogo o informe anterior a la extensión).
+   */
+  catalogoConCapitulos: boolean | null;
   resumen: ResumenValidacion;
   itemsInvalidos: string[];
   errores: ErrorValidacion[];

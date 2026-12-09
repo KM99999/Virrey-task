@@ -40,6 +40,10 @@ VERSION_CONTRATO = "2.2"
 #: Formato del identificador canónico de capítulo (D2). Sin `:` porque T6 lo usa
 #: como separador en la clave del tema (`cneb:<capitulo>:<competencia>`).
 PATRON_CAPITULO_ID = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+# D2 (Virrey): prefijo de las claves de capítulo DERIVADAS por el importador
+# (grado + rama + tema) cuando el catálogo no trae ids oficiales. Ningún id
+# oficial de `capitulos[]` puede empezar así (lo rechaza el catálogo).
+PREFIJO_CLAVE_DERIVADA = "der."
 
 DIFICULTADES = ("Básico", "Intermedio", "Avanzado")
 #: Anexo 1: ramas disciplinares de los libros (Secundaria).

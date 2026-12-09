@@ -129,6 +129,9 @@ class InformeValidacion:
     hallazgos: list[Hallazgo]
     items_invalidos: list[str]
     sha256: str | None = None
+    # D2 (Virrey): ¿el catálogo usado trae `capitulos[]`? None = sin catálogo.
+    # El importador elige con esto entre id oficial y clave derivada.
+    catalogo_capitulos: bool | None = None
 
     @property
     def errores(self) -> list[Hallazgo]:
@@ -150,6 +153,7 @@ class InformeValidacion:
             "resumen": self.resumen,
             "items_invalidos": self.items_invalidos,
             "hallazgos": [h.a_dict() for h in self.hallazgos],
+            "catalogo": {"capitulos": self.catalogo_capitulos},
         }
 
 
@@ -837,7 +841,8 @@ def _informe(v: _Validador, paquete: Any, p: Politica, estadisticas: dict[str, i
         "verificaciones_matematicas": estadisticas["verificaciones"],
         "combinaciones_verificadas": estadisticas["combinaciones"],
     }
-    return InformeValidacion(ok, importable, p.lote, v.identificacion, resumen, hallazgos, invalidos, sha256)
+    con_capitulos = None if v.catalogo is None else v.catalogo.capitulos is not None
+    return InformeValidacion(ok, importable, p.lote, v.identificacion, resumen, hallazgos, invalidos, sha256, con_capitulos)
 
 
 class _ClaveDuplicada(Exception):

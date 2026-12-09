@@ -45,7 +45,7 @@ catálogo se lee en tiempo de ejecución desde una ruta local.
 | `codigo_paquete` | texto | sí | no | `^[A-Z0-9][A-Z0-9_-]{2,63}$` | Identificador único del paquete. El patrón del ejemplo `SEC-1-ALG-CAP01-V2_2` sólo da **advertencias** (formato no confirmado, D2): si encaja, se deducen capítulo y grado, y se comparan con `version` y `grado_minimo`. |
 | `version` | texto | sí | no | `"2.2"` | Versión del contrato. |
 | `marco_curricular` | texto | sí | no | ≤ 200 | Igual al del catálogo → OK; empieza por «CNEB» pero difiere → advertencia `marco_curricular_distinto` (A2 y el ejemplo usan textos distintos); otro → `marco_curricular_no_admitido`. |
-| `capitulo_id` | texto | **no** (extensión D2, T6) | sí | `^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$` | Identificador canónico del capítulo. **Opcional para validar** (A2 no lo trae; ausente no produce hallazgos ni cambia la identificación); **obligatorio para importar** (T6). Si figura, se verifica contra `capitulos[]` del catálogo (ver «Extensión D2»). Nunca se deduce de `codigo_paquete`. |
+| `capitulo_id` | texto | **no** (extensión D2, T6) | sí | `^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$` | Identificador canónico del capítulo. **Opcional para validar** (A2 no lo trae; ausente no produce hallazgos ni cambia la identificación). **Obligatorio para importar sólo si el catálogo trae `capitulos[]`**; si no, la unidad usa una clave derivada y este valor se guarda sólo como «declarado» (D2, Virrey: `T6_1_INTEGRACION.md` §10.2). Si figura, se verifica contra `capitulos[]` del catálogo (ver «Extensión D2»). Nunca se deduce de `codigo_paquete`. |
 
 ### `unidad` (objeto, requerido)
 
@@ -180,7 +180,18 @@ usan catálogos sintéticos de pruebas:
 | `capitulo_grado_no_corresponde`, `capitulo_rama_no_corresponde` | error | El grado o la rama no son los del capítulo. |
 
 `capitulo_verificado = true` sólo cuando el capítulo existe y todo corresponde.
-El importador (T6) exige `capitulo_verificado = true`.
+
+- **Informe:** desde D2 el informe lleva también
+  `catalogo: {"capitulos": true | false | null}`:
+  - `true`: el catálogo trae `capitulos[]`;
+  - `false`: no los trae;
+  - `null`: no se validó con catálogo.
+- **Importador (T6):**
+  - con `true`, exige `capitulo_verificado = true`;
+  - con `false`, usa la clave derivada `der.<etapa>-<grado>.<rama>.<tema>`;
+  - con `null`, rechaza.
+- **Prefijo reservado:** `der.` (sin distinguir mayúsculas) está reservado a
+  las claves derivadas. Un catálogo con un capítulo `der.…` es inválido.
 
 ## Conteos (configurables)
 

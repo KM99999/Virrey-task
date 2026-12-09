@@ -11,7 +11,8 @@
  *   4. validación T1–T3 por el puente T4 (FUERA de la transacción)
  *   5. el sha256 del informe debe ser el de los bytes
  *   6. lectura estructural de esos mismos bytes
- *   7. identidad (capitulo_id verificado + competencia_id) y motor (N1)
+ *   7. identidad (D2: capitulo_id oficial verificado o clave derivada
+ *      determinista, según el catálogo + competencia_id) y motor (N1)
  *   8. correspondencia con los modelos de la app (pura, sin BD)
  *   9. UNA transacción: bloqueo de la unidad → versión nueva → contenido
  *      (ejercicios REconciliados con los de la unidad, T6.1 · B6) → archivar
@@ -26,7 +27,7 @@
 import { createHash } from "node:crypto";
 
 import { MAX_ENTRADA_MOTOR } from "./configuracion.ts";
-import { resolverIdentidad } from "./identidad.ts";
+import { claveDeUnidad, resolverIdentidad } from "./identidad.ts";
 import {
   ErrorAlmacen,
   type CambiosEjercicios,
@@ -142,7 +143,7 @@ export async function importarPaqueteCurricular(
         codigoPaquete: extra.codigoPaquete ?? null,
         capituloId: identidad?.capituloId ?? null,
         competenciaId: identidad?.competenciaId ?? null,
-        resumen: { codigo, ...(extra.resumen ?? {}) },
+        resumen: { codigo, origenCapitulo: identidad?.origen ?? null, ...(extra.resumen ?? {}) },
         informe: { errores, advertencias },
         importadoPorId: contexto.usuarioId,
       });
@@ -219,7 +220,16 @@ export async function importarPaqueteCurricular(
   }
 
   // ── 7. Identidad (D2/D4) y motor (N1) ──
-  const ident = resolverIdentidad(paquete.metadata_catalogo.capitulo_id, v);
+  const ident = resolverIdentidad(
+    {
+      capituloId: paquete.metadata_catalogo.capitulo_id,
+      etapa: paquete.unidad.etapa,
+      grado: paquete.unidad.grado_minimo,
+      rama: paquete.unidad.rama_disciplinaria,
+      tema: paquete.unidad.tema,
+    },
+    v,
+  );
   if (!ident.ok) {
     return rechazar(ident.codigo, [{ codigo: ident.codigo, ruta: ident.ruta, mensaje: ident.mensaje, componente: "T6" }], codigoPaquete);
   }
@@ -296,12 +306,26 @@ async function persistir(
   plan: PlanImportacion,
   c: Contexto9,
 ): Promise<{ paqueteId: string; version: number; versionAnteriorId: string | null; cambios: CambiosEjercicios }> {
-  const { capituloId, competenciaId, clave } = c.identidad;
+  const { capituloId, competenciaId, clave, origen, claveDerivada } = c.identidad;
   const autorId = c.contexto.usuarioId;
 
   // Serializa dos importaciones de la MISMA unidad: la segunda espera a que la
   // primera confirme o revierta, y entonces ve su versión vigente.
   await tx.bloquearUnidad(clave);
+
+  // D2: si esta unidad ya se importó con clave DERIVADA (catálogo sin
+  // capitulos[]) y ahora llega con id oficial, importarla aparte la duplicaría.
+  // La re-clave es una operación explícita (pendiente), no un efecto lateral.
+  if (origen === "CATALOGO" && claveDerivada !== null) {
+    await tx.bloquearUnidad(claveDeUnidad(claveDerivada, competenciaId));
+    if ((await tx.ultimaVersion(claveDerivada, competenciaId)) > 0) {
+      throw new AbortoImportacion(
+        "unidad_con_clave_derivada",
+        "$.metadata_catalogo.capitulo_id",
+        "esta unidad ya existe con clave derivada: hace falta re-clavarla a su id oficial antes de importar",
+      );
+    }
+  }
 
   const vigente = await tx.paqueteVigente(capituloId, competenciaId);
   const nodo = await tx.buscarNodoPorClave(clave);
@@ -328,6 +352,7 @@ async function persistir(
     ...plan.paquete,
     sha256: c.sha256,
     capituloId,
+    origenCapitulo: origen,
     competenciaId,
     version,
     motor: c.motor,
@@ -426,7 +451,7 @@ async function persistir(
     usuarioId: autorId,
     accion: "importar_paquete",
     paqueteId,
-    datos: { sha256: c.sha256, capituloId, competenciaId, version, versionAnteriorId: vigente?.id ?? null, ejercicios: { ...cambios } },
+    datos: { sha256: c.sha256, capituloId, origenCapitulo: origen, capituloDeclarado: c.identidad.capituloDeclarado, competenciaId, version, versionAnteriorId: vigente?.id ?? null, ejercicios: { ...cambios } },
   });
   return { paqueteId, version, versionAnteriorId: vigente?.id ?? null, cambios };
 }

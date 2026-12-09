@@ -25,7 +25,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { crearAlmacenPrisma, restriccionDeP2002, traducirErrorPrisma } from "../lib/ingesta/almacen-prisma.ts";
-import { claveDeUnidad } from "../lib/ingesta/identidad.ts";
+import { claveDerivada, claveDeUnidad, MAX_CLAVE, normalizarParaClave, PATRON_CAPITULO_ID } from "../lib/ingesta/identidad.ts";
 import { ErrorAlmacen } from "../lib/ingesta/importacion-tipos.ts";
 import { importarPaqueteCurricular, OPCIONES_POR_DEFECTO } from "../lib/ingesta/importador.ts";
 import { MOTORES_EXTERNOS_PENDIENTES, resolverMotor, tablaMotores } from "../lib/ingesta/motores.ts";
@@ -167,6 +167,8 @@ function validadorFalso(sobre = () => ({})) {
       versionContrato: "2.2",
       politicaLote: solicitud.ajustes?.politicaLote ?? "revertir",
       sha256: createHash("sha256").update(bytes).digest("hex"),
+      // El catálogo sintético trae capitulos[] → modo CATÁLOGO (D2) por defecto.
+      catalogoConCapitulos: true,
       identificacion: {
         codigoPaquete: p.metadata_catalogo?.codigo_paquete ?? null, version: "2.2", capitulo: 7, etapa: "Secundaria",
         grado: "1.º Grado", ciclo: "Ciclo VI", rama: "Álgebra", competenciaId: comp?.id ?? null,
@@ -210,7 +212,12 @@ console.log("\n · A. Importación válida y correspondencia con los modelos");
   const r = await e.importar(t);
   const s = e.almacen.instantanea();
   check("paquete válido → importado, versión 1, sin versión anterior", r.estado === "importado" && r.version === 1 && r.versionAnteriorId === null, ver(r));
-  check("  …identidad = (capitulo_id, competencia_id) y clave cneb:", igual(r.identidad, { capituloId: "SINT-CAP-07", competenciaId: "COMP_SINT_ALG", clave: "cneb:SINT-CAP-07:COMP_SINT_ALG" }));
+  check("  …identidad = (capitulo_id, competencia_id) y clave cneb:", igual(r.identidad, {
+    capituloId: "SINT-CAP-07", competenciaId: "COMP_SINT_ALG", clave: "cneb:SINT-CAP-07:COMP_SINT_ALG",
+    // D2 (Virrey): la identidad dice de dónde sale el capítulo (T6_1_INTEGRACION.md §10).
+    origen: "CATALOGO", capituloDeclarado: "SINT-CAP-07", claveDerivada: "der.secundaria-1.algebra.tema-sintetico-de-ecuaciones",
+  }), ver(r.identidad));
+  check("  …la versión guarda origenCapitulo = CATALOGO", s.paquetes.find((p) => p.estado === "IMPORTADO")?.origenCapitulo === "CATALOGO");
   check("  …conteos", igual(r.conteos, { metodos: 1, procedimientos: 1, ejercicios: 2, omitidos: 0 }));
   check("  …sha256 de los bytes exactos", r.sha256 === sha(t));
   const p = s.paquetes[0];
@@ -875,6 +882,113 @@ console.log("\n · K. grafico_svg: comprobación estricta (lista blanca, < 5 KB,
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · L. D2 (Virrey): id oficial o clave derivada determinista; versiones (N2); motores");
+{
+  const base = { etapa: "Secundaria", grado: "1.º Grado", rama: "Álgebra", tema: "Ecuaciones lineales de primer grado" };
+  const k = claveDerivada(base);
+  check("clave derivada documentada: der.<etapa>-<grado>.<rama>.<tema>", k.ok && k.clave === "der.secundaria-1.algebra.ecuaciones-lineales-de-primer-grado", ver(k));
+  check("  …determinista (misma entrada → misma clave)", igual(claveDerivada({ ...base }), k));
+  const variantes = [
+    { ...base, rama: "ALGEBRA" },
+    { ...base, rama: "algebra" },
+    { ...base, tema: "  Ecuaciones   LINEALES de primer grado " },
+    { ...base, tema: "Ecuaciones: lineales — de primer grado." },
+    { ...base, etapa: "SECUNDARIA" },
+  ];
+  check("  …tildes, mayúsculas, espacios y puntuación no cambian la clave", variantes.every((x) => claveDerivada(x).clave === k.clave), ver(variantes.map((x) => claveDerivada(x).clave)));
+  check("  …normalización NFKD: «Ñandú Ü» → «nandu-u»", normalizarParaClave("Ñandú Ü") === "nandu-u");
+  check("  …grado, rama o tema distintos → clave distinta",
+    claveDerivada({ ...base, grado: "2.º Grado" }).clave !== k.clave && claveDerivada({ ...base, rama: "Geometría" }).clave !== k.clave
+    && claveDerivada({ ...base, tema: "Ecuaciones lineales de segundo grado" }).clave !== k.clave);
+  const largoA = claveDerivada({ ...base, tema: "Tema ".repeat(30) + "final A" });
+  const largoB = claveDerivada({ ...base, tema: "Tema ".repeat(30) + "final B" });
+  check("  …tema largo → recortado a ≤ 80 con sufijo de 10 hex del sha256",
+    largoA.ok && largoA.clave.length <= MAX_CLAVE && /-[0-9a-f]{10}$/.test(largoA.clave) && PATRON_CAPITULO_ID.test(largoA.clave), ver(largoA));
+  check("  …dos temas largos que sólo difieren al final NO colisionan", largoB.ok && largoA.clave !== largoB.clave, ver([largoA, largoB]));
+  check("  …tema sin caracteres válidos → error (no se inventa una clave)", !claveDerivada({ ...base, tema: "¿? —" }).ok);
+  check("  …grado no reconocible → error", !claveDerivada({ ...base, grado: "Grado único" }).ok);
+  check("  …toda clave derivada cumple el patrón de capitulo_id y empieza por der.", [k, largoA, largoB].every((x) => PATRON_CAPITULO_ID.test(x.clave) && x.clave.startsWith("der.")));
+
+  const derivado = (sobre = () => ({})) => validadorFalso((p, b) => ({
+    catalogoConCapitulos: false,
+    ...sobre(p, b),
+    identificacion: { capituloVerificado: false, ...(sobre(p, b).identificacion ?? {}) },
+  }));
+  const DER = "der.secundaria-1.algebra.tema-sintetico-de-ecuaciones";
+
+  // Modo derivado
+  const e = entorno({ validar: derivado() });
+  const r1 = await e.importar(texto(paquete()));
+  check("modo derivado (catálogo sin capitulos[]) → importado con clave der.…", r1.estado === "importado" && r1.identidad.capituloId === DER && r1.identidad.origen === "DERIVADA"
+    && r1.identidad.clave === `cneb:${DER}:COMP_SINT_ALG`, ver(r1));
+  check("  …el capitulo_id declarado NO decide la identidad: se guarda como declarado", r1.identidad.capituloDeclarado === "SINT-CAP-07");
+  const otraDeclaracion = await e.importar(texto({ ...paquete(), metodos: [{ ...paquete().metodos[0], titulo: "Método corregido" }], metadata_catalogo: { ...paquete().metadata_catalogo, capitulo_id: "SINT-CAP-08" } }));
+  check("  …otro capitulo_id declarado, mismo grado/rama/tema → MISMA unidad (versión 2)", otraDeclaracion.estado === "importado" && otraDeclaracion.identidad.capituloId === DER && otraDeclaracion.version === 2, ver(otraDeclaracion));
+
+  // N2 sobre la unidad derivada
+  const s1 = e.almacen.instantanea();
+  const v1 = s1.paquetes.find((p) => p.id === r1.paqueteId);
+  const v2 = s1.paquetes.find((p) => p.id === otraDeclaracion.paqueteId);
+  check("N2: la versión anterior se conserva, sin vigencia y con su contenido", v1 && v1.estado === "IMPORTADO" && v1.vigente === false && v1.reemplazadoEn !== null && v1.version === 1 && v1.tema === "Tema sintético de ecuaciones");
+  check("N2: una sola versión vigente por identidad", s1.paquetes.filter((p) => p.vigente && p.capituloId === DER).length === 1 && v2.vigente === true);
+  check("N2: un solo tema para la unidad (las referencias al tema siguen valiendo)", s1.nodos.filter((n) => n.clave === `cneb:${DER}:COMP_SINT_ALG`).length === 1);
+  const dup = await e.importar(texto({ ...paquete(), metodos: [{ ...paquete().metodos[0], titulo: "Método corregido" }], metadata_catalogo: { ...paquete().metadata_catalogo, capitulo_id: "SINT-CAP-08" } }));
+  check("N2: reimportar los MISMOS bytes es idempotente (duplicado, nada cambia)", dup.estado === "duplicado" && igual(contenido(e.almacen.instantanea()), contenido(s1)), ver(dup));
+
+  // Un fallo no deja la unidad sin vigente
+  const eFallo = entorno({ validar: derivado(), almacen: crearAlmacenMemoria({ fallos: { marcarVigente: 2 } }) });
+  await eFallo.importar(texto(paquete()));
+  const corr = paquete();
+  corr.metodos[0].titulo = "Método corregido";
+  const rf = await eFallo.importar(texto(corr));
+  const sf = eFallo.almacen.instantanea();
+  check("N2: una corrección que FALLA no deja la unidad sin versión vigente", rf.estado === "fallido" && sf.paquetes.filter((p) => p.vigente && p.capituloId === DER).length === 1
+    && sf.paquetes.find((p) => p.vigente)?.version === 1, ver(rf));
+
+  // Cambio de tema → otra unidad
+  const renombrado = await e.importar(texto(paquete({ tema: "Tema sintético de ecuaciones (renombrado)" })));
+  const s2 = e.almacen.instantanea();
+  check("cambio de tema → clave derivada NUEVA, versión 1 de otra unidad (documentado)", renombrado.estado === "importado" && renombrado.version === 1
+    && renombrado.identidad.capituloId === "der.secundaria-1.algebra.tema-sintetico-de-ecuaciones-renombrado", ver(renombrado));
+  check("  …la unidad anterior NO se toca: sigue vigente", s2.paquetes.some((p) => p.vigente && p.capituloId === DER) && s2.nodos.length === 2);
+
+  // Modo desconocido
+  const desconocido = await entorno({ validar: validadorFalso(() => ({ catalogoConCapitulos: null })) }).importar(texto(paquete()));
+  check("catálogo de modo desconocido (catalogo.capitulos = null) → catalogo_desconocido, nada escrito", desconocido.estado === "rechazado" && desconocido.codigo === "catalogo_desconocido", ver(desconocido));
+  const noDerivable = await entorno({ validar: derivado() }).importar(texto(paquete({ tema: "¿? —" })));
+  check("modo derivado con tema no normalizable → capitulo_no_derivable", noDerivable.estado === "rechazado" && noDerivable.codigo === "capitulo_no_derivable", ver(noDerivable));
+  const sinCompDer = await entorno({ validar: derivado(() => ({ identificacion: { competenciaId: null } })) }).importar(texto(paquete()));
+  check("modo derivado sin competencia resuelta → competencia_no_identificada", sinCompDer.codigo === "competencia_no_identificada", ver(sinCompDer));
+
+  // Modo catálogo: der. reservado; unidad ya derivada
+  const reservado = await entorno({ validar: validadorFalso(() => ({ identificacion: { capituloVerificado: true } })) }).importar(texto(paquete({ capitulo: "der.algo" })));
+  check("modo catálogo: un capitulo_id con prefijo der. nunca pasa por oficial", reservado.estado === "rechazado" && reservado.codigo === "capitulo_id_discrepante", ver(reservado));
+  const almacen = crearAlmacenMemoria();
+  await entorno({ almacen, validar: derivado() }).importar(texto(paquete()));
+  const antes = almacen.instantanea();
+  const mismoArchivo = await entorno({ almacen }).importar(texto(paquete()));
+  check("modo catálogo con el MISMO archivo ya importado como derivado → duplicado (atajo sha256, nada cambia)", mismoArchivo.estado === "duplicado", ver(mismoArchivo));
+  const otroArchivo = paquete();
+  otroArchivo.metodos[0].titulo = "Método revisado";
+  const oficial = await entorno({ almacen }).importar(texto(otroArchivo));
+  const despues = almacen.instantanea();
+  check("modo catálogo con la unidad ya importada con clave derivada → unidad_con_clave_derivada", oficial.estado === "fallido" && oficial.codigo === "unidad_con_clave_derivada", ver(oficial));
+  check("  …nada cambia: la unidad derivada sigue vigente y no se crea otra", igual(contenido(despues), contenido(antes)) && despues.paquetes.some((p) => p.vigente && p.capituloId === DER));
+  const otraComp = await entorno({ almacen }).importar(texto(paquete({ competencia: 1 })));
+  check("  …otra competencia del mismo capítulo sí importa (otra unidad, D4)", otraComp.estado === "importado" && otraComp.identidad.origen === "CATALOGO", ver(otraComp));
+
+  // Motores: exactamente los cinco de la app (+ alias «lineales»)
+  const ENUM = ["ARITMETICA", "DERIVADAS", "ECUACIONES_LINEALES", "FACTORIZACION", "FRACCIONES"];
+  const tabla = tablaMotores();
+  check("motores: la tabla cubre EXACTAMENTE los cinco valores del enum Tema", igual([...new Set(tabla.map((m) => m.tema))].sort(), ENUM), ver(tabla));
+  check("motores: ids aceptados = los 5 nombres del enum en minúsculas + alias «lineales»",
+    igual(tabla.map((m) => m.motorId).sort(), ["aritmetica", "derivadas", "ecuaciones_lineales", "factorizacion", "fracciones", "lineales"]), ver(tabla.map((m) => m.motorId)));
+  check("motores: «lineales» es alias de ECUACIONES_LINEALES, no un sexto motor", resolverMotor(true, "lineales").motor === resolverMotor(true, "ecuaciones_lineales").motor);
+  check("motores: algebra_simbolica_v1 (cliente) sigue SIN correspondencia", !resolverMotor(true, "algebra_simbolica_v1").ok && MOTORES_EXTERNOS_PENDIENTES.includes("algebra_simbolica_v1"));
+  check("motores: los nombres del enum en mayúsculas no son ids de paquete", ENUM.every((t) => !resolverMotor(true, t).ok));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 console.log("\n · I. Punta a punta: puente T4 → Python REAL → importador → almacén en memoria");
 const temporal = mkdtempSync(path.join(tmpdir(), "importador-t6-"));
 try {
@@ -922,14 +1036,25 @@ try {
     check(nombre, x.estado === "rechazado" && x.codigo === codigo && extra(x), ver(x));
   });
 
-  // Catálogo SIN capitulos[] (como el real hoy): nada se puede importar.
+  // Catálogo SIN capitulos[] (como el real hoy). Antes de la decisión D2 de
+  // Virrey esto BLOQUEABA (capitulo_no_verificado); ahora importa con una
+  // clave DERIVADA no oficial (T6_1_INTEGRACION.md §10).
   const sinCapitulos = path.join(temporal, "catalogo-sin-capitulos.json");
   const { capitulos: _c, ...resto } = CATALOGO;
   writeFileSync(sinCapitulos, JSON.stringify(resto), "utf8");
   const vSin = crearValidadorCurricular(leerConfiguracion({ INGESTA_CATALOGO_CNEB: sinCapitulos, INGESTA_TIEMPO_MAXIMO_MS: "180000" }, RAIZ));
-  const rSin = await entorno({ validar: vSin }).importar(texto(paquete()));
-  check("catálogo sin capitulos[] (estado real) → capitulo_no_verificado: BLOQUEA la importación", rSin.estado === "rechazado" && rSin.codigo === "capitulo_no_verificado"
-    && rSin.advertencias.some((a) => a.codigo === "capitulo_no_verificable"), ver(rSin));
+  const eSin = entorno({ validar: vSin });
+  const rSin = await eSin.importar(texto(paquete()));
+  check("catálogo sin capitulos[] (estado real) → importado con clave DERIVADA (D2, Virrey)", rSin.estado === "importado"
+    && rSin.identidad?.origen === "DERIVADA" && rSin.identidad?.capituloId === "der.secundaria-1.algebra.tema-sintetico-de-ecuaciones"
+    && rSin.identidad?.clave === "cneb:der.secundaria-1.algebra.tema-sintetico-de-ecuaciones:COMP_SINT_ALG", ver(rSin));
+  check("  …el informe REAL de T3 dice catalogo.capitulos = false", (await vSin({ paquete: new TextEncoder().encode(texto(paquete())), modo: "predeterminada" })).catalogoConCapitulos === false);
+  check("  …el capitulo_id declarado se guarda como declarado, NO como identidad", rSin.identidad?.capituloDeclarado === "SINT-CAP-07");
+  check("  …la advertencia capitulo_no_verificable se conserva", rSin.advertencias.some((a) => a.codigo === "capitulo_no_verificable"), ver(rSin.advertencias));
+  check("  …la versión guarda origenCapitulo = DERIVADA", eSin.almacen.instantanea().paquetes.find((p) => p.estado === "IMPORTADO")?.origenCapitulo === "DERIVADA");
+  const rSinCap = await entorno({ validar: vSin }).importar(texto(paquete({ capitulo: SIN_CAPITULO })));
+  check("  …sin capitulo_id en el paquete también importa (derivada; nada se inventa)", rSinCap.estado === "importado" && rSinCap.identidad?.capituloDeclarado === null, ver(rSinCap));
+  check("  …el informe REAL con capitulos[] dice catalogo.capitulos = true", (await validar({ paquete: new TextEncoder().encode(texto(paquete())), modo: "predeterminada" })).catalogoConCapitulos === true);
 } finally {
   rmSync(temporal, { recursive: true, force: true });
 }

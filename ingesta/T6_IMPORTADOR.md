@@ -9,13 +9,13 @@
 > `prisma/schema.prisma` y `prisma/migrations/` no cambian. El esquema que el
 > importador necesita está en el borrador `ingesta/bd_t5/`, ampliado en T6.
 >
-> **Hoy no se puede importar ningún paquete real.** Hay dos bloqueos de datos
-> del cliente:
+> **Identidad del capítulo (D2), decidida por Virrey:** con el catálogo real,
+> que no tiene `capitulos[]`, la unidad se identifica con una clave **derivada**
+> determinista (`der.…`, no oficial). Ver §4 y `T6_1_INTEGRACION.md` §10.2.
 >
-> 1. El catálogo CNEB real no tiene `capitulos[]`, así que ningún `capitulo_id`
->    se puede verificar (`capitulo_no_verificado`). Ver §4.
-> 2. El `motor_id` del paquete de ejemplo no tiene correspondencia confirmada
->    (`motor_sin_correspondencia`). Ver §6.
+> **Sigue habiendo un bloqueo de datos del cliente:** el `motor_id` del paquete
+> de ejemplo no tiene correspondencia confirmada (`motor_sin_correspondencia`).
+> Ver §6 y el mensaje para el cliente en `T6_1_INTEGRACION.md` §10.4.
 >
 > El resto de bloqueos está en §12.
 >
@@ -87,7 +87,7 @@ Decisiones de diseño:
 | 5 | El sha256 del informe = el de los bytes | `sha256_discrepante` |
 | 6 | `importable` y, con `revertir`, `ok` | `validacion_con_errores`, con los hallazgos T1–T3 y sus rutas |
 | 7 | Lectura estructural de los mismos bytes; sólo catálogo maestro | `estructura_invalida`, `institucion_no_admitida` |
-| 8 | Identidad (§4) y motor (§6) | `capitulo_id_ausente`, `capitulo_id_discrepante`, `capitulo_no_verificado`, `competencia_no_identificada`, `motor_sin_correspondencia`, `motor_incoherente` |
+| 8 | Identidad (§4) y motor (§6) | `catalogo_desconocido`, `capitulo_id_ausente`, `capitulo_id_discrepante`, `capitulo_no_verificado`, `capitulo_no_derivable`, `competencia_no_identificada`, `motor_sin_correspondencia`, `motor_incoherente` |
 | 9 | Correspondencia pura con los modelos (§3) | `excede_limite_app`, `ejercicio_no_valido_app`, `motor_no_reproduce`, `enunciado_repetido`, `svg_inseguro`, `svg_no_soportado`, `etapa_no_admitida`, `grado_no_admitido` |
 | 10 | **Una** transacción (§7) | `colision_clave_tema`, `colision_ejercicio_maestro`, `ejercicio_archivado_fuera_de_ingesta`, `omision_en_correccion`, `estado_inconsistente`, `conflicto_concurrente` (reintentable), `error_base_datos` |
 | 11 | Fuera de la transacción: registrar el intento RECHAZADO o FALLIDO | Si el registro también falla, se devuelve el motivo original. |
@@ -138,6 +138,20 @@ Los mensajes de error de la forma de rango son idénticos a los de antes, y
 
 ## 4. Estrategia de identidad (D2, D4)
 
+> **D2 (Virrey).** El modo lo decide el catálogo (`catalogo.capitulos` del
+> informe T3):
+>
+> - **con** `capitulos[]`, se aplica lo que sigue (id oficial verificado,
+>   `origenCapitulo = CATALOGO`);
+> - **sin** `capitulos[]`, `capitulo_id` = clave derivada
+>   `der.<etapa>-<grado>.<rama>.<tema>` (`origenCapitulo = DERIVADA`), y el
+>   `capitulo_id` declarado sólo se guarda como «declarado»;
+> - con un informe que no lo diga, `catalogo_desconocido`.
+>
+> Una unidad que ya exista con clave derivada no se duplica al llegar con id
+> oficial: `unidad_con_clave_derivada`. Algoritmo completo en
+> `T6_1_INTEGRACION.md` §10.2.
+
 - **Unidad = (`capitulo_id`, `competencia_id`).**
   - `capitulo_id` es `metadata_catalogo.capitulo_id`. Es un campo nuevo del
     contrato, opcional para validar y **obligatorio para importar**.
@@ -158,10 +172,11 @@ Los mensajes de error de la forma de rango son idénticos a los de antes, y
 - **Forma propuesta del catálogo:** ver `CONTRATO_V2_2.md`, «Extensión D2».
   Los ids de capítulo de las pruebas son **sintéticos** (`SINT-CAP-07`).
 
-> ⚠ **Bloqueo de datos:** el catálogo real (`catalogo_cneb_secundaria_minedu_v2.json`)
-> no trae `capitulos[]`. T3 emite entonces la advertencia `capitulo_no_verificable`
-> y el importador rechaza el paquete (`capitulo_no_verificado`). Lo fija la
-> prueba de punta a punta (§10, parte I) y `tests/test_identidad_capitulo_d2.py`.
+> **Catálogo real sin `capitulos[]`:** T3 emite la advertencia
+> `capitulo_no_verificable` y `catalogo.capitulos = false`. Antes de la
+> decisión de Virrey el importador rechazaba el paquete
+> (`capitulo_no_verificado`); ahora lo importa con clave **derivada**. Lo fija
+> la prueba de punta a punta (§11, parte I), y la parte L prueba el algoritmo.
 
 ## 5. Versionado (N2)
 
@@ -343,7 +358,8 @@ Opciones (`OPCIONES_POR_DEFECTO`):
 | `codigoMateria` | `MAT` | `[A-Za-z0-9_-]{2,24}` |
 
 El validador usa las variables `INGESTA_*` de T4 (`PUENTE_T4.md`).
-`INGESTA_CATALOGO_CNEB` debe apuntar a un catálogo **con** `capitulos[]`.
+Con `INGESTA_CATALOGO_CNEB` apuntando a un catálogo **con** `capitulos[]`, las
+unidades usan el id oficial. Sin él, la clave derivada (D2).
 
 ## 11. Cómo ejecutar las pruebas
 
@@ -351,7 +367,7 @@ Ninguna necesita una base de datos.
 
 ```bash
 npm run typecheck
-npm run qa:ingesta-importador     # 188 comprobaciones (A–K)
+npm run qa:ingesta-importador     # 228 comprobaciones (A–L)
 npm run qa:ingesta-tipos-prisma   # borrador → prisma generate (URL de marcador) → tsc
 npm run qa:ingesta-puente
 node --experimental-strip-types --no-warnings qa/ingesta-t6-preparacion.mjs
@@ -365,7 +381,8 @@ Qué prueba cada parte de `qa/ingesta-importador.mjs`:
 | A–G, J | Almacén **en memoria** (`qa/ingesta-almacen-memoria.mjs`) + validador **falso** | Lógica: rechazos, identidad, versiones, atomicidad (fallos inyectados en cada operación), concurrencia con y sin bloqueo, propiedad, motor y la reconciliación de ejercicios de B6 (J). **Simula** las restricciones únicas y el aislamiento de PostgreSQL. |
 | K | Funciones puras | Comprobación estricta de SVG (29 rechazos, 2 válidos) y su efecto en el importador |
 | H | Adaptador Prisma con transacción **falsa** | Qué filtros y qué datos se envían: el SQL del bloqueo parametrizado, `MAESTRO` en escrituras y archivo, la traducción de P2002 y que no se filtran mensajes. **No** prueba PostgreSQL. |
-| I | Puente T4 + **Python real** + almacén en memoria | Punta a punta con catálogo y paquetes **sintéticos**: importación válida (sin motor y con `lineales`); competencia desconocida, respuesta incorrecta (T1), LaTeX inválido (T2), combinación de plantilla que falla, capítulo ausente, desconocido o de otra competencia; catálogo sin `capitulos[]` |
+| I | Puente T4 + **Python real** + almacén en memoria | Punta a punta con catálogo y paquetes **sintéticos**: importación válida (sin motor y con `lineales`); competencia desconocida, respuesta incorrecta (T1), LaTeX inválido (T2), combinación de plantilla que falla, capítulo ausente, desconocido o de otra competencia; catálogo sin `capitulos[]` → clave derivada (D2) |
+| L | Funciones puras + almacén en memoria + validador falso | D2 (Virrey): clave derivada (normalización, longitud y sufijo hash, errores), modos catálogo/derivado/desconocido, `der.` reservado, `unidad_con_clave_derivada`, cambio de tema → otra unidad; garantías N2; lista exacta de motores y alias `lineales` |
 
 `qa/ingesta-tipos-prisma.mjs` aplica el diff del borrador a una **copia** del
 esquema y genera el cliente en `node_modules/.cache` con una URL de marcador.
@@ -385,7 +402,7 @@ importador, hay que verificar en una base desechable o en staging:
 
 | # | Bloqueo | Efecto hoy |
 |---|---|---|
-| 1 | **D2:** el catálogo no tiene `capitulos[]` con ids oficiales | Ningún paquete real se importa (`capitulo_no_verificado`). |
+| 1 | ~~**D2:** el catálogo no tiene `capitulos[]` con ids oficiales~~ | **Decidido por Virrey:** se importa con clave derivada no oficial (`T6_1_INTEGRACION.md` §10.2). Un catálogo con ids oficiales sigue siendo deseable. |
 | 2 | **N1:** el `motor_id` del cliente (`algebra_simbolica_v1`) no tiene correspondencia | Los paquetes con ese motor se rechazan. |
 | 3 | ~~**B6:** `ejercicios_maestro_unico` no excluye ARCHIVADO~~ | **Resuelto en T6.1** sin tocar el índice: los ejercicios se reutilizan entre versiones. Falta verificarlo en una base real (`T6_1_INTEGRACION.md` §5). |
 | 4 | Aprobación del borrador A ampliado + migración | El adaptador no se puede usar contra la base actual. |

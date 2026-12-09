@@ -44,6 +44,14 @@ function restriccionesVioladas(estado) {
     unico(paquetes, (p) => (p.estado === "IMPORTADO" ? p.sha256 : null), "sha256_importado") ??
     unico(paquetes, (p) => (p.vigente ? `${p.capituloId}|${p.competenciaId}` : null), "vigente_unico") ??
     unico(paquetes, (p) => (p.estado === "IMPORTADO" ? `${p.capituloId}|${p.competenciaId}|${p.version}` : null), "version_unica") ??
+    // D2: `paquetes_curriculares_importado_completo` + `…_origen_capitulo` del borrador.
+    (paquetes.some(
+      (p) =>
+        p.estado === "IMPORTADO" &&
+        (!["CATALOGO", "DERIVADA"].includes(p.origenCapitulo) || (p.origenCapitulo === "DERIVADA") !== p.capituloId.toLowerCase().startsWith("der.")),
+    )
+      ? "otra"
+      : null) ??
     unico([...estado.nodos.values()], (n) => n.clave, "clave_tema") ??
     unico(
       [...estado.ejercicios.values()],

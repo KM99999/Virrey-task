@@ -18,8 +18,9 @@
 > | SVG | 🟡 Hay comprobación estricta implementada (rechaza lo peligroso). **Sigue sin destino de almacenamiento:** necesita aprobación (§2). |
 > | Correspondencia de `algebra_simbolica_v1` | 🔴 **Sin resolver:** no hay prueba de una correspondencia exacta (§3). |
 > | Python en producción | 🔴 Hay diseño, pero no se ha desplegado (§4). |
-> | `capitulos[]` en el catálogo (D2) | 🔴 Dato del cliente (§6) |
-> | Verificación en una base real | 🔴 Pendiente de autorización; la lista está en §5 |
+> | Identidad del capítulo (D2) | ✅ **Decidido por Virrey e implementado:** id oficial verificado si el catálogo trae `capitulos[]`; si no, clave derivada determinista `der.…`, marcada como no oficial (§10.2) |
+> | Verificación en una base real | 🔴 Autorizada sólo en desarrollo/pruebas, pero **no hay destino identificable**: no se aplicó (§10.8). La lista está en §5. |
+> | Motores | ✅ Auditados (§10.3). `algebra_simbolica_v1` 🔴 pendiente del cliente (mensaje en §10.4) |
 
 Documentos relacionados: [`T6_IMPORTADOR.md`](T6_IMPORTADOR.md),
 [`ESQUEMA_BD_T5.md`](ESQUEMA_BD_T5.md) y [`PUENTE_T4.md`](PUENTE_T4.md).
@@ -381,7 +382,7 @@ en producción**, y con una copia de seguridad previa.
 
 | # | Decisión | Bloquea |
 |---|---|---|
-| D2 | Catálogo con `capitulos[]` (`id` oficial, `competencia_ids`, grado y rama) | Cualquier importación real |
+| D2 | ✅ Decidido (Virrey, §10.2). Sigue siendo **deseable** un catálogo con `capitulos[]` (id oficial): hasta entonces las unidades usan clave derivada | — |
 | N1 | Tabla `motor_id` → motor de la app (§3) | Paquetes con motor |
 | SVG | Aprobar el destino (§2.3) | Paquetes con gráficos |
 | Python | Aprobar el servicio, el plan y los secretos (§4) | Validar en producción |
@@ -439,3 +440,269 @@ se documenta.
 | **Automáticas, sin base de datos** | `npm run typecheck`; `qa:ingesta-importador`, con las partes nuevas J (B6) y K (SVG), más la parte I de punta a punta con Python real; `qa:ingesta-tipos-prisma`; `qa:ingesta-puente`; `qa/ingesta-t6-preparacion.mjs`; pytest (incluye `test_borrador_bd_t5.py` con la tabla de pertenencia); regresiones `hito1`, `matematicas`, `pmv3-tutor-motor`, `pmv3-pizarra-sincronia`, `rigor` | Ver el informe de la tarea |
 | **Base de datos simulada** | El almacén en memoria (restricciones únicas, atomicidad, bloqueo) y la transacción falsa de Prisma | Es una simulación, **no** PostgreSQL |
 | **Base de datos real** | **Ninguna** | Pendiente (§5) |
+
+## 10. Virrey — decisiones confirmadas y pendientes (decisions confirmed and pending)
+
+### 10.1 Resumen
+
+| Tema | Decisión de Virrey | Estado en el código |
+|---|---|---|
+| **D2** · identidad del capítulo | Id oficial y estable de MINEDU/catálogo si existe. Si no, clave **derivada, determinista y documentada** de grado, rama y tema. El hash del archivo queda aparte. La identidad del capítulo, distinta de la de competencia/paquete. Nunca inventar ids oficiales ni llamar oficial a una clave derivada. | ✅ **Implementado** (§10.2). Funciona con el catálogo actual sin `capitulos[]`, sin inventar registros. |
+| **Motores** | Auditar los cinco motores reales. No inventar correspondencias: un id desconocido sigue rechazado. | ✅ Auditados (§10.3). Mensaje para el cliente listo (§10.4). `algebra_simbolica_v1` **sigue pendiente** del cliente. |
+| **N2** · versiones | Versiones anteriores consultables e inalteradas; una vigente por identidad; referencias y clones válidos; un fallo no deja la unidad sin vigente; reimportar idéntico es idempotente; una corrección crea versión nueva. | ✅ Confirmado con pruebas (§10.5), **simuladas**: no hay PostgreSQL (§10.8). |
+| **B6** | Seguir investigando sin debilitar `ejercicios_maestro_unico`. | ✅ Resuelto en código desde T6.1 (§1); el índice no se toca. Falta la base real (§5, fila 5). |
+| **Migración** | Sólo en desarrollo/pruebas y sólo tras comprobar destino, copia, rol, permisos y reversión. Nunca producción. | ⛔ **No aplicada.** No hay destino identificable (§10.8). Revisión de seguridad en §10.7. |
+
+### 10.2 D2 — algoritmo de identidad (`lib/ingesta/identidad.ts`)
+
+**Quién decide el modo.** El **catálogo** con el que T3 validó, nunca el
+paquete. T3 añade al informe `catalogo: {capitulos: true | false | null}`
+(`ingesta/contrato/validar.py`), y el puente lo lee como
+`catalogoConCapitulos` (`lib/ingesta/puente.ts`).
+
+| `catalogo.capitulos` | Modo | `capituloId` de la unidad | `origenCapitulo` |
+|---|---|---|---|
+| `true` | **CATÁLOGO** | `metadata_catalogo.capitulo_id`, **verificado** por T3 contra `capitulos[]`. Sin él → `capitulo_id_ausente`; no verificado → `capitulo_no_verificado` (como en T6). | `CATALOGO` |
+| `false` | **DERIVADO** | `claveDerivada(etapa, grado, rama, tema)`. Un `capitulo_id` declarado **no decide nada**: nadie lo puede verificar. Se guarda como `capituloDeclarado` en el resultado y en la auditoría. | `DERIVADA` |
+| `null` / ausente | — | Rechazo `catalogo_desconocido`: no se sabe con qué catálogo se validó. | — |
+
+**Clave derivada:**
+
+```
+der.<etapa>-<grado>.<rama>.<tema>
+p. ej.  der.secundaria-1.algebra.ecuaciones-lineales-de-primer-grado
+        (la unidad del paquete de ejemplo del cliente)
+```
+
+- **Entradas:** `unidad.etapa`, `unidad.grado_minimo` («N.º Grado» → `N`),
+  `unidad.rama_disciplinaria` y `unidad.tema`. Se leen de los **mismos bytes**
+  que validó T3.
+- **Normalización** (`normalizarParaClave`):
+  1. Unicode NFKD.
+  2. Quitar marcas diacríticas (`\p{M}`).
+  3. Minúsculas.
+  4. Toda racha de caracteres fuera de `[a-z0-9]` → `-`.
+  5. Quitar `-` en los extremos.
+
+  Así, «Álgebra» = «ALGEBRA» = «algebra», y «Ecuaciones: lineales» =
+  «ecuaciones   lineales». Si una parte queda vacía → `capitulo_no_derivable`.
+  Un grado que no siga «N.º Grado» también da `capitulo_no_derivable`.
+- **Longitud:** como máximo 80 caracteres, el patrón de `capitulo_id`. Si no
+  cabe, el **tema** se recorta y se le añade
+  `-<10 hex del sha256 del tema normalizado COMPLETO>`. Dos temas largos que
+  sólo difieren al final siguen dando claves distintas (probado).
+- **Prefijo reservado `der.`:** T3 rechaza un catálogo con un capítulo
+  `der.…` (`ingesta/contrato/catalogo.py`). En modo catálogo, un `capitulo_id`
+  `der.…` se rechaza. En la base, el CHECK `paquetes_curriculares_origen_capitulo`
+  ata `der.` a `DERIVADA` y lo demás a `CATALOGO`. Una clave derivada **no
+  puede** pasar por oficial.
+- **Tres identidades separadas:**
+  - **unidad** = `(capituloId, competenciaId)`;
+  - **tema** = `cneb:<capituloId>:<competenciaId>`;
+  - **archivo** = sha256 de los bytes, que sólo sirve para el atajo
+    «duplicado» y para el índice `sha256_importado`.
+
+  La competencia sigue siendo el `id` del catálogo (coincidencia exacta, T3):
+  dos competencias del mismo capítulo son dos unidades (D4).
+
+**Colisiones:**
+
+- **Dos capítulos distintos con grado, rama, tema y competencia iguales tras
+  normalizar caen en la misma unidad.** La segunda importación sería la
+  «versión 2» de la primera.
+  - Con el catálogo actual no hay forma de distinguirlos: el tema **es** el
+    nombre del capítulo.
+  - Mitigación: el resultado y la auditoría guardan `capituloDeclarado` y el
+    `tema`.
+  - Pendiente para T7: el administrador debe **confirmar** toda importación
+    que cree una versión 2 o posterior en modo derivado, viendo el tema
+    anterior y el nuevo.
+- Una colisión de la clave del tema con contenido que no es del importador
+  sigue siendo `colision_clave_tema`. Nunca se arregla con `claveUnica()`.
+
+**Cambio de tema:**
+
+- En modo derivado, **renombrar el tema es otra clave, y por tanto otra
+  unidad** (versión 1).
+- La unidad anterior **no se toca**: sigue vigente, con su tema, sus
+  ejercicios y su progreso (probado).
+- Retirarla o fusionarla es una operación **explícita** de T7 o posterior. No
+  ocurre como efecto lateral de una importación.
+- Corregir el contenido **sin** cambiar el tema crea la versión 2 de la misma
+  unidad, aunque cambie el `capitulo_id` declarado (probado).
+
+**Paso de derivado a oficial:**
+
+- Si el cliente publica después `capitulos[]`, la primera importación en modo
+  catálogo de una unidad que ya existe con clave derivada (misma competencia y
+  misma clave derivada) se **aborta** con `unidad_con_clave_derivada`. No se
+  crea un duplicado.
+  - La transacción bloquea las dos claves en orden fijo: oficial y después
+    derivada.
+  - En PostgreSQL, el bloqueo consultivo por transacción es reentrante.
+- El mismo archivo exacto da `duplicado` antes de llegar ahí.
+- La **re-clave** (cambiar `capituloId`/`clave` y `origenCapitulo` en sitio,
+  conservando los ids de filas) queda pendiente: es una operación de
+  mantenimiento con auditoría, fuera de T6.
+
+**¿Funciona con el catálogo actual?** Sí.
+`catalogo_cneb_secundaria_minedu_v2.json` no tiene `capitulos[]`. El modo
+derivado no necesita **ningún** registro nuevo en el catálogo: sólo usa el `id`
+de competencia, que ya existe. La parte I de `qa:ingesta-importador` lo prueba
+de punta a punta con Python real y un catálogo sin `capitulos[]`: antes
+bloqueaba (`capitulo_no_verificado`), ahora importa con origen `DERIVADA`.
+
+**Pruebas que cambiaron porque cambió el comportamiento, por decisión de
+Virrey:**
+
+- `qa/ingesta-importador.mjs` A: la identidad lleva ahora `origen`,
+  `capituloDeclarado` y `claveDerivada`.
+- `qa/ingesta-importador.mjs` I: «catálogo sin `capitulos[]`» pasa de
+  «bloquea» a «importa con clave derivada».
+- `ingesta/tests/test_identidad_capitulo_d2.py`: los documentos ya no dicen
+  «D2 no queda resuelto», sino que D2 está decidido.
+
+**Esquema (borrador, no aplicado):**
+
+- `enum OrigenCapitulo {CATALOGO, DERIVADA}`;
+- columna `paquetes_curriculares.origenCapitulo` (nula para RECHAZADO/FALLIDO
+  y obligatoria en `importado_completo`);
+- CHECK `paquetes_curriculares_origen_capitulo`.
+
+### 10.3 Motores — auditoría
+
+| Motor de la app (enum `Tema`, migración `20260826120000_paso1_fundacion`) | Nombre visible (`TEMAS_LECCION`, `lib/leccion/temas.ts`) | Clave de lección | `motor_id` aceptado por el importador |
+|---|---|---|---|
+| `ARITMETICA` | Aritmética | `aritmetica` | `aritmetica` |
+| `FRACCIONES` | Fracciones | `fracciones` | `fracciones` |
+| `ECUACIONES_LINEALES` | Ecuaciones lineales | `lineales` | `ecuaciones_lineales`, `lineales` |
+| `FACTORIZACION` | Factorización | `factorizacion` | `factorizacion` |
+| `DERIVADAS` | Derivadas | `derivadas` | `derivadas` |
+
+Hallazgos sobre los alias:
+
+- **`lineales` es un alias, no un sexto motor.** Es la clave de lección de
+  `ECUACIONES_LINEALES`. `SOLVERS_POR_TEMA` (`lib/leccion/correccion.ts`) asigna
+  `lineales` y `ecuaciones_lineales` al **mismo** corrector.
+- El banco de diagnóstico de la semilla usa los nombres del enum en minúsculas
+  (`ecuaciones_lineales`, …), que `temaAEnum` convierte.
+- El importador acepta exactamente 6 ids:
+  - los 5 nombres del enum en minúsculas;
+  - `lineales`.
+
+  No acepta mayúsculas ni parecidos (`Lineales`, `lineal`, `ECUACIONES_LINEALES`).
+- **Sin correspondencia:** `algebra_simbolica_v1`, el único `motor_id` del
+  cliente, que sale del paquete de ejemplo.
+  - `CORRESPONDENCIAS_AUTORIZADAS` sigue vacía.
+  - El paquete se rechaza con `motor_sin_correspondencia` (probado en la parte L
+    y de punta a punta en la I).
+
+### 10.4 Mensaje para el cliente (motores)
+
+> **Asunto: Correspondencia de `motor_id` en los paquetes curriculares v2.2**
+>
+> Hola. Para importar paquetes con `"tiene_motor": true` necesitamos saber a qué
+> corrector de la plataforma corresponde cada `motor_id`. Hoy la plataforma
+> tiene exactamente cinco correctores automáticos:
+>
+> | Corrector | Qué corrige | `motor_id` que ya aceptamos |
+> |---|---|---|
+> | Aritmética | operaciones con enteros | `aritmetica` |
+> | Fracciones | operaciones con fracciones | `fracciones` |
+> | Ecuaciones lineales | ecuaciones de primer grado con una incógnita | `ecuaciones_lineales` (o `lineales`) |
+> | Factorización | factorización de polinomios | `factorizacion` |
+> | Derivadas | derivadas de funciones | `derivadas` |
+>
+> El paquete de ejemplo usa `"motor_id": "algebra_simbolica_v1"`, que no está en
+> esta lista. No lo asignamos por nuestra cuenta, porque el nombre sugiere un
+> motor de álgebra general (polinomios, inecuaciones, sistemas…) y sólo tenemos
+> uno de ecuaciones lineales. Mientras no lo confirmen, los paquetes con ese
+> valor se rechazan sin importar nada.
+>
+> Para cada `motor_id` que vayan a usar, ¿nos pueden indicar una de estas tres
+> opciones?
+>
+> 1. **Corresponde a uno de los cinco correctores** (diga cuál).
+> 2. **Ninguno:** la unidad se importará sin corrección automática
+>    (`"tiene_motor": false`).
+> 3. **Es un motor nuevo:** sería un desarrollo aparte.
+>
+> Y una pregunta más: ¿un mismo `motor_id` puede usarse para temas distintos
+> (por ejemplo, `algebra_simbolica_v1` para ecuaciones lineales **y** para
+> polinomios)? Si es así, necesitaríamos la correspondencia por tema, o ids
+> distintos por tema.
+>
+> Gracias.
+
+### 10.5 N2 — confirmación
+
+| Garantía | Cómo se cumple | Prueba (simulada) |
+|---|---|---|
+| Las versiones anteriores se pueden consultar y no cambian | La versión anterior queda `IMPORTADO`, `vigente = false` y con `reemplazadoEn`. Su fila, su `informe` y su pertenencia (`paquete_curricular_ejercicios`, con copia de `contenido`) no se reescriben. Sus procedimientos se **archivan**, no se borran. Las FK son `RESTRICT`. | C, J, L («la versión anterior se conserva…») |
+| Una vigente por identidad | El índice parcial `paquetes_curriculares_vigente_unico (capituloId, competenciaId) WHERE vigente`, más el bloqueo consultivo de la unidad | C, E, L |
+| Referencias y clones siguen válidos | Un solo tema (`NodoConocimiento`) por unidad, con clave estable. Los ejercicios son la **misma fila** en todas las versiones (B6) y lo quitado se archiva, nunca se borra. Los clones (Hito 3, `origen_maestro_id`) apuntan a ids que no cambian. | J, L («un solo tema…») |
+| Un fallo nunca deja la unidad sin vigente | Todo ocurre en **una** transacción, y la vigencia cambia al final. Si algo falla, se revierte y la anterior sigue vigente. | D, L («una corrección que FALLA…») |
+| Reimportar lo idéntico es idempotente | Atajo por sha256, más el índice `sha256_importado`. Resultado `duplicado`, sin escribir nada. | C, E, L |
+| Una corrección crea versión nueva | Mismo `(capituloId, competenciaId)` → `ultimaVersion + 1`. Los ejercicios se reconcilian (B6). | C, J, L |
+
+Límites:
+
+- **Cambiar el tema en modo derivado no es una corrección, es otra unidad**
+  (§10.2).
+- Todo lo anterior se ha probado con el almacén en memoria y con la
+  transacción falsa de Prisma, **no** con PostgreSQL (§5).
+
+### 10.6 SVG y Python: hallazgos
+
+- **SVG:** sin cambios desde §2.
+  - `lib/ingesta/svg.ts` rechaza lo peligroso (`svg_inseguro`) y lo que pase de
+    5 KB.
+  - Un SVG seguro sigue rechazado (`svg_no_soportado`) porque **no hay destino
+    aprobado**: el editor no tiene campo de gráfico y la propuesta §2.3 está
+    pendiente.
+- **Python:** el `.venv` local es Python 3.12.10, con `sympy==1.14.0`,
+  `mpmath==1.3.0` y `pytest==9.2.0` (`ingesta/requirements.txt`). Las partes I y
+  L lanzan T1–T3 reales por el puente T4.
+  - En producción sigue sin haber Python: Vercel no lo tiene y Render es
+    `runtime: node`.
+  - El servicio de §4.2 sigue siendo un diseño pendiente de aprobación.
+
+### 10.7 Migración — revisión de seguridad
+
+Revisado sobre `ingesta/bd_t5/A_paquetes_curriculares.sql` y `A_schema_prisma.diff`:
+
+| Aspecto | Hallazgo |
+|---|---|
+| **Aditiva** | Sí. Sólo: `CREATE TYPE` (3: `EstadoPaquete`, `OrigenCapitulo`, `AccionEjercicioPaquete`), `CREATE TABLE` (2), `ADD COLUMN` nulas sin DEFAULT en `nodos_conocimiento`, `procedimientos` y `ejercicios`, índices y CHECK sobre las tablas **nuevas**, y FK sobre columnas nuevas. Sin `DROP`, `RENAME`, `UPDATE` ni `DELETE`, y sin cambios en `ejercicios_maestro_unico` (`test_borrador_bd_t5.py`). |
+| **RLS** | `ENABLE ROW LEVEL SECURITY` **sin políticas** en `paquetes_curriculares` y `paquete_curricular_ejercicios`: ningún rol sin BYPASSRLS ve filas. No se usa `FORCE`. El dueño de la tabla (el rol que ejecuta la migración, el mismo que usa Prisma) **sí** las ve. **Requisito:** que `DATABASE_URL`/`DIRECT_URL` conecten con ese rol, o con uno con BYPASSRLS. Si no, el importador leería 0 filas. Es la comprobación 10 de §5. |
+| **Grants** | `REVOKE ALL` a `anon` y `authenticated`, condicionado a que el rol exista (Supabase), para que la Data API no exponga las tablas. Ningún `GRANT`, `POLICY`, `SECURITY DEFINER` ni `BYPASSRLS` en el borrador (probado). |
+| **Propiedad** | Las tablas nuevas pertenecen al rol que ejecuta `migrate deploy`. No hay `ALTER … OWNER`. Si el rol de la app fuera otro, haría falta un `GRANT` explícito y revisado. No se añade a ciegas. |
+| **FK** | `paqueteId` (nodos, procedimientos, ejercicios y pertenencia) → `ON DELETE RESTRICT`: un paquete con contenido no se puede borrar. Pertenencia → ejercicio: `ON DELETE SET NULL`, que conserva la historia (`contenido`). `importadoPorId` → usuario, como en T5. |
+| **Unicidad** | `sha256_importado` (parcial, IMPORTADO); `vigente_unico` (parcial, vigente); `version_unica` (parcial, IMPORTADO); pertenencia `(paqueteId, ruta)` y `(paqueteId, ejercicioId)`. `ejercicios_maestro_unico` **no se toca**. |
+| **CHECK** | `sha256_formato`, `importado_completo` (ahora incluye `origenCapitulo`), `grado_rango`, `vigente_importado`, `version_positiva`, `capitulo_formato`, `origen_capitulo` y `versionEjercicio >= 1`. Todos sobre tablas nuevas, así que los datos actuales no pueden violarlos. |
+| **Clones** | Compatibles. Las columnas nuevas de `ejercicios`, `procedimientos` y `nodos_conocimiento` son nulas. Un clon futuro (Hito 3) no hereda `paqueteId` salvo que se copie a propósito, y `ejerciciosDeUnidad` sólo mira filas `MAESTRO` sin colegio. |
+| **Reversión** | Antes de que haya datos: `DROP TABLE` de las 2 tablas, `DROP TYPE` de los 3 enums, y `DROP COLUMN` de `paqueteId`/`capacidadCneb` en las 3 tablas existentes. Es **destructivo**: sólo se documenta y no se ejecuta. Con datos importados, la reversión real es una copia de seguridad previa. |
+| **Fuera del historial** | Sigue en `ingesta/bd_t5/`. `vercel-build` (`migrate deploy`) **no** la ejecuta. Pasarla a `prisma/migrations/` necesita aprobación. |
+
+### 10.8 Base de datos de desarrollo/pruebas: comprobaciones
+
+| Comprobación previa (Virrey) | Resultado |
+|---|---|
+| Identificar el destino sin imprimir credenciales | **No hay destino.** `DATABASE_URL`, `DIRECT_URL`, `SHADOW_DATABASE_URL`, `PGHOST`, `PGDATABASE` y `SUPABASE_URL` no están definidas. No existe `.env` (sólo `.env.example`). No hay `psql`, `pg_ctl` ni Docker. Sólo se comprobó si existían los nombres; no se leyó ningún valor. |
+| Demostrar que es desarrollo/pruebas | Imposible sin destino. |
+| Confirmar que es aditiva | ✅ (§10.7) |
+| Copia de seguridad, rol, permisos y reversión | Sin destino no se pueden comprobar. |
+| Base desechable local | Se intentó instalar `@electric-sql/pglite` (PostgreSQL en proceso, desechable) en el directorio temporal de la sesión, fuera del proyecto. **El entorno denegó la instalación** y no se reintentó por otra vía. |
+
+**Conclusión: la migración NO se aplicó en ningún entorno.** Para aplicarla en
+desarrollo/pruebas hace falta una de estas dos cosas:
+
+- **(a)** Una base de desarrollo/pruebas identificable (p. ej. un proyecto
+  Supabase de staging con nombre inequívoco) con:
+  - su URL en un `.env` local que no se sube al repositorio;
+  - una copia de seguridad o un punto de restauración previo;
+  - el rol que usará Prisma (dueño de las tablas o con BYPASSRLS).
+- **(b)** Permiso para instalar PGlite, o un PostgreSQL local o en Docker,
+  sólo para las pruebas de §5.
+
+Después se ejecuta la lista de §5 completa.

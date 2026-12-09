@@ -67,7 +67,7 @@
    @@map("procedimientos")
  }
  
-@@ -1742,3 +1766,120 @@
+@@ -1742,3 +1766,132 @@
  
    @@map("imagenes_contenido")
  }
@@ -78,6 +78,14 @@
 +///   · IMPORTADO: la transacción se confirmó; el contenido cuelga de esta fila.
 +///   · RECHAZADO: la validación (T1–T3) encontró errores; no se importó nada.
 +///   · FALLIDO:   validado, pero la transacción falló y se revirtió entera.
++/// T6 · D2: origen del `capituloId` de una versión importada.
++///   · CATALOGO: id oficial, verificado contra `capitulos[]` del catálogo.
++///   · DERIVADA: clave `der.…` calculada de etapa, grado, rama y tema; NO es oficial.
++enum OrigenCapitulo {
++  CATALOGO
++  DERIVADA
++}
++
 +enum EstadoPaquete {
 +  IMPORTADO
 +  RECHAZADO
@@ -101,8 +109,12 @@
 +  estado          EstadoPaquete
 +  /// `metadata_catalogo.codigo_paquete`. NO es único: ver ESQUEMA_BD_T5.md (D2).
 +  codigoPaquete   String?
-+  /// T6 · D2: `metadata_catalogo.capitulo_id`, verificado contra `capitulos[]` del catálogo.
++  /// T6 · D2: id oficial del capítulo verificado contra `capitulos[]` del catálogo
++  /// (origen CATALOGO) o, si el catálogo no trae `capitulos[]`, clave derivada
++  /// determinista `der.<etapa>-<grado>.<rama>.<tema>` (origen DERIVADA, no oficial).
 +  capituloId      String?
++  /// T6 · D2 (Virrey): de dónde sale `capituloId`. Ver ingesta/T6_1_INTEGRACION.md §10.
++  origenCapitulo  OrigenCapitulo?
 +  /// T6 · N2: número de versión dentro de la unidad (capituloId, competenciaId): 1, 2, 3…
 +  version         Int?
 +  /// T6 · N2: ¿es la versión vigente de su unidad? Se marca al FINAL de la transacción.

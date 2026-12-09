@@ -50,6 +50,9 @@ export type CodigoImportacion =
   | "capitulo_id_ausente"
   | "capitulo_id_discrepante"
   | "capitulo_no_verificado"
+  | "catalogo_desconocido"
+  | "capitulo_no_derivable"
+  | "unidad_con_clave_derivada"
   | "competencia_no_identificada"
   // Motor (N1)
   | "motor_sin_correspondencia"
@@ -87,7 +90,16 @@ export interface IdentidadUnidad {
   competenciaId: string;
   /** `NodoConocimiento.clave`: `cneb:<capituloId>:<competenciaId>`. */
   clave: string;
+  /** D2: `CATALOGO` = id oficial verificado; `DERIVADA` = clave `der.…` (no oficial). */
+  origen: OrigenCapitulo;
+  /** `metadata_catalogo.capitulo_id` del paquete, sólo informativo en modo derivado. */
+  capituloDeclarado: string | null;
+  /** La clave derivada de esta unidad (en modo catálogo, para detectar una re-clave pendiente). */
+  claveDerivada: string | null;
 }
+
+/** D2: de dónde sale `capituloId` (columna `origenCapitulo` del borrador). */
+export type OrigenCapitulo = "CATALOGO" | "DERIVADA";
 
 export interface ConteosImportacion {
   metodos: number;
@@ -170,6 +182,8 @@ export interface DatosPaquete {
   versionContrato: string;
   marcoCurricular: string;
   capituloId: string;
+  /** D2: ver `IdentidadUnidad.origen`. */
+  origenCapitulo: OrigenCapitulo;
   competenciaId: string;
   version: number;
   tema: string;

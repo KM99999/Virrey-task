@@ -85,10 +85,17 @@ def test_borradores_t5_anaden_capitulo_id_sin_deducirlo():
         assert not re.search(r"CAP\d|substring|regexp_|split_part", texto, re.IGNORECASE), nombre
 
 
-def test_documentos_registran_d2_sin_darlo_por_resuelto():
+def test_documentos_registran_d2_decidido_por_virrey():
+    # Antes: «D2 no queda resuelto» / «D2 no se puede dar por resuelto». Virrey
+    # decidió D2 (id oficial o clave derivada determinista); los documentos lo
+    # registran sin borrar la brecha del catálogo, que es la razón del modo derivado.
     t5 = (RAIZ / "ESQUEMA_BD_T5.md").read_text(encoding="utf-8")
     t6 = (RAIZ / "T6_PREPARACION.md").read_text(encoding="utf-8")
-    assert "### 6.4 D2" in t5 and "D2 no queda resuelto" in t5
-    assert "D2 no se puede dar por resuelto" in t6
+    t61 = (RAIZ / "T6_1_INTEGRACION.md").read_text(encoding="utf-8")
+    assert "### 6.4 D2" in t5 and "Brecha del catálogo (sigue vigente" in t5
+    assert "D2 decidido por Virrey" in t6
+    for texto in (t5, t6, t61):
+        assert "der.<etapa>-<grado>.<rama>.<tema>" in texto
+    assert "## 10. Virrey — decisiones confirmadas y pendientes" in t61
     for texto in (t5, t6):
         assert '"cneb:"' in texto and "claveUnica" in texto

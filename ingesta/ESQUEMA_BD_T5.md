@@ -409,6 +409,19 @@ diagnóstico ni a las lecciones. Por eso el riesgo real depende de **N1**.
 
 ### 6.4 D2 — dirección confirmada y brecha del catálogo
 
+> **Actualización (decisión de Virrey):** D2 está **decidido**.
+>
+> - Si el catálogo trae `capitulos[]`, se usa el id oficial verificado.
+> - Si no, una clave **derivada** determinista `der.<etapa>-<grado>.<rama>.<tema>`,
+>   que no es oficial.
+>
+> El borrador A añade `enum OrigenCapitulo {CATALOGO, DERIVADA}`, la columna
+> `paquetes_curriculares.origenCapitulo` (obligatoria en `importado_completo`)
+> y el CHECK `paquetes_curriculares_origen_capitulo`, que ata el prefijo `der.`
+> a `DERIVADA`. Detalle en [`T6_1_INTEGRACION.md` §10.2](T6_1_INTEGRACION.md),
+> y revisión de seguridad de la migración en §10.7. La brecha descrita abajo
+> **sigue existiendo en el catálogo**: es la razón del modo derivado.
+
 **Dirección elegida por el equipo:**
 
 - La identidad canónica del capítulo es el **identificador oficial y estable
@@ -428,7 +441,7 @@ leído sin copiarlo; sólo se describe su estructura):
 | `$.competencias[]` | `id` (4 valores, `COMP_…`, distintos), `nombre`, `capacidades[]`, `desempenos_referenciales_por_grado`, `ramas_afines[]` |
 | `$.instrucciones_para_llm_ingesta[]` | 5 instrucciones en prosa |
 
-**Brecha (D2 no queda resuelto):**
+**Brecha del catálogo (sigue vigente; la cubre el modo derivado de D2):**
 
 1. **El catálogo no tiene capítulos.** No hay ninguna lista ni campo de
    capítulo, unidad o tema, ni ningún identificador por debajo de la

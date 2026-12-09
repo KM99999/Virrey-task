@@ -31,6 +31,9 @@
 CREATE TYPE "EstadoPaquete" AS ENUM ('IMPORTADO', 'RECHAZADO', 'FALLIDO');
 
 -- CreateEnum
+CREATE TYPE "OrigenCapitulo" AS ENUM ('CATALOGO', 'DERIVADA');
+
+-- CreateEnum
 CREATE TYPE "AccionEjercicioPaquete" AS ENUM ('CREADO', 'REUTILIZADO', 'ACTUALIZADO', 'REACTIVADO');
 
 -- AlterTable
@@ -51,6 +54,7 @@ CREATE TABLE "paquetes_curriculares" (
     "estado" "EstadoPaquete" NOT NULL,
     "codigoPaquete" TEXT,
     "capituloId" TEXT,
+    "origenCapitulo" "OrigenCapitulo",
     "version" INTEGER,
     "vigente" BOOLEAN NOT NULL DEFAULT false,
     "reemplazadoEn" TIMESTAMP(3),
@@ -154,6 +158,7 @@ ALTER TABLE "paquetes_curriculares"
     "estado" <> 'IMPORTADO' OR (
       "codigoPaquete"   IS NOT NULL AND
       "capituloId"      IS NOT NULL AND
+      "origenCapitulo"  IS NOT NULL AND
       "competenciaId"   IS NOT NULL AND
       "version"         IS NOT NULL AND
       "tema"            IS NOT NULL AND
@@ -200,6 +205,16 @@ ALTER TABLE "paquetes_curriculares"
 ALTER TABLE "paquetes_curriculares"
   ADD CONSTRAINT "paquetes_curriculares_capitulo_formato"
   CHECK ("capituloId" IS NULL OR "capituloId" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$');
+
+-- D2 (Virrey): una clave derivada nunca pasa por oficial ni al revés. El
+-- prefijo `der.` (sin distinguir mayúsculas) está reservado a DERIVADA; T3
+-- rechaza un catálogo con un capítulo `der.…`.
+ALTER TABLE "paquetes_curriculares"
+  ADD CONSTRAINT "paquetes_curriculares_origen_capitulo"
+  CHECK (
+    "origenCapitulo" IS NULL OR "capituloId" IS NULL OR
+    ("origenCapitulo" = 'DERIVADA') = (left(lower("capituloId"), 4) = 'der.')
+  );
 
 
 -- ── T6.1 · Pertenencia de ejercicios a versiones (B6) ──────────────────────
