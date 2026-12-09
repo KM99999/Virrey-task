@@ -25,6 +25,137 @@ interface ColegioVista {
   _count: { usuarios: number; aulas: number };
   /** T11: alumnos distintos matriculados y `max_alumnos` (null = sin límite). */
   capacidad?: { alumnos: number; maximo: number | null; disponibles: number | null };
+  /** Se guarda pero todavía no se aplica (T11). */
+  fechaExpiracion?: string | null;
+}
+
+const MAX_PLAZAS = 100_000;
+
+/** El texto de la capacidad, igual en la lista y tras guardar. */
+export function textoCapacidad(c: { alumnos: number; maximo: number | null; disponibles: number | null }): string {
+  return c.maximo === null
+    ? `Alumnos: ${c.alumnos} · sin límite de plazas`
+    : `Alumnos: ${c.alumnos} de ${c.maximo} plazas · quedan ${c.disponibles ?? 0}`;
+}
+
+/**
+ * Tope de alumnos de un colegio (T11.1, sólo SUPERADMIN: la ruta lo exige).
+ * «Sin límite» guarda NULL. Bajar el tope por debajo de los alumnos ya
+ * matriculados pide confirmación aquí y en el servidor (que vuelve a contar
+ * con el colegio bloqueado); nadie pierde su matrícula.
+ */
+function EditorCapacidad({ colegio, alGuardar }: { colegio: ColegioVista; alGuardar: (aviso: { tono: "ok" | "mal"; texto: string }) => Promise<void> }) {
+  const actual = colegio.capacidad ?? { alumnos: 0, maximo: null, disponibles: null };
+  const [abierto, setAbierto] = useState(false);
+  const [sinLimite, setSinLimite] = useState(actual.maximo === null);
+  const [valor, setValor] = useState(actual.maximo === null ? "" : String(actual.maximo));
+  const [error, setError] = useState<string | null>(null);
+  const [guardando, setGuardando] = useState(false);
+
+  const abrir = () => {
+    setSinLimite(actual.maximo === null);
+    setValor(actual.maximo === null ? "" : String(actual.maximo));
+    setError(null);
+    setAbierto(true);
+  };
+
+  const leido = (): number | null | string => {
+    if (sinLimite) return null;
+    const t = valor.trim();
+    if (!/^\d+$/.test(t)) return "Escribe un número entero de plazas (0 o más), o marca «Sin límite».";
+    const n = Number(t);
+    if (n > MAX_PLAZAS) return `Como máximo ${MAX_PLAZAS} plazas.`;
+    return n;
+  };
+  const propuesto = leido();
+  const reduceBajoUso = typeof propuesto === "number" && propuesto < actual.alumnos;
+
+  const enviar = (maxAlumnos: number | null, confirmarReduccion: boolean) =>
+    pedir<{ capacidad: { alumnos: number; maximo: number | null; disponibles: number | null }; excedido: boolean }>(
+      `/api/admin/instituciones/${colegio.id}/capacidad`,
+      { metodo: "PUT", cuerpo: confirmarReduccion ? { maxAlumnos, confirmarReduccion: true } : { maxAlumnos } },
+    );
+
+  const guardar = async () => {
+    const v = leido();
+    if (typeof v === "string") return setError(v);
+    setError(null);
+    let confirmar = false;
+    if (v !== null && v < actual.alumnos) {
+      if (!window.confirm(`${colegio.nombre} tiene ${actual.alumnos} alumno(s) matriculado(s) y el nuevo tope sería ${v}.\n\nNadie pierde su matrícula, pero no se admitirán matrículas nuevas hasta que haya plazas. ¿Guardar igualmente?`)) return;
+      confirmar = true;
+    }
+    setGuardando(true);
+    let r = await enviar(v, confirmar);
+    // El servidor recuenta con el colegio bloqueado: si entretanto se
+    // matricularon más alumnos, pide confirmar con las cifras reales.
+    if (!r.ok && r.estado === 409 && /lo confirmas/.test(r.error)) {
+      if (window.confirm(`${r.error}\n\n¿Guardar igualmente?`)) r = await enviar(v, true);
+      else {
+        setGuardando(false);
+        return;
+      }
+    }
+    setGuardando(false);
+    if (!r.ok) return setError(r.error);
+    setAbierto(false);
+    await alGuardar({
+      tono: r.datos.excedido ? "mal" : "ok",
+      texto: r.datos.excedido
+        ? `Tope guardado para ${colegio.nombre}: ${textoCapacidad(r.datos.capacidad)}. Hay más alumnos matriculados que plazas: no se admitirán matrículas nuevas hasta que haya plazas libres.`
+        : `Tope guardado para ${colegio.nombre}: ${textoCapacidad(r.datos.capacidad)}.`,
+    });
+  };
+
+  if (!abierto) {
+    return (
+      <Button variant="outline" size="sm" onClick={abrir} data-testid="editar-capacidad">
+        Plazas
+      </Button>
+    );
+  }
+  return (
+    <div className="w-full space-y-2 rounded-md border p-3" data-testid="editor-capacidad">
+      <p className="text-sm font-medium">Plazas de alumnos · {colegio.nombre}</p>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={sinLimite} onChange={(e) => setSinLimite(e.target.checked)} data-testid="sin-limite" />
+        Sin límite
+      </label>
+      {!sinLimite && (
+        <div className="flex items-center gap-2">
+          <Label htmlFor={`tope-${colegio.id}`}>Tope de alumnos</Label>
+          <Input
+            id={`tope-${colegio.id}`}
+            inputMode="numeric"
+            className="w-32"
+            value={valor}
+            onChange={(e) => setValor(e.target.value)}
+            data-testid="tope-alumnos"
+          />
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">Ahora: {actual.alumnos} alumno(s) matriculado(s).</p>
+      {reduceBajoUso && (
+        <p className="text-xs font-medium text-destructive" data-testid="aviso-reduccion">
+          El tope quedaría por debajo de los {actual.alumnos} alumnos ya matriculados. Nadie pierde su matrícula, pero no se admitirán
+          matrículas nuevas hasta que haya plazas. Se pedirá confirmación.
+        </p>
+      )}
+      {error && (
+        <p className="text-xs font-medium text-destructive" role="alert" data-testid="error-capacidad">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Button size="sm" onClick={() => void guardar()} disabled={guardando} data-testid="guardar-capacidad">
+          {guardando ? "Guardando…" : "Guardar plazas"}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setAbierto(false)} disabled={guardando}>
+          Cancelar
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 interface Formulario {
@@ -402,14 +533,31 @@ export function GestorColegios({ abrirAlta = false }: { abrirAlta?: boolean }) {
                       {c._count.usuarios} usuario(s) · {c._count.aulas} aula(s)
                     </p>
                     {c.capacidad && (
-                      <p className="text-xs text-muted-foreground" data-testid="capacidad-colegio">
-                        Alumnos: {c.capacidad.alumnos}
-                        {c.capacidad.maximo === null
-                          ? " · sin límite de plazas"
-                          : ` de ${c.capacidad.maximo} plazas · quedan ${c.capacidad.disponibles}`}
+                      <p
+                        className={cn(
+                          "text-xs",
+                          c.capacidad.maximo !== null && c.capacidad.alumnos > c.capacidad.maximo ? "font-medium text-destructive" : "text-muted-foreground",
+                        )}
+                        data-testid="capacidad-colegio"
+                      >
+                        {textoCapacidad(c.capacidad)}
+                        {c.capacidad.maximo !== null && c.capacidad.alumnos > c.capacidad.maximo && " · por encima del tope: matrículas nuevas bloqueadas"}
+                      </p>
+                    )}
+                    {c.fechaExpiracion && (
+                      <p className="text-xs text-muted-foreground" data-testid="expiracion-colegio">
+                        Licencia: vence el {new Date(c.fechaExpiracion).toLocaleDateString("es-PE", { timeZone: "UTC" })} (registrada; todavía no se aplica)
                       </p>
                     )}
                   </div>
+                  <EditorCapacidad
+                    key={`${c.id}-${c.capacidad?.maximo ?? "x"}`}
+                    colegio={c}
+                    alGuardar={async (a) => {
+                      setAviso(a);
+                      await cargar();
+                    }}
+                  />
                   <Button variant="outline" size="sm" onClick={() => abrir(c)}>
                     Editar
                   </Button>

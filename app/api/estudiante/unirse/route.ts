@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { explicarFalloDeBaseDeDatos } from "@/lib/errores-bd";
 import { unirseSchema } from "@/lib/docente/aulas";
 import { permiteIntento, segundosParaReintentar } from "@/lib/seguridad/limite-tasa";
-import { CupoAgotadoError, cuerpoCupoAgotadoAlumno, reservarCupo } from "@/lib/instituciones/capacidad";
+import { CupoAgotadoError, MENSAJE_PLAZO_AGOTADO, cuerpoCupoAgotadoAlumno, esPlazoDeTransaccionAgotado, reservarCupo } from "@/lib/instituciones/capacidad";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -120,6 +120,15 @@ export async function POST(req: Request) {
     );
   } catch (e) {
     if (e instanceof CupoAgotadoError) return NextResponse.json(cuerpoCupoAgotadoAlumno(), { status: 409 });
+    if (esPlazoDeTransaccionAgotado(e)) {
+      return NextResponse.json({ error: MENSAJE_PLAZO_AGOTADO, codigo: "tiempo_agotado" }, { status: 503 });
+    }
+    // Dos peticiones simultáneas del mismo alumno a la misma aula: la segunda
+    // choca con @@unique([aulaId, estudianteId]). Es el mismo caso que el
+    // «ya matriculado» de arriba, no un fallo del servidor.
+    if ((e as { code?: unknown } | null)?.code === "P2002") {
+      return NextResponse.json({ error: "Ya estás matriculado en esta aula." }, { status: 409 });
+    }
     const infra = explicarFalloDeBaseDeDatos(e);
     if (infra) {
       console.error(`[estudiante/unirse] ${infra.registro}`);

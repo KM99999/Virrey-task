@@ -49,3 +49,28 @@ export function columnasInstitucion(datos: EntradaInstitucion) {
     direccion: datos.direccion ?? null,
   };
 }
+
+/**
+ * T11.1 — Tope de alumnos del colegio (`max_alumnos`), sólo SUPERADMIN.
+ * `null` = sin límite; un entero ≥ 0 = ese tope. `confirmarReduccion` hace
+ * falta para guardar un tope por DEBAJO de los alumnos ya matriculados (no se
+ * borra ni suspende a nadie: sólo se bloquean matrículas nuevas).
+ * `.strict()`: el colegio sale de la URL y quién lo pide, de la sesión; el
+ * cuerpo no puede traer nada más.
+ */
+export const MAX_CAPACIDAD = 100_000;
+export const capacidadSchema = z
+  .object({
+    maxAlumnos: z
+      .number({
+        required_error: "Indica el tope de alumnos o «sin límite».",
+        invalid_type_error: "El tope debe ser un número entero o «sin límite».",
+      })
+      .int("El tope debe ser un número entero.")
+      .min(0, "El tope no puede ser negativo.")
+      .max(MAX_CAPACIDAD, `Como máximo ${MAX_CAPACIDAD} plazas.`)
+      .nullable(),
+    confirmarReduccion: z.boolean().optional(),
+  })
+  .strict();
+export type EntradaCapacidad = z.infer<typeof capacidadSchema>;

@@ -119,6 +119,11 @@ de M plazas · quedan K» o «Alumnos: N · sin límite de plazas». Datos de
 fijan en la base (SQL/Prisma Studio) — siguiente paso natural, con su propia
 decisión de UX (p. ej. qué hacer al bajar el tope por debajo del uso).
 
+> **Actualización T11.1:** el SUPERADMIN ya edita el tope desde
+> `/admin/colegios` (botón «Plazas»), y la línea del gestor muestra sus
+> plazas. `fecha_expiracion` sigue sin pantalla de edición ni aplicación.
+> Ver `T11_1_CAPACIDAD_ADMINISTRACION.md`.
+
 ## 8. `fecha_expiracion`
 
 Se guarda; **no se aplica** (no bloquea login, altas ni matrículas). Aplicarla
@@ -143,6 +148,13 @@ T11_PG_URL=<misma url> npm run qa:t11-capacidad
 ```
 
 (Sólo acepta 127.0.0.1/localhost; borra lo que crea.)
+
+> **Actualización T11.1:** la concurrencia **sí está verificada ya** en un
+> PostgreSQL 17.12 real (portable, local, desechable), con conexiones
+> independientes, control negativo y sonda de bloqueo:
+> `qa/t11-1-concurrencia-pg.mjs`. Resultados y límites en
+> `T11_1_CAPACIDAD_ADMINISTRACION.md`. Lo de abajo sobre el CSV también se
+> revisó allí (escrituras por lotes, 503 legible si vence el plazo).
 
 Otras limitaciones:
 - `qa/pmv3-ronda6.mjs` (gestor + CSV) abre su propio Prisma y no corre con el

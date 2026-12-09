@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { contarAlumnosDelColegio, maximoEfectivo, plazasDisponibles } from "@/lib/instituciones/capacidad";
 
 /**
  * Lo que el gestor académico hace contra la base de datos, en un solo sitio:
@@ -74,8 +75,8 @@ export const cifrar = (password: string) => bcrypt.hash(password, 10);
  * los pide, así que no pueden filtrarse por descuido en la respuesta.
  */
 export async function resumenDelColegio(institucionId: string) {
-  const [colegio, aulas, docentes, matriculas] = await Promise.all([
-    prisma.institucion.findUnique({ where: { id: institucionId }, select: { id: true, nombre: true, codigoModular: true, logoUrl: true } }),
+  const [fila, aulas, docentes, matriculas, ocupadas] = await Promise.all([
+    prisma.institucion.findUnique({ where: { id: institucionId }, select: { id: true, nombre: true, codigoModular: true, logoUrl: true, maxAlumnos: true } }),
     prisma.aula.findMany({
       where: { institucionId },
       orderBy: [{ activa: "desc" }, { etapa: "asc" }, { grado: "asc" }, { seccion: "asc" }],
@@ -106,7 +107,11 @@ export async function resumenDelColegio(institucionId: string) {
       },
       take: 10_000,
     }),
+    // T11.1: misma regla que el tope (alumnos distintos con matrícula).
+    contarAlumnosDelColegio(prisma, institucionId),
   ]);
+  const colegio = fila ? { id: fila.id, nombre: fila.nombre, codigoModular: fila.codigoModular, logoUrl: fila.logoUrl } : null;
+  const maximo = maximoEfectivo(fila?.maxAlumnos);
 
   const alumnos = new Map<string, { id: string; nombre: string; email: string; activo: boolean; aulas: { id: string; nombre: string }[] }>();
   for (const m of matriculas) {
@@ -117,6 +122,8 @@ export async function resumenDelColegio(institucionId: string) {
 
   return {
     colegio,
+    /** Plazas del colegio (sólo lectura para el gestor; las fija el SUPERADMIN). */
+    capacidad: { alumnos: ocupadas, maximo, disponibles: plazasDisponibles(maximo, ocupadas) },
     aulas: aulas.map((a) => ({
       id: a.id,
       nombre: a.nombre,

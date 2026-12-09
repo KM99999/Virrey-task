@@ -64,27 +64,31 @@ for (const [nombre, f] of Object.entries(RUTAS)) {
   const s = leer(f);
   const tx = s.indexOf("prisma.$transaction(");
   const reserva = s.indexOf("await reservarCupo(tx,");
-  const escritura = Math.min(...["matricula.create", "crearAlumno(tx", "matricularEnAula(tx"].map((k) => s.indexOf(k, tx)).filter((i) => i >= 0));
+  const escritura = Math.min(...["matricula.create", "usuario.createMany", "crearAlumno(tx", "matricularEnAula(tx"].map((k) => s.indexOf(k, tx)).filter((i) => i >= 0));
   check(`${nombre}: reservarCupo(tx, …) dentro de $transaction y antes de escribir`, tx >= 0 && reserva > tx && reserva < escritura);
   check(`${nombre}: CupoAgotadoError → 409`, /CupoAgotadoError\) return NextResponse\.json\(cuerpoCupoAgotado(Alumno)?\(e?\), \{ status: 409 \}\)/.test(s) || (nombre === "gestor/importar" && /instanceof CupoAgotadoError/.test(s) && /status: 409/.test(s)));
 }
 {
   // Ninguna otra escritura de matrícula fuera de esas vías (salvo borrados).
   const crean = [];
+  const usanMatricular = [];
   const recorrer = (dir) => {
     for (const e of readdirSync(path.join(RAIZ, dir), { withFileTypes: true })) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) recorrer(p);
-      else if (/\.tsx?$/.test(e.name) && /matricula\.(create|createMany|upsert)\(/.test(leer(p))) crean.push(p.replace(/\\/g, "/"));
+      else if (/\.tsx?$/.test(e.name)) {
+        const s = leer(p);
+        if (/matricula\.(create|createMany|createManyAndReturn|upsert)\(/.test(s)) crean.push(p.replace(/\\/g, "/"));
+        if (/matricularEnAula\(/.test(s) && !/export async function matricularEnAula/.test(s)) usanMatricular.push(p.replace(/\\/g, "/"));
+      }
     }
   };
   recorrer("app");
   recorrer("lib");
-  const esperados = ["app/api/admin/matriculas/route.ts", "app/api/estudiante/unirse/route.ts", "lib/gestor/servidor.ts"];
-  check("sólo esas vías crean matrículas (admin/matriculas, unirse y lib/gestor/servidor.ts)", JSON.stringify(crean.sort()) === JSON.stringify(esperados), crean.join(", "));
-  const servidor = leer("lib/gestor/servidor.ts");
-  const usos = ["app/api/gestor/estudiantes/route.ts", "app/api/gestor/importar/route.ts", "app/api/gestor/matriculas/route.ts"];
-  check("matricularEnAula sólo se usa desde las tres rutas del gestor", /export async function matricularEnAula/.test(servidor) && usos.every((f) => /matricularEnAula\(tx/.test(leer(f))));
+  const esperados = ["app/api/admin/matriculas/route.ts", "app/api/estudiante/unirse/route.ts", "app/api/gestor/importar/route.ts", "lib/gestor/servidor.ts"];
+  check("sólo esas vías crean matrículas (admin/matriculas, unirse, gestor/importar y lib/gestor/servidor.ts)", JSON.stringify(crean.sort()) === JSON.stringify(esperados), crean.join(", "));
+  const usos = ["app/api/gestor/estudiantes/route.ts", "app/api/gestor/matriculas/route.ts"];
+  check("matricularEnAula (no reserva plaza por sí sola) sólo se usa desde gestor/estudiantes y gestor/matriculas", JSON.stringify(usanMatricular.sort()) === JSON.stringify(usos), usanMatricular.join(", "));
   const migr = leer("prisma/migrations/20261209100000_instituciones_licencia/migration.sql");
   check("migración aditiva: dos columnas NULL, sin DEFAULT, con CHECK ≥ 0", /ADD COLUMN\s+"fecha_expiracion" DATE,/.test(migr) && /ADD COLUMN\s+"max_alumnos" INTEGER;/.test(migr) && !/DEFAULT|DROP|UPDATE |DELETE /i.test(migr.replace(/--.*$/gm, "")) && /CHECK \("max_alumnos" IS NULL OR "max_alumnos" >= 0\)/.test(migr));
 }
@@ -287,6 +291,17 @@ try {
     check("lote que cabe justo (2 ocupadas + 3 nuevas = 5) → 200", r.status === 200, `${r.status} ${r.texto.slice(0, 200)}`);
     check("  …3 cuentas nuevas, 1 matrícula de alumno existente, 2 errores de fila (duplicado y docente)", s?.creados === 3 && s?.matriculados === 1 && s?.errores === 2, JSON.stringify(s));
     check("  …el duplicado y el alumno ya del colegio NO inflaron el recuento: E = 5 de 5", (await ocupadas("E")) === 5);
+    // T11.1: la escritura por conjuntos deja lo mismo que crearAlumno + matricularEnAula.
+    {
+      const nuevos = await prisma.usuario.findMany({ where: { email: { in: [correo("n1"), correo("n2"), correo("n3")] } }, select: { id: true, rol: true, passwordHash: true, perfilEstudiante: { select: { etapa: true, curso: true } } } });
+      check("  …cuentas nuevas: ESTUDIANTE, contraseña cifrada (bcrypt) y perfil con el grado del aula", nuevos.length === 3 && nuevos.every((u) => u.rol === "ESTUDIANTE" && /^\$2[aby]\$10\$/.test(u.passwordHash) && u.perfilEstudiante?.etapa === "SECUNDARIA" && u.perfilEstudiante?.curso === 3));
+      const ids = nuevos.map((u) => u.id);
+      const mats = await prisma.matricula.findMany({ where: { estudianteId: { in: [...ids, id("e1")] }, aula: { institucionId: id("colE") }, origen: "GESTOR" }, select: { id: true, creadoPorId: true } });
+      check("  …4 matrículas GESTOR creadas por el gestor (3 nuevas + e1 en su 2.ª aula)", mats.length === 4 && mats.every((m) => m.creadoPorId === id("gE")));
+      const aud = await prisma.logAuditoria.findMany({ where: { usuarioId: id("gE") }, select: { accion: true, entidadId: true } });
+      check("  …auditoría: 3 USUARIO_CREADO y 4 MATRICULA_CREADA, una por fila escrita", aud.filter((a) => a.accion === "USUARIO_CREADO" && ids.includes(a.entidadId)).length === 3 && aud.filter((a) => a.accion === "MATRICULA_CREADA" && mats.some((m) => m.id === a.entidadId)).length === 4);
+      check("  …un alumno existente sin etapa recibe la del aula (regla de matricularEnAula)", (await prisma.perfilEstudiante.findUnique({ where: { usuarioId: id("e1") } })).etapa === "SECUNDARIA");
+    }
 
     const usuariosAntes = await prisma.usuario.count();
     const matriculasAntes = await prisma.matricula.count();
@@ -364,6 +379,86 @@ try {
   }
 
   // ═════════════════════════════════════════════════════════════════════════
+  console.log("\n · T11.1 — Administración del tope (PUT /api/admin/instituciones/[id]/capacidad)");
+  {
+    const { PUT } = await ruta("admin/instituciones/[id]/capacidad");
+    const poner = async (quien, idColegio, cuerpo) => {
+      globalThis.__s1Sesion = quien ? SES(quien) : null;
+      const res = await PUT(
+        new Request("http://local.invalid/api/x", { method: "PUT", headers: { "content-type": "application/json" }, body: typeof cuerpo === "string" ? cuerpo : JSON.stringify(cuerpo) }),
+        { params: Promise.resolve({ id: idColegio }) },
+      );
+      const texto = await res.text();
+      let json = null;
+      try { json = JSON.parse(texto); } catch {}
+      return { status: res.status, json, texto };
+    };
+    const maxDe = async (k) => (await prisma.institucion.findUnique({ where: { id: id(`col${k}`) }, select: { maxAlumnos: true } })).maxAlumnos;
+    const auditAntes = await prisma.logAuditoria.count({ where: { accion: "CAPACIDAD_MODIFICADA" } });
+
+    // B: sin límite, con alumnos (z1, x2, x3, x4, csv1, csv2 → los cuenta la ruta).
+    const usadosB = await ocupadas("B");
+    let r = await poner("sa", id("colB"), { maxAlumnos: usadosB + 3 });
+    check("SUPERADMIN fija un tope → 200 con alumnos/máximo/libres", r.status === 200 && r.json?.capacidad?.maximo === usadosB + 3 && r.json?.capacidad?.disponibles === 3 && r.json?.excedido === false && (await maxDe("B")) === usadosB + 3, r.texto.slice(0, 160));
+    r = await poner("sa", id("colB"), { maxAlumnos: usadosB + 10 });
+    check("SUPERADMIN lo amplía → 200", r.status === 200 && (await maxDe("B")) === usadosB + 10);
+    r = await poner("sa", id("colB"), { maxAlumnos: usadosB + 1 });
+    check("SUPERADMIN lo reduce sin bajar del uso → 200 sin pedir confirmación", r.status === 200 && (await maxDe("B")) === usadosB + 1);
+
+    const matriculasB = await prisma.matricula.count({ where: { aula: { institucionId: id("colB") } } });
+    r = await poner("sa", id("colB"), { maxAlumnos: 1 });
+    check("bajar POR DEBAJO del uso sin confirmar → 409 confirmar_reduccion, sin guardar", r.status === 409 && r.json?.codigo === "confirmar_reduccion" && r.json?.capacidad?.alumnos === usadosB && (await maxDe("B")) === usadosB + 1, r.texto.slice(0, 160));
+    r = await poner("sa", id("colB"), { maxAlumnos: 1, confirmarReduccion: true });
+    check("…confirmado → 200, excedido = true", r.status === 200 && r.json?.excedido === true && (await maxDe("B")) === 1);
+    check("…NO se borra ninguna matrícula ni se suspende a nadie", (await prisma.matricula.count({ where: { aula: { institucionId: id("colB") } } })) === matriculasB && (await prisma.usuario.count({ where: { id: { in: [id("z1"), id("x2"), id("x3"), id("x4")] }, activo: false } })) === 0);
+    const bloqueada = await alta("gB", "b-tras-reducir", "B1");
+    const unirseB = await llamar("z2", R.unirse, { codigoAcceso: codigoDe("B1") });
+    check("…y las matrículas NUEVAS quedan bloqueadas (gestor y código) → 409", esCupo(bloqueada) && esCupo(unirseB) && !(await existe("b-tras-reducir")));
+    const yaDelColegio = await llamar("gB", R.gMatriculas, { email: correo("x2"), aulaId: id("B1") });
+    check("…un alumno que ya es del colegio no pide plaza (409 «ya matriculado», no de capacidad)", yaDelColegio.status === 409 && yaDelColegio.json?.codigo !== "capacidad_excedida");
+    r = await poner("sa", id("colB"), { maxAlumnos: null });
+    check("SUPERADMIN restaura «sin límite» (null) → 200", r.status === 200 && r.json?.capacidad?.maximo === null && r.json?.capacidad?.disponibles === null && (await maxDe("B")) === null);
+    const trasRestaurar = await alta("gB", "b-tras-restaurar", "B1");
+    check("…y vuelven a admitirse matrículas nuevas → 201", trasRestaurar.status === 201);
+    r = await poner("sa", id("colB"), { maxAlumnos: null });
+    check("guardar el mismo valor → 200 sin cambio (cambiado = false)", r.status === 200 && r.json?.cambiado === false);
+    const auditDespues = await prisma.logAuditoria.findMany({ where: { accion: "CAPACIDAD_MODIFICADA", entidadId: id("colB") }, orderBy: { creadoEn: "asc" } });
+    check("cada cambio real queda en la auditoría (5) con valor previo y nuevo", auditDespues.length === 5 && (await prisma.logAuditoria.count({ where: { accion: "CAPACIDAD_MODIFICADA" } })) === auditAntes + 5 && auditDespues[4].datosPrevios?.maxAlumnos === 1 && auditDespues[4].datosNuevos?.maxAlumnos === null);
+
+    const invalidos = [
+      ["negativo", { maxAlumnos: -1 }],
+      ["decimal", { maxAlumnos: 2.5 }],
+      ["texto", { maxAlumnos: "10" }],
+      ["sin el campo", {}],
+      ["demasiado grande", { maxAlumnos: 100_001 }],
+      ["campo extra (institucionId)", { maxAlumnos: 5, institucionId: id("colA") }],
+      ["JSON roto", "{no es json"],
+    ];
+    for (const [n, cuerpo] of invalidos) {
+      const x = await poner("sa", id("colA"), cuerpo);
+      check(`inválido (${n}) → 400 con mensaje`, x.status === 400 && typeof x.json?.error === "string" && x.json.error.length > 0, `${x.status} ${x.texto.slice(0, 100)}`);
+    }
+    check("…y A sigue sin límite", (await maxDe("A")) === null);
+    const noExiste = await poner("sa", "no-existe-" + SUF, { maxAlumnos: 5 });
+    check("colegio inexistente → 404", noExiste.status === 404);
+    for (const [quien, esperado] of [["gA", 403], ["docA", 403], ["dirA", 403], ["z1", 403], [null, 401]]) {
+      const x = await poner(quien, id("colA"), { maxAlumnos: 0 });
+      check(`${quien ?? "anónimo"} no cambia el tope → ${esperado}`, x.status === esperado && (await maxDe("A")) === null, `${x.status}`);
+    }
+  }
+
+  console.log("\n · T11.1 — El gestor ve las plazas de SU colegio (GET /api/gestor/resumen)");
+  {
+    const { GET } = await ruta("gestor/resumen");
+    globalThis.__s1Sesion = SES("gE");
+    const r = await GET(new Request("http://local.invalid/api/gestor/resumen"));
+    const d = await r.json();
+    check("gestor de E: capacidad { alumnos 5, máximo 5, libres 0 }", r.status === 200 && JSON.stringify(d.capacidad) === JSON.stringify({ alumnos: 5, maximo: 5, disponibles: 0 }), JSON.stringify(d.capacidad));
+    check("…sin el campo crudo max_alumnos ni datos de otro colegio", !("maxAlumnos" in (d.colegio ?? {})) && d.colegio?.id === id("colE"));
+    globalThis.__s1Sesion = SES("docA");
+    check("un docente no ve el resumen del gestor (403)", (await GET(new Request("http://local.invalid/api/gestor/resumen"))).status === 403);
+  }
+
   console.log("\n · Vista del administrador (GET /api/admin/instituciones, sólo lectura)");
   {
     const { GET } = await ruta("admin/instituciones");

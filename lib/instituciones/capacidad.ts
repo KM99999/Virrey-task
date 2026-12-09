@@ -66,6 +66,25 @@ export class CupoAgotadoError extends Error {
   }
 }
 
+export class ColegioInexistenteError extends Error {
+  constructor() {
+    super("institucion_inexistente");
+    this.name = "ColegioInexistenteError";
+  }
+}
+
+/**
+ * ¿Es este fallo el plazo agotado de una transacción interactiva de Prisma
+ * (P2028)? Se comprueba por el código, sin importar Prisma en tiempo de
+ * ejecución, para que este módulo siga siendo puro.
+ */
+export const MENSAJE_PLAZO_AGOTADO =
+  "El colegio está procesando otra matrícula o importación y la operación tardó demasiado. No se guardó nada: vuelve a intentarlo en unos segundos.";
+
+export function esPlazoDeTransaccionAgotado(e: unknown): boolean {
+  return typeof e === "object" && e !== null && (e as { code?: unknown }).code === "P2028";
+}
+
 /**
  * Cuerpo JSON (409) para quien administra el colegio: dice cuántas plazas hay,
  * cuántas están ocupadas y cuántas pedía la operación. `error` lleva el texto
@@ -94,7 +113,7 @@ export function cuerpoCupoAgotadoAlumno() {
 }
 
 /** Alumnos distintos que ocupan plaza en el colegio (ver reglas arriba). */
-export async function contarAlumnosDelColegio(tx: Tx, institucionId: string): Promise<number> {
+export async function contarAlumnosDelColegio(tx: Pick<Tx, "$queryRaw">, institucionId: string): Promise<number> {
   const filas = await tx.$queryRaw<{ n: number }[]>`
     SELECT COUNT(DISTINCT m."estudianteId")::int AS n
     FROM "matriculas" m
@@ -111,7 +130,7 @@ export async function contarAlumnosDelColegio(tx: Tx, institucionId: string): Pr
 export async function bloquearColegio(tx: Tx, institucionId: string): Promise<{ nombre: string; maxAlumnos: number | null }> {
   const filas = await tx.$queryRaw<{ nombre: string; max_alumnos: number | null }[]>`
     SELECT "nombre", "max_alumnos" FROM "instituciones" WHERE "id" = ${institucionId} FOR UPDATE`;
-  if (filas.length === 0) throw new Error("institucion_inexistente");
+  if (filas.length === 0) throw new ColegioInexistenteError();
   return { nombre: filas[0].nombre, maxAlumnos: filas[0].max_alumnos };
 }
 

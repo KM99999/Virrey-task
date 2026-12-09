@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { exigirSuperadmin } from "@/lib/admin/api";
 import { matriculaAdminSchema } from "@/lib/admin/aulas";
 import { conflicto, fallo, leerCuerpo, noEncontrado } from "@/lib/docente/api";
-import { CupoAgotadoError, cuerpoCupoAgotado, reservarCupo } from "@/lib/instituciones/capacidad";
+import { CupoAgotadoError, MENSAJE_PLAZO_AGOTADO, cuerpoCupoAgotado, esPlazoDeTransaccionAgotado, reservarCupo } from "@/lib/instituciones/capacidad";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -86,6 +86,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ matricula }, { status: 201 });
   } catch (e) {
     if (e instanceof CupoAgotadoError) return NextResponse.json(cuerpoCupoAgotado(e), { status: 409 });
+    if (esPlazoDeTransaccionAgotado(e)) {
+      return NextResponse.json({ error: MENSAJE_PLAZO_AGOTADO, codigo: "tiempo_agotado" }, { status: 503 });
+    }
+    // Matrícula simultánea del mismo alumno en la misma aula (otra vía la
+    // escribió entre la comprobación y el commit): 409, no 500.
+    if ((e as { code?: unknown } | null)?.code === "P2002") return conflicto("Ese alumno ya está matriculado en esa aula.");
     return fallo(e, "admin/matriculas:crear");
   }
 }

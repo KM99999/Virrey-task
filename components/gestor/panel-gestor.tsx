@@ -79,6 +79,19 @@ export function PanelGestor({ inicial }: { inicial: ResumenGestor }) {
           Aulas, docentes y matrícula de alumnos de {datos.colegio?.nombre ?? "tu colegio"}. Las calificaciones, el progreso y las libretas
           los ven el director y los docentes, no este panel.
         </p>
+        {datos.capacidad && (
+          <p className="mt-1 text-sm" data-testid="capacidad-gestor">
+            {datos.capacidad.maximo === null
+              ? `Alumnos matriculados: ${datos.capacidad.alumnos} · sin límite de plazas`
+              : `Alumnos matriculados: ${datos.capacidad.alumnos} de ${datos.capacidad.maximo} plazas · quedan ${datos.capacidad.disponibles}`}
+            {datos.capacidad.maximo !== null && datos.capacidad.alumnos >= datos.capacidad.maximo && (
+              <span className="ml-2 font-medium text-destructive">
+                {datos.capacidad.alumnos > datos.capacidad.maximo ? "Por encima del tope: " : "Sin plazas libres: "}
+                no se admiten matrículas de alumnos nuevos. Las plazas las amplía el administrador de la plataforma.
+              </span>
+            )}
+          </p>
+        )}
       </div>
 
       <div role="tablist" className="flex flex-wrap gap-2 border-b" data-testid="pestanas-gestor">

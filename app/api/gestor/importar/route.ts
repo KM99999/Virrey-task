@@ -5,8 +5,8 @@ import { prisma } from "@/lib/prisma";
 import { fallo, leerCuerpo } from "@/lib/docente/api";
 import { exigirGestor } from "@/lib/gestor/api";
 import { contrasenaInicial, importarGestorSchema, leerCsvAlumnos, MAX_FILAS_IMPORTACION } from "@/lib/gestor/esquemas";
-import { cifrar, crearAlumno, matricularEnAula } from "@/lib/gestor/servidor";
-import { CupoAgotadoError, cuerpoCupoAgotado, reservarCupo } from "@/lib/instituciones/capacidad";
+import { cifrar } from "@/lib/gestor/servidor";
+import { CupoAgotadoError, cuerpoCupoAgotado, esPlazoDeTransaccionAgotado, reservarCupo } from "@/lib/instituciones/capacidad";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -118,23 +118,86 @@ export async function POST(req: Request) {
               nuevasCuentas: planes.filter((p) => p.tipo === "crear").length,
               existentes: planes.flatMap((p) => (p.tipo === "matricular" ? [p.estudianteId] : [])),
             });
-            const salida: Resultado[] = [];
-            for (const plan of planes) {
-              if (plan.tipo === "matricular") {
-                const nueva = await matricularEnAula(tx, plan.estudianteId, plan.aula, usuarioId);
-                salida.push({ ...plan.base, estado: nueva ? "matriculado" : "ya-matriculado", aula: plan.aula.nombre });
-              } else {
-                const c = claves.get(plan.base.linea)!;
-                const alumno = await crearAlumno(tx, { nombre: plan.fila.nombre, email: plan.fila.email, passwordHash: c.passwordHash }, plan.aula, usuarioId);
-                await matricularEnAula(tx, alumno.id, plan.aula, usuarioId);
-                salida.push({ ...plan.base, estado: "creado", aula: plan.aula.nombre, password: c.password, generada: c.generada });
-              }
+            // Escritura POR CONJUNTOS (T11.1): un número fijo de consultas sea
+            // cual sea el tamaño del lote, en vez de ~6 por fila, para tener el
+            // colegio bloqueado el menor tiempo posible. Deja exactamente lo
+            // mismo que `crearAlumno` + `matricularEnAula` fila a fila: cuenta,
+            // perfil con el grado del aula, matrícula GESTOR, grado del perfil
+            // de los alumnos existentes que aún no lo tenían y la auditoría.
+            const crear = planes.flatMap((p) => (p.tipo === "crear" ? [p] : []));
+            const matricular = planes.flatMap((p) => (p.tipo === "matricular" ? [p] : []));
+            const clavePar = (aulaId: string, estudianteId: string) => `${aulaId}|${estudianteId}`;
+
+            const yaMatriculados = new Set(
+              matricular.length === 0
+                ? []
+                : (
+                    await tx.matricula.findMany({
+                      where: { OR: matricular.map((p) => ({ aulaId: p.aula.id, estudianteId: p.estudianteId })) },
+                      select: { aulaId: true, estudianteId: true },
+                    })
+                  ).map((m) => clavePar(m.aulaId, m.estudianteId)),
+            );
+
+            const nuevos =
+              crear.length === 0
+                ? []
+                : await tx.usuario.createManyAndReturn({
+                    data: crear.map((p) => ({ nombre: p.fila.nombre, email: p.fila.email, passwordHash: claves.get(p.base.linea)!.passwordHash, rol: "ESTUDIANTE" as const })),
+                    select: { id: true, email: true },
+                  });
+            const idPorEmail = new Map(nuevos.map((u) => [u.email, u.id]));
+            if (crear.length > 0) {
+              await tx.perfilEstudiante.createMany({
+                data: crear.map((p) => ({ usuarioId: idPorEmail.get(p.fila.email)!, etapa: p.aula.etapa ?? null, curso: p.aula.etapa ? p.aula.grado : null, metadatos: {} })),
+              });
             }
+
+            const aMatricular = [
+              ...crear.map((p) => ({ aula: p.aula, estudianteId: idPorEmail.get(p.fila.email)!, existente: false })),
+              ...matricular.filter((p) => !yaMatriculados.has(clavePar(p.aula.id, p.estudianteId))).map((p) => ({ aula: p.aula, estudianteId: p.estudianteId, existente: true })),
+            ];
+            const matriculas =
+              aMatricular.length === 0
+                ? []
+                : await tx.matricula.createManyAndReturn({
+                    data: aMatricular.map((m) => ({ aulaId: m.aula.id, estudianteId: m.estudianteId, origen: "GESTOR" as const, creadoPorId: usuarioId })),
+                    select: { id: true, aulaId: true, estudianteId: true },
+                  });
+
+            // Grado del perfil (regla de matricularEnAula): sólo alumnos que YA
+            // existían, sólo si el aula declara etapa y el perfil no tiene una.
+            const porAula = new Map<string, { aula: (typeof aMatricular)[number]["aula"]; ids: string[] }>();
+            for (const m of aMatricular) {
+              if (!m.existente || !m.aula.etapa) continue;
+              const g = porAula.get(m.aula.id) ?? { aula: m.aula, ids: [] };
+              g.ids.push(m.estudianteId);
+              porAula.set(m.aula.id, g);
+            }
+            for (const { aula, ids } of porAula.values()) {
+              await tx.perfilEstudiante.updateMany({ where: { usuarioId: { in: ids }, etapa: null }, data: { etapa: aula.etapa, curso: aula.grado } });
+            }
+
+            const auditoria = [
+              ...nuevos.map((u) => ({ usuarioId, accion: "USUARIO_CREADO", entidad: "Usuario", entidadId: u.id, datosNuevos: { rol: "ESTUDIANTE", email: u.email, por: "GESTOR" } })),
+              ...matriculas.map((m) => ({ usuarioId, accion: "MATRICULA_CREADA", entidad: "Matricula", entidadId: m.id, datosNuevos: { estudianteId: m.estudianteId, aulaId: m.aulaId, origen: "GESTOR" } })),
+            ];
+            if (auditoria.length > 0) await tx.logAuditoria.createMany({ data: auditoria });
+
+            const salida: Resultado[] = planes.map((plan) => {
+              if (plan.tipo === "matricular") {
+                const ya = yaMatriculados.has(clavePar(plan.aula.id, plan.estudianteId));
+                return { ...plan.base, estado: ya ? ("ya-matriculado" as const) : ("matriculado" as const), aula: plan.aula.nombre };
+              }
+              const c = claves.get(plan.base.linea)!;
+              return { ...plan.base, estado: "creado" as const, aula: plan.aula.nombre, password: c.password, generada: c.generada };
+            });
             return salida;
           },
-          // Un lote de 200 filas son ~1000 consultas: el plazo por defecto (5 s)
-          // no basta. El colegio queda bloqueado mientras dura (sólo ESE colegio).
-          { maxWait: 10_000, timeout: 50_000 },
+          // Escritura por conjuntos: ~10 consultas sea cual sea el lote. El plazo
+          // amplio cubre la espera por el bloqueo si otra matrícula del MISMO
+          // colegio lo tiene; colegios distintos no se esperan entre sí.
+          { maxWait: 10_000, timeout: 30_000 },
         );
         resultados.push(...escritos);
       } catch (e) {
@@ -147,6 +210,12 @@ export async function POST(req: Request) {
               erroresDeFila: resultados,
             },
             { status: 409 },
+          );
+        }
+        if (esPlazoDeTransaccionAgotado(e)) {
+          return NextResponse.json(
+            { error: "La importación tardó demasiado y se deshizo entera: no se importó a nadie. Vuelve a intentarlo en unos segundos o divide el archivo.", codigo: "tiempo_agotado" },
+            { status: 503 },
           );
         }
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
