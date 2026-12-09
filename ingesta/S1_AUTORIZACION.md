@@ -29,8 +29,8 @@ ahora con la misma regla (`seleccionTema(quien)` en `lib/docente/bancos.ts`).
 Eso vale en el detalle del tema, en la respuesta al editarlo, en el listado
 `GET /api/docente/temas` y en la página del currículo del docente, así que el
 número no revela cuántos ejercicios privados de otros hay. Los recuentos
-internos (p. ej. `DELETE` del tema, que borra en bloque, R7) conservan su
-propia consulta.
+internos (p. ej. `DELETE` del tema, ver R7 más abajo) conservan su propia
+consulta.
 
 ## S1-B · Escritura del catálogo del colegio
 
@@ -61,6 +61,46 @@ archivo, copiar, aplicar, borradores IA, habilidades y su enlace a
 ejercicios). O comprueban escritura de verdad, o sólo crean en el banco
 privado, o actúan sobre lo que es del autor.
 
+## R7 · Borrar un tema no arrastra contenido ajeno (corregido)
+
+**Antes.** `DELETE /api/docente/temas/[id]` contaba los ejercicios privados de
+otros docentes y, si no había, borraba con `deleteMany({ nodoId })` **todos**
+los ejercicios del tema. Tres huecos:
+
+1. la comprobación y el borrado iban por separado: un ejercicio privado creado
+   (o movido al tema) entre ambos se borraba sin mirar de quién era;
+2. el borrado en bloque se llevaba también ejercicios del **catálogo base**,
+   del catálogo de **otro colegio** y **contenido importado** (en cualquier
+   estado) que colgaran del tema;
+3. procedimientos y fichas de método se quedaban **huérfanos** (la relación
+   es `SetNull`, aunque ambos exigen tema al crearse), y las imágenes de los
+   ejercicios borrados no salían del almacén.
+
+**Ahora.** Todo ocurre en una transacción interactiva que empieza bloqueando
+la fila del tema (`SELECT … FOR UPDATE`, que choca con el `FOR KEY SHARE` de
+la clave foránea: nada nuevo puede colgarse del tema mientras tanto). Dentro:
+subtemas, ejercicios, procedimientos y fichas se leen otra vez y
+`motivoParaNoBorrarTema` (`lib/docente/borrado-tema.ts`) decide. El tema sólo
+se borra si quien borra podría borrar **cada** ejercicio por separado
+(`puedeEscribirEjercicio`), ninguno es importado y no tiene procedimientos ni
+fichas. Si no, responde 409 con un motivo que no cuenta ni nombra el contenido
+ajeno, y **no se borra nada**. Los ejercicios se borran por id (los revisados)
+y sus imágenes se limpian con `borrarSiHuerfanas`, como al borrar uno suelto.
+
+Sin cambios: el banco propio y el catálogo que quien borra puede escribir (el
+de su colegio, HITO 4; todo, si es SUPERADMIN) se borran como antes; las reglas
+del tema siguen el `Cascade` del esquema (son del tema); el 404 entre colegios,
+el bloqueo por subtemas y el de actividad de alumnos (`usoDeTemas`) siguen
+igual. Archivar el tema es la salida que propone el mensaje.
+
+**Pendiente (fuera de este cambio).** La otra mitad de R7 en el inventario de
+T8.0: al **cambiar el motor** de un tema, `PATCH` revalida y reescribe
+(`motor`, `respuestaCorrecta`, `pasos`, `informeValidacion`) **todos** los
+ejercicios del tema, también privados de otros docentes, catálogo que quien
+edita no puede escribir y contenido importado. Corregirlo exige elegir entre
+rechazar el cambio de motor en ese caso (como el borrado) o dejar esos
+ejercicios con el motor anterior; no se ha cambiado sin esa decisión.
+
 ## Decisión pendiente del cliente (no se implementa en S1)
 
 El hallazgo R2 de T8.0 pide que un DOCENTE **no** publique, edite ni borre el
@@ -83,4 +123,5 @@ fijarlo como comprobación, para que la decisión no choque con la prueba.
 con Prisma real sobre PostgreSQL en memoria (PGlite), todas las migraciones y
 datos sintéticos. Sólo se sustituye `@/auth` por una sesión fijada por la
 prueba. Requiere `INGESTA_PGLITE_DIR`; sin él omite la parte de base de datos.
-Con el código anterior a la corrección, la prueba falla en ambos hallazgos.
+Con el código anterior a la corrección, la prueba falla en ambos hallazgos;
+con la ruta de borrado anterior a R7, falla en 15 comprobaciones de R7.

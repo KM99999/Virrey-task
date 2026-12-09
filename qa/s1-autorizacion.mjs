@@ -16,6 +16,9 @@
 //          colegio, ni el banco privado de otro docente. La base queda igual
 //          tras cada rechazo. Lo legítimo (su banco, el catálogo de su colegio
 //          dentro de su colegio, SUPERADMIN) sigue funcionando.
+//   R7   · Borrar un tema no borra el banco privado de otro docente, ni
+//          catálogo que quien borra no puede escribir, ni contenido importado,
+//          ni deja procedimientos o fichas sin tema. Todo o nada.
 //
 // Cómo:
 //   · PostgreSQL REAL en memoria (PGlite) con TODAS las migraciones del
@@ -66,6 +69,9 @@ console.log("\n · E. Comprobaciones estáticas");
     check(`S1-B · ${f.split("/")[3]} PATCH: mover catálogo exige puedeEscribirEnInstitucion sobre el tema destino`, /actual\.ambito === "DOCENTE"\s*\?\s*puedeLeerDeInstitucion\(quien, tema\.institucionId\)\s*:\s*puedeEscribirEnInstitucion\(quien, tema\.institucionId\)/.test(patch));
     check(`S1-B · ${f.split("/")[3]} PATCH: ya no basta con poder LEER el tema destino`, !/if \(!tema \|\| !puedeLeerDeInstitucion\(quien, tema\.institucionId\)\)/.test(patch));
   }
+  const del = tema.slice(tema.indexOf("export async function DELETE"));
+  check("R7 · DELETE tema: comprueba y borra en UNA transacción con el tema bloqueado (FOR UPDATE)", /\$transaction\(async \(tx\)/.test(del) && /FOR UPDATE/.test(del) && /motivoParaNoBorrarTema\(/.test(del));
+  check("R7 · DELETE tema: ya no borra todos los ejercicios del tema sin mirar de quién son", !/deleteMany\(\{ where: \{ nodoId: id \} \}\)/.test(del) && /id: \{ in: ejercicios\.map/.test(del));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -359,6 +365,84 @@ try {
     check("listado de temas (d1): t-a cuenta 3 y t-base 3 (sin los privados de d2)", lista.status === 200 && enLista("t-a") === 3 && enLista("t-base") === 3, `${lista.status} t-a=${enLista("t-a")} t-base=${enLista("t-base")}`);
     const listaDir = await llamar("dir", rTemas.GET, "-", "GET");
     check("listado de temas (director): t-a cuenta 2 (sólo catálogo)", listaDir.json?.temas?.find((t) => t.id === "t-a")?._count?.ejercicios === 2);
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  console.log("\n · R7. Borrar un tema no se lleva lo que no es de quien borra");
+  {
+    const TR = (id, institucionId, estado = "BORRADOR", clave = id) => ({ id, clave, titulo: `Tema ${id}`, motor: "FRACCIONES", institucionId, estado });
+    await prisma.nodoConocimiento.createMany({
+      data: [
+        TR("r7-mixto", "col-a"), TR("r7-propio", "col-a"), TR("r7-base-en-a", "col-a"), TR("r7-imp-en-a", "col-a"),
+        TR("r7-otro-col", "col-a"), TR("r7-proc", "col-a"), TR("r7-ficha", "col-a"), TR("r7-base", null),
+        TR("r7-imp", null, "BORRADOR", "cneb:SINT-CAP-10:COMP_SINT_ALG"),
+      ],
+    });
+    const MARCA_R7 = { ingesta: { ordenPaquete: 1, ruta: "$.ejercicios[0]" } };
+    const ER = (id, nodoId, ambito, institucionId, autorId, metadatos = {}) => ({
+      id, nodoId, ambito, institucionId, autorId, metadatos, estado: "BORRADOR", nivel: "BASICO", motor: "FRACCIONES",
+      enunciado: `Calcula 1/2 + 1/3 (${id})`, respuestaCorrecta: "5/6",
+    });
+    await prisma.ejercicio.createMany({
+      data: [
+        ER("r7-d1-mixto", "r7-mixto", "DOCENTE", "col-a", "d1"),
+        ER("r7-d2-mixto", "r7-mixto", "DOCENTE", "col-a", "d2"),
+        ER("r7-d1-propio", "r7-propio", "DOCENTE", "col-a", "d1"),
+        ER("r7-cat-propio", "r7-propio", "MAESTRO", "col-a", "d2"),
+        ER("r7-d1-base", "r7-base-en-a", "DOCENTE", "col-a", "d1"),
+        ER("r7-base-en-a", "r7-base-en-a", "MAESTRO", null, "sa"),
+        ER("r7-d1-imp", "r7-imp-en-a", "DOCENTE", "col-a", "d1"),
+        ER("r7-imp-en-a", "r7-imp-en-a", "MAESTRO", null, "sa", MARCA_R7),
+        ER("r7-d1-otro", "r7-otro-col", "DOCENTE", "col-a", "d1"),
+        ER("r7-b-en-a", "r7-otro-col", "MAESTRO", "col-b", "d3"),
+        ER("r7-d1-proc", "r7-proc", "DOCENTE", "col-a", "d1"),
+        ER("r7-sa-base", "r7-base", "DOCENTE", null, "sa"),
+        ER("r7-cat-base", "r7-base", "MAESTRO", null, "sa"),
+        ER("r7-imp-bor", "r7-imp", "MAESTRO", null, "sa", MARCA_R7),
+      ],
+    });
+    await prisma.procedimiento.create({ data: { id: "r7-p-d1", nodoId: "r7-proc", ambito: "DOCENTE", institucionId: "col-a", autorId: "d1", titulo: "Procedimiento r7", ejemplo: "1/2 + 1/3", motor: "FRACCIONES" } });
+    await prisma.fichaMetodo.create({ data: { id: "r7-f-d2", nodoId: "r7-ficha", ambito: "DOCENTE", institucionId: "col-a", autorId: "d2", titulo: "Ficha r7", contenido: { ...FICHA_SUMA_FRACCIONES, titulo: "Ficha r7" }, motor: "FRACCIONES" } });
+
+    const foto = async () =>
+      JSON.stringify([
+        await prisma.nodoConocimiento.findMany({ where: { id: { startsWith: "r7-" } }, orderBy: { id: "asc" } }),
+        await prisma.ejercicio.findMany({ where: { id: { startsWith: "r7-" } }, orderBy: { id: "asc" } }),
+        await prisma.procedimiento.findMany({ where: { id: { startsWith: "r7-" } }, orderBy: { id: "asc" } }),
+        await prisma.fichaMetodo.findMany({ where: { id: { startsWith: "r7-" } }, orderBy: { id: "asc" } }),
+      ]);
+    const rehusa = async (nombre, quien, tema, patron) => {
+      const antes = await foto();
+      const r = await llamar(quien, rTema.DELETE, tema, "DELETE");
+      check(`${nombre} → 409`, r.status === 409 && patron.test(r.json?.error ?? ""), `${r.status} ${r.texto.slice(0, 160)}`);
+      check("  …no se borra NADA: tema, ejercicios, procedimientos y fichas intactos", antes === (await foto()));
+    };
+    const existe = async (id) => Boolean(await prisma.ejercicio.findUnique({ where: { id } }));
+
+    await rehusa("d1 borra un tema con su banco Y el banco privado de d2", "d1", "r7-mixto", /banco privado de otros docentes/);
+    check("  …el ejercicio privado de d2 sigue ahí, con su tema", (await prisma.ejercicio.findUnique({ where: { id: "r7-d2-mixto" } }))?.nodoId === "r7-mixto");
+    check("  …y el de d1 también (todo o nada)", await existe("r7-d1-mixto"));
+    const sinNumeros = (await llamar("d1", rTema.DELETE, "r7-mixto", "DELETE")).json?.error ?? "";
+    check("  …el mensaje no cuenta ni nombra los ejercicios ajenos", !/\d/.test(sinNumeros.replace(/"[^"]*"/, "")) && !sinNumeros.includes("r7-d2"), sinNumeros);
+    await rehusa("SUPERADMIN tampoco borra un tema con el banco privado de un docente", "sa", "r7-mixto", /banco privado de otros docentes/);
+    await rehusa("d1 borra un tema de su colegio con un ejercicio del CATÁLOGO BASE dentro", "d1", "r7-base-en-a", /catálogo que no puedes borrar/);
+    await rehusa("d1 borra un tema de su colegio con un ejercicio IMPORTADO dentro", "d1", "r7-imp-en-a", /importación curricular/);
+    await rehusa("d1 borra un tema de su colegio con catálogo de OTRO colegio dentro", "d1", "r7-otro-col", /catálogo que no puedes borrar/);
+    await rehusa("SUPERADMIN borra un tema importado en BORRADOR con sus ejercicios importados", "sa", "r7-imp", /importación curricular/);
+    await rehusa("d1 borra un tema con un PROCEDIMIENTO (no se deja huérfano)", "d1", "r7-proc", /procedimientos asociados/);
+    await rehusa("d1 borra un tema con la FICHA privada de d2 (no se deja huérfana)", "d1", "r7-ficha", /fichas de método asociados/);
+    const d3 = await llamar("d3", rTema.DELETE, "r7-mixto", "DELETE");
+    check("aislamiento: d3 (colegio B) borra el tema del colegio A → 404", d3.status === 404, String(d3.status));
+
+    // Lo que sigue siendo legítimo se borra como siempre.
+    const ok1 = await llamar("d1", rTema.DELETE, "r7-propio", "DELETE");
+    check("HITO 4: d1 borra un tema de su colegio con SU banco y catálogo de SU colegio → 200", ok1.status === 200 && ok1.json?.ejercicios === 2, `${ok1.status} ${ok1.texto.slice(0, 140)}`);
+    check("  …el tema y esos dos ejercicios desaparecen (nada huérfano)", !(await prisma.nodoConocimiento.findUnique({ where: { id: "r7-propio" } })) && !(await existe("r7-d1-propio")) && !(await existe("r7-cat-propio")));
+    const ok2 = await llamar("sa", rTema.DELETE, "r7-base", "DELETE");
+    check("SUPERADMIN borra un tema base con catálogo base NO importado y su propio banco → 200", ok2.status === 200 && !(await existe("r7-cat-base")) && !(await existe("r7-sa-base")), `${ok2.status} ${ok2.texto.slice(0, 140)}`);
+    await prisma.procedimiento.delete({ where: { id: "r7-p-d1" } });
+    const ok3 = await llamar("d1", rTema.DELETE, "r7-proc", "DELETE");
+    check("…y, retirado el procedimiento, d1 ya puede borrar ese tema (200)", ok3.status === 200 && !(await existe("r7-d1-proc")), `${ok3.status} ${ok3.texto.slice(0, 140)}`);
   }
 
   // ═════════════════════════════════════════════════════════════════════════
