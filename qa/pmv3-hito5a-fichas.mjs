@@ -208,7 +208,7 @@ const tDer = tema("derivadas");
 check("existen los temas Fracciones y Derivadas", Boolean(tFrac?.id && tDer?.id));
 
 console.log("\n · C. Acceso");
-const alumno = await registrarAlumno(BASE, { email: `qa.h5a.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H5A Alumno", ciclo: "Secundaria", grado: "3" });
+const alumno = await registrarAlumno(BASE, { email: `qa.h5a.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H5A Alumno", etapa: "SECUNDARIA", curso: 3 });
 check("GET fichas sin sesión → 401", (await api(null)("/api/docente/fichas-metodo")).status === 401);
 check("GET fichas como alumno → 403", (await api(alumno.sesion)("/api/docente/fichas-metodo")).status === 403);
 check("POST borrador-ia como alumno → 403", (await post(api(alumno.sesion), "/api/docente/fichas-metodo/borrador-ia", {})).status === 403);
@@ -252,7 +252,7 @@ check("se puede ver el contenido de cualquier versión", v1.version?.contenido?.
 // ── Alumno ───────────────────────────────────────────────────────────────────
 console.log("\n · F. El alumno ve lo PUBLICADO (y sólo lo de sus docentes)");
 const aula = (await json(await post(A.api, "/api/docente/aulas", { nombre: `Aula H5A ${sufijo}`, grado: 3, seccion: "A" }))).aula;
-const alumnoOtro = await registrarAlumno(BASE, { email: `qa.h5a.al2.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H5A Otro", ciclo: "Secundaria", grado: "3" });
+const alumnoOtro = await registrarAlumno(BASE, { email: `qa.h5a.al2.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H5A Otro", etapa: "SECUNDARIA", curso: 3 });
 const antes = await json(await api(alumno.sesion)("/api/estudiante/fichas-metodo"));
 check("un alumno que no está en el aula NO ve la ficha privada del docente", !(antes.fichas ?? []).some((f) => f.id === idF));
 check("…ni puede comprobar con ella (404)", (await post(api(alumno.sesion), `/api/estudiante/fichas-metodo/${idF}/comprobar`, { problema: "1/2 + 1/3", respuesta: "5/6" })).status === 404);

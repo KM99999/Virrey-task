@@ -105,8 +105,8 @@ if (!BASE.startsWith("http://localhost")) {
     nombre: `QA Purga Borrar ${sufijo}`,
     email: `qa.purga.borrar.${sufijo}@mentoriamath.local`,
     password: "QaPurga-2026",
-    ciclo: "Secundaria",
-    grado: "3º",
+    etapa: "SECUNDARIA",
+    curso: 3,
   });
   check("se pudo registrar el alumno que SÍ debe borrarse", aBorrar.ok, `HTTP ${aBorrar.estado}`);
 
@@ -114,8 +114,8 @@ if (!BASE.startsWith("http://localhost")) {
     nombre: `QA Purga Conservar ${sufijo}`,
     email: `qa.purga.conservar.${sufijo}@mentoriamath.local`,
     password: "QaPurga-2026",
-    ciclo: "Secundaria",
-    grado: "3º",
+    etapa: "SECUNDARIA",
+    curso: 3,
   });
   check("se pudo registrar el alumno que NO debe borrarse", aConservar.ok, `HTTP ${aConservar.estado}`);
 

@@ -42,8 +42,9 @@ npm run dev
 **Lo que fallaba:** un alumno declaraba 3.º de secundaria y la evaluación le
 presentaba derivadas.
 
-1. Entra en **/registro** y crea una cuenta de alumno. Fíjate en que el alta ya
-   **no pide "ciclo" ni "grado"** en texto libre.
+1. Con el administrador, crea una cuenta de alumno en **/admin/usuarios** (rol
+   Estudiante, sin etapa ni curso; el registro público está cerrado) y entra
+   con ella. El alta **no pide "ciclo" ni "grado"** en texto libre.
 2. Al terminar aterrizas en **Configuración de nivel educativo**:
    - **Paso 1** — tres etapas: PRIMARIA (1.º a 6.º Grado), SECUNDARIA (1.º a 5.º
      Año), SUPERIOR / UNIVERSITARIO (1.º a 10.º Ciclo).
@@ -157,7 +158,7 @@ Ahora la lista sale del **currículo**, filtrada por la etapa y el curso del
 alumno: se ofrece un tema si existe al menos uno **publicado** con ese motor
 cuyo alcance cubre a ese alumno.
 
-1. Entra con un alumno de **Primaria · 6.º Grado** (regístralo, configura su
+1. Entra con un alumno de **Primaria · 6.º Grado** (créalo desde /admin/usuarios, configura su
    curso y completa la evaluación inicial) y ve a **/estudiante/leccion**.
    → Sólo verás **Aritmética** y **Fracciones**.
    → Arriba dice *"Temas publicados para tu curso: Primaria · 6.º Grado"*.

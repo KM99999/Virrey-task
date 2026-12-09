@@ -100,7 +100,7 @@ const infMalo = (await json(rMalo)).informe;
 check("una aparición que no existe se rechaza al probar («no aparece 3 veces»)", JSON.stringify(infMalo ?? {}).includes("no aparece 3 veces"), JSON.stringify(infMalo ?? {}).slice(0, 200));
 
 const aula = (await json(await post(A, "/api/docente/aulas", { nombre: `Aula H3A ${sufijo}`, grado: 3, seccion: "A" }))).aula;
-const alumno = await registrarAlumno(BASE, { email: `qa.h3a.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H3A Alumno", ciclo: "Secundaria", grado: "3" });
+const alumno = await registrarAlumno(BASE, { email: `qa.h3a.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H3A Alumno", etapa: "SECUNDARIA", curso: 3 });
 await post(api(alumno.sesion), "/api/estudiante/unirse", { codigoAcceso: aula?.codigoAcceso });
 
 console.log("\n · Navegador real (Chrome) con voz guionizada");

@@ -44,7 +44,7 @@ function check(nombre, condicion, detalle = "") {
 }
 
 console.log("\n═══════════════════════════════════════════════════════════");
-console.log(" PASO 1 — fundación: diagnóstico, roles y registro");
+console.log(" PASO 1 — fundación: diagnóstico, roles y registro cerrado");
 console.log("═══════════════════════════════════════════════════════════\n");
 
 // ── A. La regla de corte ─────────────────────────────────────────────────────
@@ -135,8 +135,8 @@ for (const ruta of [
 }
 
 // Y las públicas siguen abiertas: proteger de más deja fuera a quien viene a
-// registrarse.
-for (const ruta of ["/", "/login", "/registro"]) {
+// iniciar sesión. (/registro ya no es pública: ver la sección C, T10.)
+for (const ruta of ["/", "/login"]) {
   const { codigo } = await estado(ruta);
   check(`${ruta} es pública`, codigo === 200, `status=${codigo}`);
 }
@@ -161,35 +161,104 @@ check(
   `status=${enviarDiagnostico.codigo}`,
 );
 
-// ── C. El registro valida antes de crear ─────────────────────────────────────
-console.log("\n · Validación del registro");
+// ── C. El registro público está CERRADO (T10) ────────────────────────────────
+// Requisito del cliente: login cerrado, sólo cuentas asignadas. Antes esta
+// sección comprobaba que el registro VALIDABA antes de crear; ahora comprueba
+// que NO crea nunca, con ningún cuerpo, método, cabecera ni parámetro.
+console.log("\n · Registro público cerrado");
 
-const registros = [
-  { nombre: "sin datos", cuerpo: {} },
-  { nombre: "correo que no es un correo", cuerpo: { email: "noesuncorreo", password: "12345678", nombre: "Ana" } },
-  { nombre: "contraseña demasiado corta", cuerpo: { email: "ana@ejemplo.com", password: "123", nombre: "Ana" } },
-  { nombre: "sin nombre", cuerpo: { email: "ana@ejemplo.com", password: "12345678" } },
+const CORREO_INTRUSO = `qa.intruso.${Date.now()}@mentoriamath.local`;
+const CLAVE_INTRUSO = "Intruso-2026";
+const cuerpoValido = { nombre: "Intruso QA", email: CORREO_INTRUSO, password: CLAVE_INTRUSO };
+
+// Un alta perfectamente válida, y variantes que intentan colarse.
+const intentos = [
+  { nombre: "cuerpo válido", ruta: "/api/registro", cuerpo: cuerpoValido },
+  { nombre: "pidiendo rol SUPERADMIN", ruta: "/api/registro", cuerpo: { ...cuerpoValido, rol: "SUPERADMIN" } },
+  { nombre: "con parámetro ?test=1&habilitar=1", ruta: "/api/registro?test=1&habilitar=1", cuerpo: cuerpoValido },
+  {
+    nombre: "con cabeceras de «prueba»",
+    ruta: "/api/registro",
+    cuerpo: cuerpoValido,
+    cabeceras: { "x-qa": "1", "x-test-mode": "1", "x-registro-abierto": "1" },
+  },
+  { nombre: "sin datos", ruta: "/api/registro", cuerpo: {} },
 ];
-for (const caso of registros) {
-  const r = await fetch(`${BASE}/api/registro`, {
+for (const caso of intentos) {
+  const r = await fetch(`${BASE}${caso.ruta}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(caso.cabeceras ?? {}) },
     body: JSON.stringify(caso.cuerpo),
   });
-  check(`el registro rechaza: ${caso.nombre}`, r.status === 400, `status=${r.status}`);
+  const texto = await r.text();
+  let json = null;
+  try { json = JSON.parse(texto); } catch { /* se comprueba abajo */ }
+  check(`POST /api/registro (${caso.nombre}) → 410 registro_cerrado`, r.status === 410 && json?.error === "registro_cerrado", `status=${r.status}`);
+  check(
+    `  …sin filtrar detalles internos (${caso.nombre})`,
+    !/prisma|P20\d\d|stack|DATABASE_URL|postgres|usuario\.create|at \w+ \(/i.test(texto) && json?.usuario === undefined,
+    texto.slice(0, 120),
+  );
 }
 
-// Un cuerpo que no es JSON no puede tumbar la ruta.
+// Un cuerpo que no es JSON tampoco abre nada ni tumba la ruta.
 const registroRoto = await fetch(`${BASE}/api/registro`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: "{esto no es json",
 });
-check(
-  "un cuerpo mal formado se rechaza sin romper la ruta",
-  registroRoto.status === 400,
-  `status=${registroRoto.status}`,
-);
+check("un cuerpo mal formado → 410, sin romper la ruta", registroRoto.status === 410, `status=${registroRoto.status}`);
+
+for (const metodo of ["GET", "PUT", "PATCH", "DELETE"]) {
+  const r = await fetch(`${BASE}/api/registro`, { method: metodo });
+  check(`${metodo} /api/registro → 410`, r.status === 410, `status=${r.status}`);
+}
+
+// LA PRUEBA DE VERDAD: tras todos esos intentos, la cuenta NO existe. Si
+// cualquiera la hubiera creado, este inicio de sesión funcionaría.
+{
+  // IP de mentira NUEVA en cada ejecución: con una fija, tras 5 ejecuciones el
+  // bloqueo del HITO 4 haría fallar este login por bloqueo y la comprobación
+  // pasaría sin probar nada.
+  const ip = `10.${1 + Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
+  const csrf = await fetch(`${BASE}/api/auth/csrf`, { headers: { "x-forwarded-for": ip } });
+  const cookiesCsrf = (csrf.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).join("; ");
+  const { csrfToken } = await csrf.json();
+  const login = await fetch(`${BASE}/api/auth/callback/credentials`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", cookie: cookiesCsrf, "x-forwarded-for": ip },
+    body: new URLSearchParams({ csrfToken, email: CORREO_INTRUSO, password: CLAVE_INTRUSO, callbackUrl: BASE, redirect: "false" }).toString(),
+    redirect: "manual",
+  });
+  const sesion = (login.headers.getSetCookie?.() ?? []).some((c) => /session-token/.test(c));
+  check("ningún intento creó la cuenta: el inicio de sesión con ella falla", !sesion);
+}
+
+// La pantalla tampoco: /registro, por navegación directa, acaba en el login
+// con el aviso de contacto.
+for (const ruta of ["/registro", "/registro/", "/registro/estudiante"]) {
+  // Se sigue la cadena entera (Next normaliza antes la barra final con un 308).
+  const r = await fetch(`${BASE}${ruta}`, { redirect: "follow" });
+  const final = new URL(r.url);
+  const html = await r.text();
+  check(
+    `${ruta} acaba en el login con aviso de registro cerrado`,
+    r.redirected && final.pathname === "/login" && final.searchParams.get("aviso") === "registro-cerrado" && html.includes('data-aviso="registro-cerrado"'),
+    `status=${r.status} final=${r.url}`,
+  );
+}
+
+const htmlAviso = await (await fetch(`${BASE}/login?aviso=registro-cerrado`)).text();
+check("el login enseña el aviso de registro cerrado", htmlAviso.includes('data-aviso="registro-cerrado"'));
+const htmlLogin = await (await fetch(`${BASE}/login`)).text();
+const htmlPortada = await (await fetch(`${BASE}/`)).text();
+check("el login sin aviso no lo enseña", !htmlLogin.includes('data-aviso="registro-cerrado"'));
+check("el login indica a quién pedir acceso", htmlLogin.includes('data-aviso="sin-cuenta"') && /docente o coordinador/.test(htmlLogin));
+for (const [nombre, html] of [["login", htmlLogin], ["portada", htmlPortada]]) {
+  check(`${nombre}: ningún enlace a /registro`, !/href="\/registro/.test(html));
+  check(`${nombre}: sin «Regístrate» ni «Crear cuenta»`, !/Reg[ií]strate|Crear cuenta/i.test(html));
+}
+check("el login sigue teniendo su formulario", /name="email"/.test(htmlLogin) && /name="password"/.test(htmlLogin));
 
 // ── D. El banco del diagnóstico ──────────────────────────────────────────────
 // La corrección la hace el SERVIDOR. Que la respuesta correcta no viaje al

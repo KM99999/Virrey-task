@@ -14,7 +14,7 @@ Esta guía permite comprobar **a mano**, punto por punto, lo que pide el documen
 | Docente | `docente@mentoriamath.local` | `Docente-2026` |
 | Dirección | `director@mentoriamath.local` | `Director-2026` |
 | Administrador | `admin@mentoriamath.local` | `Admin-2026` |
-| Alumno | se crea en `/registro` (apartado 3) | — |
+| Alumno | lo crea el administrador en `/admin/usuarios` (apartado 3) | la que le asigne |
 
 > Consejo: usa una ventana normal para el **docente** y una ventana de **incógnito** para el **alumno**, y así puedes tener las dos sesiones abiertas a la vez.
 
@@ -71,7 +71,7 @@ Esta guía permite comprobar **a mano**, punto por punto, lo que pide el documen
 
 ## 3. El alumno (≈ 15 min) — en la ventana de incógnito
 
-18. `/registro` → crea un alumno y completa la **evaluación inicial**, que es obligatoria.
+18. Con el administrador, crea el alumno en `/admin/usuarios` (rol Estudiante; el registro público está cerrado). Entra con él en `/login` y completa la **evaluación inicial**, que es obligatoria.
 19. **Unirse** con el código del aula → **Mis tareas**.
 
 ### 3.1 Pistas, repaso, vuelta y ejercicio parecido (H4)

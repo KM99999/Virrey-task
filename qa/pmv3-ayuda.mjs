@@ -103,7 +103,7 @@ const rGestor = await fetch(`${BASE}/api/admin/usuarios`, {
   body: JSON.stringify({ nombre: "QA Gestor Ayuda", email: emailGestor, password: "Gestor-2026", rol: "GESTOR" }),
 });
 check("(preparación) el administrador crea un gestor académico de prueba", rGestor.status === 201, `HTTP ${rGestor.status}`);
-const al = await registrarAlumno(BASE, { email: `qa.ayuda.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "Alumno Ayuda", ciclo: "Secundaria", grado: "3" });
+const al = await registrarAlumno(BASE, { email: `qa.ayuda.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "Alumno Ayuda", etapa: "SECUNDARIA", curso: 3 });
 
 // [rol, sesión, su panel, videos que ve, videos destacados]
 const ROLES = [

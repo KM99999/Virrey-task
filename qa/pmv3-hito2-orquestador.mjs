@@ -157,7 +157,7 @@ const post = (cli, ruta, cuerpo) => cli(ruta, { method: "POST", body: cuerpo ===
 
 console.log("\n · 3. Práctica guiada contra el servidor: 2(x+4) = 3x-1");
 const alumno = async (etiqueta) => {
-  const al = await registrarAlumno(BASE, { email: `qa.h2o.${etiqueta}.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: `Alumno H2 ${etiqueta}`, ciclo: "Secundaria", grado: "3" });
+  const al = await registrarAlumno(BASE, { email: `qa.h2o.${etiqueta}.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: `Alumno H2 ${etiqueta}`, etapa: "SECUNDARIA", curso: 3 });
   return { ...al, api: api(al.sesion) };
 };
 const A = await alumno("a");

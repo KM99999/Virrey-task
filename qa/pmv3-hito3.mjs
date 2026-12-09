@@ -116,7 +116,7 @@ check("A publica uno y deja otro en borrador; B publica el suyo", pubA?.id && bo
 // Alumno que SÍ está en un aula de A, y otro que NO está en ninguna.
 const aula = (await json(await A.api("/api/docente/aulas", { method: "POST", body: JSON.stringify({ nombre: `Aula H3 ${sufijo}`, grado: 3, seccion: "A" }) }))).aula;
 const registrar = async (etiqueta) =>
-  registrarAlumno(BASE, { email: `qa.pmv3h3.${etiqueta}.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: `QA H3 ${etiqueta}`, ciclo: "Secundaria", grado: "3" });
+  registrarAlumno(BASE, { email: `qa.pmv3h3.${etiqueta}.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: `QA H3 ${etiqueta}`, etapa: "SECUNDARIA", curso: 3 });
 const alumnoDentro = await registrar("dentro");
 const alumnoFuera = await registrar("fuera");
 const rUnirse = await api(alumnoDentro.sesion)("/api/estudiante/unirse", { method: "POST", body: JSON.stringify({ codigoAcceso: aula?.codigoAcceso }) });

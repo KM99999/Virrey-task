@@ -1,41 +1,11 @@
-import Link from "next/link";
-import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 
-import { FormularioRegistro } from "@/components/formulario-registro";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-
-export const metadata: Metadata = { title: "Crear cuenta" };
-
-export default function PaginaRegistro() {
-  return (
-    <main className="flex min-h-screen items-center justify-center px-6 py-12">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>Crear cuenta de estudiante</CardTitle>
-          <CardDescription>
-            Al terminar harás una evaluación de cinco preguntas para situar tu
-            nivel de partida.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <FormularioRegistro />
-        </CardContent>
-        <CardFooter>
-          <p className="text-sm text-muted-foreground">
-            ¿Ya tienes cuenta?{" "}
-            <Link href="/login" className="font-medium text-primary hover:underline">
-              Inicia sesión
-            </Link>
-          </p>
-        </CardFooter>
-      </Card>
-    </main>
-  );
+/**
+ * Registro público CERRADO (T10). La pantalla «Crear cuenta de estudiante» ya
+ * no existe: quien llegue por un enlace antiguo va al inicio de sesión con un
+ * aviso de contacto. El middleware hace lo mismo antes de llegar aquí; esta
+ * página es la segunda barrera.
+ */
+export default function PaginaRegistro(): never {
+  redirect("/login?aviso=registro-cerrado");
 }

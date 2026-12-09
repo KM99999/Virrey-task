@@ -141,8 +141,8 @@ if (!BASE.startsWith("http://localhost")) {
     nombre: `QA Reinicio ${sufijo}`,
     email: `qa.reinicio.${sufijo}@mentoriamath.local`,
     password: "QaReinicio-2026",
-    ciclo: "Secundaria",
-    grado: "3º",
+    etapa: "SECUNDARIA",
+    curso: 3,
   });
   check("se pudo registrar un alumno de prueba para el fixture", alta.ok, `HTTP ${alta.estado}`);
 

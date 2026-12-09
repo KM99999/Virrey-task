@@ -431,7 +431,7 @@ async function main() {
   console.log(`    SUPERADMIN → ${DEMO.admin.email} / ${DEMO.admin.password}`);
   console.log(`    DIRECTOR   → ${DEMO.director.email} / ${DEMO.director.password}`);
   console.log(`    DOCENTE    → ${DEMO.docente.email} / ${DEMO.docente.password}`);
-  console.log("    ESTUDIANTE → regístrate en http://localhost:3000/registro\n");
+  console.log("    ESTUDIANTE → lo crea el SUPERADMIN en /admin/usuarios (registro público cerrado)\n");
 }
 
 main()

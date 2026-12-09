@@ -29,16 +29,13 @@ export default async function Portada() {
 
       <div className="flex flex-col gap-3 sm:flex-row">
         <Button asChild size="lg">
-          <Link href="/registro">Crear cuenta de estudiante</Link>
-        </Button>
-        <Button asChild size="lg" variant="outline">
           <Link href="/login">Iniciar sesión</Link>
         </Button>
       </div>
 
       <p className="max-w-md text-center text-sm text-muted-foreground">
-        Al crear tu cuenta harás una evaluación breve de cinco preguntas que
-        determina tu punto de partida.
+        El acceso es sólo con cuentas asignadas por tu colegio. Si aún no
+        tienes la tuya, pide acceso a tu docente o coordinador.
       </p>
     </main>
   );

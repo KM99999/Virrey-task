@@ -515,8 +515,18 @@ if (!salud || (salud.base_datos && salud.base_datos !== "ok")) {
     );
   }
 
-  // Una cuenta del PMV 1, con el curso en texto libre.
+  // Una cuenta del PMV 1, con el curso en texto libre. Desde T10 (registro
+  // público cerrado) ninguna vía HTTP crea ya un perfil así —el alta de
+  // administrador guarda etapa/curso—, así que el caso de extremo a extremo
+  // NO se puede montar por HTTP: se declara omitido, no se finge. La
+  // interpretación del texto heredado sigue cubierta por la prueba pura de
+  // `cursoDelPerfil` (sección A).
   const heredada = await pruebaDe("legado", { ciclo: "Secundaria", grado: "3.º" });
+  if (!heredada.registrado) {
+    console.log(
+      "   · OMITIDO: cuenta heredada con curso en texto (no hay vía HTTP que la cree desde T10; cubierta por la prueba pura de cursoDelPerfil)",
+    );
+  }
   if (heredada.prueba) {
     check(
       "una cuenta antigua con el curso en texto también se clasifica",

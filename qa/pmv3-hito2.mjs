@@ -90,7 +90,7 @@ check("existen los temas Fracciones y Derivadas", Boolean(temaFracciones?.id && 
 // ── A. Acceso y soporte ──────────────────────────────────────────────────────
 console.log("\n · A. Acceso y qué sabe verificar el servidor");
 check("GET procedimientos sin sesión → 401", (await api(null)("/api/docente/procedimientos")).status === 401);
-const alumno = await registrarAlumno(BASE, { email: `qa.pmv3h2.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H2 Alumno", ciclo: "Secundaria", grado: "3" });
+const alumno = await registrarAlumno(BASE, { email: `qa.pmv3h2.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H2 Alumno", etapa: "SECUNDARIA", curso: 3 });
 check("GET procedimientos como alumno → 403", (await api(alumno.sesion)("/api/docente/procedimientos")).status === 403);
 check("POST borrador-ia como alumno → 403", (await api(alumno.sesion)("/api/docente/procedimientos/borrador-ia", { method: "POST", body: "{}" })).status === 403);
 const soporte = await json(await A.api("/api/docente/procedimientos/soporte"));

@@ -68,7 +68,7 @@ const aula = (await json(await post(api(sesionDoc), "/api/docente/aulas", { nomb
 check("hay un docente con su aula", Boolean(sesionDoc && aula?.codigoAcceso));
 
 const emailAl = `qa.h5anav.al.${sufijo}@mentoriamath.local`;
-const al = await registrarAlumno(BASE, { email: emailAl, password: "Alumno-2026", nombre: "Alumno H5A Nav", ciclo: "Secundaria", grado: "3" });
+const al = await registrarAlumno(BASE, { email: emailAl, password: "Alumno-2026", nombre: "Alumno H5A Nav", etapa: "SECUNDARIA", curso: 3 });
 await fetch(`${BASE}/api/estudiante/nivel-educativo`, { method: "PUT", headers: { "Content-Type": "application/json", cookie: al.sesion }, body: JSON.stringify({ etapa: "SECUNDARIA", curso: 3 }) });
 const prueba = await (await fetch(`${BASE}/api/diagnostico`, { headers: { cookie: al.sesion } })).json();
 await fetch(`${BASE}/api/diagnostico`, {

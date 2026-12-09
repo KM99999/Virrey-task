@@ -74,7 +74,7 @@ const proc = (
 ).procedimiento;
 await patch(A, `/api/docente/procedimientos/${proc?.id}`, { estado: "PUBLICADO" });
 const aula = (await json(await post(A, "/api/docente/aulas", { nombre: `Aula H3B ${sufijo}`, grado: 3, seccion: "A" }))).aula;
-const alumno = await registrarAlumno(BASE, { email: `qa.h3b.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H3B", ciclo: "Secundaria", grado: "3" });
+const alumno = await registrarAlumno(BASE, { email: `qa.h3b.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H3B", etapa: "SECUNDARIA", curso: 3 });
 await post(api(alumno.sesion), "/api/estudiante/unirse", { codigoAcceso: aula?.codigoAcceso });
 check("procedimiento publicado y alumno en el aula", Boolean(proc?.id && aula?.id && alumno.ok));
 

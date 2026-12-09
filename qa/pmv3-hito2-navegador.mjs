@@ -43,7 +43,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
 
 const sufijo = Date.now().toString(36);
-const al = await registrarAlumno(BASE, { email: `qa.h2nav.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "Alumno H2 Nav", ciclo: "Secundaria", grado: "3" });
+const al = await registrarAlumno(BASE, { email: `qa.h2nav.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "Alumno H2 Nav", etapa: "SECUNDARIA", curso: 3 });
 check("se registra un alumno", al.ok);
 // Todo alumno hace primero la evaluación inicial (el producto lo exige): se completa por la API.
 const emailAl = `qa.h2nav.${sufijo}@mentoriamath.local`;

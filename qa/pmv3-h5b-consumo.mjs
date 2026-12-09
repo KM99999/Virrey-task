@@ -79,7 +79,7 @@ if (process.env.QA_CONSUMO_REAL !== "1") {
 
 console.log("\n · C. Medición con Gemini REAL");
 const desde = new Date();
-const alumno = await registrarAlumno(BASE, { email: `qa.h5b.cons.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA Consumo", ciclo: "Secundaria", grado: "3" });
+const alumno = await registrarAlumno(BASE, { email: `qa.h5b.cons.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA Consumo", etapa: "SECUNDARIA", curso: 3 });
 const Al = api(alumno.sesion);
 const CONSULTAS = ["Explícame el teorema de Pitágoras con un ejemplo", "¿Qué es una función lineal?", "Explícame qué es la probabilidad de un suceso"];
 const lecciones = [];

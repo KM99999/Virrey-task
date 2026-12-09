@@ -128,7 +128,7 @@ check("la regla de calificación queda escrita en la tarea (iguales, sin parcial
 // ── 3. El alumno ─────────────────────────────────────────────────────────────
 console.log("\n · 3. La nota la calcula el servidor");
 async function alumno(etiqueta) {
-  const al = await registrarAlumno(BASE, { email: `qa.h1.${etiqueta}.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: `Alumno H1 ${etiqueta}`, ciclo: "Secundaria", grado: "3" });
+  const al = await registrarAlumno(BASE, { email: `qa.h1.${etiqueta}.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: `Alumno H1 ${etiqueta}`, etapa: "SECUNDARIA", curso: 3 });
   await post(api(al.sesion), "/api/estudiante/unirse", { codigoAcceso: aula.codigoAcceso });
   return { ...al, api: api(al.sesion) };
 }
@@ -237,7 +237,7 @@ check("…y no hay intentos EN_CURSO huérfanos", (await prisma.intentoTarea.cou
 console.log("\n · 7. Seguridad");
 const intruso = await alumno("intruso");
 const aulaOtra = (await json(await post(Otra.api, "/api/docente/aulas", { nombre: `Aula X ${sufijo}`, grado: 3, seccion: "C" }))).aula;
-const fuera = await registrarAlumno(BASE, { email: `qa.h1.fuera.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "Fuera", ciclo: "Secundaria", grado: "3" });
+const fuera = await registrarAlumno(BASE, { email: `qa.h1.fuera.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "Fuera", etapa: "SECUNDARIA", curso: 3 });
 await post(api(fuera.sesion), "/api/estudiante/unirse", { codigoAcceso: aulaOtra.codigoAcceso });
 check("un alumno de otra aula no puede corregir ni entregar la tarea de Kim (403)", (await resp(api(fuera.sesion), tarea.id, ej2.id, "27")).status === 403 && (await entregar(api(fuera.sesion), tarea.id)).status === 403);
 check("un docente no puede entregar (403)", (await entregar(Kim.api, tarea.id)).status === 403);
@@ -264,7 +264,7 @@ const carreraConv = await Promise.all(Array.from({ length: 4 }, () => entregar(S
 const eConv = await prisma.entregaTarea.findFirst({ where: { tareaId: tConv.id } });
 check("…y su tope de reintentos aguanta entregas en paralelo (máx. 2 intentos)", eConv?.intentosUsados === 2 && carreraConv.filter((r) => r.status === 200).length === 1, `usados=${eConv?.intentosUsados}`);
 
-const nuevo = await registrarAlumno(BASE, { email: `qa.h1.diag.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "Alumno diagnóstico", ciclo: "Secundaria", grado: "3" });
+const nuevo = await registrarAlumno(BASE, { email: `qa.h1.diag.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "Alumno diagnóstico", etapa: "SECUNDARIA", curso: 3 });
 await fetch(`${BASE}/api/estudiante/nivel-educativo`, { method: "PUT", headers: { "Content-Type": "application/json", cookie: nuevo.sesion }, body: JSON.stringify({ etapa: "SECUNDARIA", curso: 3 }) });
 const diag = await json(await fetch(`${BASE}/api/diagnostico`, { headers: { cookie: nuevo.sesion } }));
 check("el diagnóstico general sigue funcionando: entrega preguntas del catálogo maestro", Array.isArray(diag.preguntas) && diag.preguntas.length > 0, JSON.stringify(Object.keys(diag)));

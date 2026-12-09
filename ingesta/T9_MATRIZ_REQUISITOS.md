@@ -45,9 +45,9 @@ Estado a la fecha del commit que añade este archivo (rama
 | 28 | Catálogos de Primaria y Superior | **Bloqueado: cliente (material)** | D8: sólo hay Secundaria |
 | 29 | Extracción multimodal de PDFs con LLM (IC §A) | **Bloqueado: infraestructura** | Requiere proveedor/credenciales LLM y presupuesto; no hay código en el repositorio |
 | 30 | Generador programático de SVG (IC §A) | **Bloqueado: decisión del cliente** | Sólo existe la validación (7); alcance pendiente (T7.1 P5) |
-| 31 | Matrícula CSV con `max_alumnos`, licencias (IC §D, Hito 2) | **Bloqueado: infraestructura** | Sin columnas en el esquema actual: requiere migración |
+| 31 | Matrícula CSV con `max_alumnos`, licencias (IC §D, Hito 2) | **Parcial** — límite/licencias **bloqueado: infraestructura** | La importación CSV de alumnos del gestor existe (`/api/gestor/importar`, máx. 200 filas por archivo). Lo que falta es el tope `max_alumnos` por colegio y las licencias: sin columnas en el esquema, requiere migración |
 | 32 | Smart Auto-Branding (IC §D, Hito 3) | **Bloqueado: infraestructura** | Ídem (columnas de colores/logo) |
-| 33 | **Login cerrado, sin «Crear cuenta de estudiante»** (IC §D, Hito 1; historial del cliente) | **Implementar ya — pendiente** | **No cumplido**: `app/registro/page.tsx` y `app/api/registro` siguen abiertos. Especificado sin ambigüedad. Ver «Siguiente incremento» |
+| 33 | **Login cerrado, sin «Crear cuenta de estudiante»** (IC §D, Hito 1; historial del cliente) | **Implementado** (T10) — salvo login por DNI | Servidor: `/api/registro` → 410 sin tocar la BD; `/registro` → `/login?aviso=registro-cerrado` (middleware + página). UI: sin enlaces ni botones de autorregistro; aviso de contacto. Pruebas: `qa/paso1.mjs` §C y `qa/t10-registro-cerrado.mjs`, más navegador. Pendiente: login por **DNI** (sin columna, requiere migración) y enlace «Mira los tutoriales» (conflicto con la capacitación entregada). Ver `T10_LOGIN_CERRADO.md` |
 
 ## Incoherencia conocida (D1) — sin cambiar
 
@@ -70,9 +70,6 @@ validador y la prueba correspondiente.
 
 ## Siguiente incremento recomendado
 
-**Cerrar el registro libre (requisito 33).** Está especificado sin
-ambigüedad y no depende de infraestructura. Antes hay que tocar las pruebas:
-`qa/sesion.mjs`, `qa/paso1.mjs`, `qa/leccion.mjs` y
-`qa/hito4-admin-usuarios.mjs` crean estudiantes con `/api/registro` y tendrían
-que crearlos por la vía de administración o por la semilla. Es un cambio de
-autenticación de toda la aplicación, así que va en su propio incremento.
+~~Cerrar el registro libre (requisito 33)~~ — hecho en T10
+(`T10_LOGIN_CERRADO.md`). Las baterías crean ahora sus alumnos por
+`POST /api/admin/usuarios` con el SUPERADMIN de la semilla.

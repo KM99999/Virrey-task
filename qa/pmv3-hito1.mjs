@@ -111,8 +111,8 @@ const alumno = await registrarAlumno(BASE, {
   email: `qa.pmv3.alumno.${sufijo}@mentoriamath.local`,
   password: "Alumno-2026",
   nombre: "QA PMV3 Alumno",
-  ciclo: "Secundaria",
-  grado: "3",
+  etapa: "SECUNDARIA",
+  curso: 3,
 });
 check("se registra un alumno", alumno.ok, `HTTP ${alumno.estado}`);
 const sesionAlumno = api(alumno.sesion);

@@ -142,7 +142,9 @@ comprobarlos.
 
 #### A. Flujo funcional: registro → diagnóstico → nivel → persistencia
 
-1. Entra en `/registro` y crea una cuenta de estudiante.
+1. Como administrador, crea una cuenta de estudiante en `/admin/usuarios`
+   (el registro público está cerrado: las cuentas sólo las asigna el colegio)
+   y entra con ella en `/login`.
 2. Al terminar entras directamente en la **evaluación diagnóstica** (5 preguntas).
 3. Responde y pulsa *Terminar evaluación*: el servidor corrige, aplica la regla
    de corte (0-2 Básico · 3-4 Intermedio · 5 Avanzado) y muestra el **nivel**.

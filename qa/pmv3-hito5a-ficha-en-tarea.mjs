@@ -97,7 +97,7 @@ const ej2 = await crearEj("(5x^3-2)^2");
 check("A crea dos ejercicios de derivadas publicados y validados", Boolean(ej1?.validado && ej2?.validado), JSON.stringify(ej1).slice(0, 160));
 
 const aula = (await json(await post(A.api, "/api/docente/aulas", { nombre: `Aula H5AT ${sufijo}`, grado: 3, seccion: "A" }))).aula;
-const alumno = await registrarAlumno(BASE, { email: `qa.h5at.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H5AT Alumno", ciclo: "Secundaria", grado: "3" });
+const alumno = await registrarAlumno(BASE, { email: `qa.h5at.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H5AT Alumno", etapa: "SECUNDARIA", curso: 3 });
 const Al = api(alumno.sesion);
 await post(Al, "/api/estudiante/unirse", { codigoAcceso: aula.codigoAcceso });
 const hoy = new Date().toISOString().slice(0, 10);
@@ -172,7 +172,7 @@ const t3 = (await json(await tarea({}))).tarea;
 const s1 = await json(await corregir(t3.id, ej1.id, "4(3x^2+1)^3"));
 check("sin ficha: incorrecto y metodo = null", s1.correcto === false && s1.metodo === null);
 check("…y la tarea no guarda ficha", (await prisma.tarea.findUnique({ where: { id: t3.id } }))?.fichaId === null);
-const otroAlumno = await registrarAlumno(BASE, { email: `qa.h5at.al2.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H5AT Otro", ciclo: "Secundaria", grado: "3" });
+const otroAlumno = await registrarAlumno(BASE, { email: `qa.h5at.al2.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "QA H5AT Otro", etapa: "SECUNDARIA", curso: 3 });
 check("un alumno de fuera del aula no puede corregir en la tarea (403)", (await post(api(otroAlumno.sesion), `/api/estudiante/tareas/${t3.id}/ejercicios/${ej1.id}/corregir`, { respuesta: "x" })).status === 403);
 
 await salir();

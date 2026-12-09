@@ -117,7 +117,7 @@ const tarea = (await json(rTarea)).tarea;
 check("A asigna una tarea con SU ejercicio privado", rTarea.status === 201 && tarea?.ejercicioIds?.[0] === principal.id, `HTTP ${rTarea.status}`);
 
 const registrar = async (etiqueta) =>
-  registrarAlumno(BASE, { email: `qa.piloto.${etiqueta}.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: `Alumno Piloto ${etiqueta}`, ciclo: "Secundaria", grado: "3" });
+  registrarAlumno(BASE, { email: `qa.piloto.${etiqueta}.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: `Alumno Piloto ${etiqueta}`, etapa: "SECUNDARIA", curso: 3 });
 async function alumnoEnAula(etiqueta) {
   const al = await registrar(etiqueta);
   const r = await post(api(al.sesion), "/api/estudiante/unirse", { codigoAcceso: aula.codigoAcceso });

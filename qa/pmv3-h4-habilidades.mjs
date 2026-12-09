@@ -127,7 +127,7 @@ check("B no puede enlazar un ejercicio de A (404)", (await post(B.api, `/api/doc
 
 const aula = (await json(await post(A.api, "/api/docente/aulas", { nombre: `Aula H4 ${sufijo}`, grado: 3, seccion: "A" }))).aula;
 const aulaVacia = (await json(await post(A.api, "/api/docente/aulas", { nombre: `Aula H4 vacía ${sufijo}`, grado: 3, seccion: "B" }))).aula;
-const alumno = await registrarAlumno(BASE, { email: `qa.h4.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: `Alumna H4 ${sufijo}`, ciclo: "Secundaria", grado: "3" });
+const alumno = await registrarAlumno(BASE, { email: `qa.h4.al.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: `Alumna H4 ${sufijo}`, etapa: "SECUNDARIA", curso: 3 });
 const Al = api(alumno.sesion);
 await post(Al, "/api/estudiante/unirse", { codigoAcceso: aula.codigoAcceso });
 const hoy = new Date().toISOString().slice(0, 10);

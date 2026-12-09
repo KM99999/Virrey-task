@@ -172,7 +172,7 @@ if (!codigo) {
   const creada = await json(admin, "/api/admin/aulas", "POST", { nombre: `QA Colegio ${sufijo}`, etapa: "SECUNDARIA", grado: 3, seccion: "Q", institucionId: idColegio });
   codigo = creada.cuerpo.aula?.codigoAcceso;
 }
-const alumno = await registrarAlumno(BASE, { email: `qa.colegio.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "Alumno Colegio", ciclo: "Secundaria", grado: "3" });
+const alumno = await registrarAlumno(BASE, { email: `qa.colegio.${sufijo}@mentoriamath.local`, password: "Alumno-2026", nombre: "Alumno Colegio", etapa: "SECUNDARIA", curso: 3 });
 if (codigo && alumno.sesion) {
   await json(alumno.sesion, "/api/estudiante/unirse", "POST", { codigoAcceso: codigo });
   const pagina = await html(alumno.sesion, "/estudiante/unirse");
