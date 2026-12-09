@@ -109,30 +109,66 @@ cambios:
   `qa/ingesta-bd-pglite.mjs` (con Prisma y PostgreSQL reales) y
   `qa/ingesta-admin.mjs`.
 
-## Límites y bloqueos (no resueltos en S2)
+## Cierre del Hito 1: lo importado y publicado no se edita en su sitio
 
-1. **Ediciones en el editor (bloqueo: requiere modelo nuevo).** Un SUPERADMIN
-   que edita en el panel un ejercicio, procedimiento o tema publicado lo
-   cambia **al momento**, como cualquier otro contenido del catálogo. Esto
-   vale para todo el catálogo, importado o no. Hacer que esas ediciones queden
-   en borrador exige una copia de trabajo separada de la publicada
-   (Copy-on-Write, T8.0 §4.3), que afecta a una docena de lecturas y necesita
-   esquema nuevo (decisión 1 y su migración). Queda fuera de S2 por la regla
-   «sin esquema nuevo». **Decisión pendiente:** aceptar el comportamiento
-   actual del editor para el contenido importado, bloquear la edición en sitio
-   del contenido importado publicado, o aprobar el Copy-on-Write.
-2. **Sin ruta HTTP de publicación.** Publicar y descartar existen en la capa
-   de servicio, protegidos y probados. La ruta y la interfaz son T8.7. Hoy la
-   importación no puede ejecutarse en ningún entorno: almacén `null`, sin
-   migración del borrador, bandera apagada. En cuanto se cablee, la ruta de
-   publicación debe llegar a la vez: si no, una corrección pendiente
-   bloquearía las siguientes de esa unidad.
-3. **Procedimientos en borrador editados antes de publicar.** Los
-   procedimientos no tienen copia en la pertenencia. Si alguien edita en el
-   panel un procedimiento de la corrección pendiente, se publica tal como
-   quedó (el editor aplica su propia verificación al guardar). Los
-   **ejercicios** sí están protegidos (`correccion_desactualizada`).
-4. **Validación al publicar.** Se publica lo validado al importar (informe
-   guardado en la versión), no una validación nueva con el servicio de Python.
-   El registro de validación con huella es T8.1/T8.7 (necesita esquema y el
-   servicio de Python).
+Decisión provisional (sustituye al bloqueo 1 de la versión anterior de este
+documento): **el contenido curricular importado y PUBLICADO no se modifica en
+su sitio desde el editor**. El flujo de edición por versiones (Copy-on-Write)
+se estudia en el Hito 2.
+
+- **Qué se reconoce como importado, sin heurísticas de texto**
+  (`lib/docente/importado.ts`):
+  - ejercicios y procedimientos (los «métodos» importados también son
+    procedimientos, tipo `METODO`) con la marca `metadatos.ingesta`. Sólo la
+    escribe el importador: ninguna ruta del panel escribe `metadatos`. O, tras
+    adoptar el esquema, `paqueteId`. Es la misma regla que la semilla;
+  - temas del catálogo base con clave `cneb:`, espacio que el panel no puede
+    generar (`generarClave` sólo produce `[a-z0-9-]`) y que la semilla tiene
+    vetado.
+  - Las fichas de método no las crea el importador: no hay fichas importadas.
+- **Qué se rechaza:** **409 `importado_publicado`**, antes de cualquier
+  escritura y con un mensaje que explica la salida:
+  - `PATCH` que cambie algo más que el estado (ejercicio, procedimiento o
+    tema);
+  - `DELETE` de un ejercicio, procedimiento o tema importado publicado.
+- **Qué sigue permitido:**
+  - cambiar **sólo** el estado (despublicar o archivar), que es una acción
+    explícita y visible;
+  - editar lo importado en **BORRADOR**;
+  - todo el contenido no importado, como siempre.
+- **Permisos:** lo importado es catálogo base, que sólo escribe SUPERADMIN,
+  así que el HITO 4 (catálogo de cada colegio) no cambia.
+- **Pruebas:** `qa/s1-autorizacion.mjs`, sección F2.
+
+## Trabajo pendiente para hitos siguientes (no implementado)
+
+1. **Rutas HTTP de publicar y descartar.** Existen en la capa de servicio, no
+   como rutas. Deben llegar **junto con** el cableado de la importación en
+   T8.7. Si no, una corrección pendiente bloquearía las siguientes de esa
+   unidad.
+2. **Procedimientos editados después de importar.** Un procedimiento en
+   borrador de una corrección pendiente se puede editar en el panel y se
+   publicaría tal como quedó. Hace falta protegerlo frente a cambios que se
+   salten la validación (copia en la pertenencia o comprobación al publicar),
+   como ya ocurre con los ejercicios (`correccion_desactualizada`).
+3. **Validación fresca al publicar.** Hoy se publica lo validado al importar.
+   La publicación debe validar de nuevo el contenido EXACTO que se publica
+   (registro de validación con huella, T8.1/T8.7), no fiarse de la validación
+   de la importación.
+4. **Editor completo y Copy-on-Write.** La edición por versiones del contenido
+   publicado (y de las copias de colegio o docente) es trabajo futuro, con
+   decisión y migración propias. La restricción de arriba es provisional.
+   Despublicar y editar en borrador sigue siendo posible y visible.
+5. **Supabase staging.** La migración real del esquema del borrador y la
+   verificación de permisos (RLS, roles) en staging **no** se han hecho. Todas
+   las pruebas son locales (PGlite en memoria).
+6. **Validación en Python e ingesta de PDF/Gemini.** El alojamiento del
+   servicio de validación en Python y la integración PDF/Gemini siguen
+   pendientes.
+
+**Entorno de pruebas.** `qa/pmv3-hito5a-fichas.mjs` y
+`qa/pmv3-h4-habilidades.mjs` necesitan servidor y consultas directas a la base
+a la vez. El PostgreSQL local en memoria acepta una sola conexión, así que se
+detienen en su primera consulta directa (no es un fallo de la aplicación).
+Deben ejecutarse contra un PostgreSQL real desechable: un contenedor local o
+la base de staging de Supabase en la aceptación final.

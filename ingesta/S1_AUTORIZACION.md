@@ -24,11 +24,13 @@ ejercicios privados de otros docentes, respuestas incluidas.
 
 No se ha inventado ninguna regla nueva para DIRECTOR.
 
-**Residuo documentado (sin contenido).** `_count.ejercicios` sigue siendo el
-total del tema, privados ajenos incluidos. Es un número, sin enunciados ni
-respuestas. Lo usan también el listado de temas y el aviso de borrado
-(`DELETE` devuelve cuántos ejercicios se borran en bloque, R7), así que
-cambiarlo altera ese flujo. Queda fuera de S1.
+**Recuento (cerrado en el cierre del Hito 1).** `_count.ejercicios` cuenta
+ahora con la misma regla (`seleccionTema(quien)` en `lib/docente/bancos.ts`).
+Eso vale en el detalle del tema, en la respuesta al editarlo, en el listado
+`GET /api/docente/temas` y en la página del currículo del docente, así que el
+número no revela cuántos ejercicios privados de otros hay. Los recuentos
+internos (p. ej. `DELETE` del tema, que borra en bloque, R7) conservan su
+propia consulta.
 
 ## S1-B · Escritura del catálogo del colegio
 

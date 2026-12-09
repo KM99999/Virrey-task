@@ -21,6 +21,7 @@ import {
   type Motor,
 } from "@/lib/docente/curriculo";
 import { SELECCION_TEMA, normalizarEtiquetas, reglasParaGuardar } from "@/lib/docente/temas";
+import { seleccionTema } from "@/lib/docente/bancos";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -82,7 +83,8 @@ export async function GET(req: Request) {
     const temas = await prisma.nodoConocimiento.findMany({
       where,
       orderBy: [{ orden: "asc" }, { titulo: "asc" }],
-      select: SELECCION_TEMA,
+      // El recuento de ejercicios sigue la regla de visibilidad de quien pregunta.
+      select: seleccionTema(permiso.quien),
       take: 500,
     });
     return NextResponse.json({ temas });

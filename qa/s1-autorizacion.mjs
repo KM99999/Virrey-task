@@ -207,7 +207,12 @@ try {
     check("sin sesión · 401", rn.status === 401);
     const re = await llamar("est", rTema.GET, "t-a");
     check("estudiante · 403", re.status === 403);
-    check("el recuento del tema sigue siendo el total (metadato sin contenido; ver informe)", r.json?.tema?._count?.ejercicios === 4);
+    // Cierre Hito 1 (B): el recuento sigue la misma regla de visibilidad.
+    check("recuento (d1): 3 — catálogo + SU privado, nunca los de d2", r.json?.tema?._count?.ejercicios === 3, String(r.json?.tema?._count?.ejercicios));
+    check("recuento (d2): 3 — catálogo + SU privado", r2.json?.tema?._count?.ejercicios === 3, String(r2.json?.tema?._count?.ejercicios));
+    check("recuento (director): 2 — sólo el catálogo", rd.json?.tema?._count?.ejercicios === 2, String(rd.json?.tema?._count?.ejercicios));
+    check("recuento (SUPERADMIN): 4 — todo", rs.json?.tema?._count?.ejercicios === 4, String(rs.json?.tema?._count?.ejercicios));
+    check("recuento del tema base (d1): 2 — sin el privado de d2", b.json?.tema?._count?.ejercicios === 2, String(b.json?.tema?._count?.ejercicios));
   }
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -281,6 +286,79 @@ try {
     check("SUPERADMIN mueve un procedimiento de colegio al catálogo base → 200 (sin cambios)", s.status === 200 && ps.institucionId === null, `${s.status}`);
     const sf = await llamar("sa", rFicha.PATCH, "f-a", "PATCH", { nodoId: "t-base" });
     check("SUPERADMIN mueve una ficha de colegio al catálogo base → 200 (sin cambios)", sf.status === 200 && (await prisma.fichaMetodo.findUnique({ where: { id: "f-a" } })).institucionId === null, `${sf.status}`);
+  }
+
+
+  // ═════════════════════════════════════════════════════════════════════════
+  console.log("\n · Cierre Hito 1 (F2). Lo importado y PUBLICADO no se edita en su sitio");
+  {
+    // Contenido importado: lo marca el importador (`metadatos.ingesta`; clave `cneb:` en el tema base).
+    const MARCA = (ruta) => ({ ingesta: { ordenPaquete: 1, ruta } });
+    await prisma.nodoConocimiento.create({ data: { id: "t-imp", clave: "cneb:SINT-CAP-07:COMP_SINT_ALG", titulo: "Unidad importada", motor: "FRACCIONES", institucionId: null, estado: "PUBLICADO" } });
+    await prisma.nodoConocimiento.create({ data: { id: "t-imp-b", clave: "cneb:SINT-CAP-08:COMP_SINT_ALG", titulo: "Unidad importada en borrador", motor: "FRACCIONES", institucionId: null, estado: "BORRADOR" } });
+    const EJ = (id, nodoId, enunciado, respuestaCorrecta, estado, metadatos) => ({
+      id, nodoId, enunciado, respuestaCorrecta, estado, metadatos, ambito: "MAESTRO", institucionId: null, autorId: "sa", nivel: "BASICO", motor: "FRACCIONES", pistas: ["Busca un denominador común."],
+    });
+    await prisma.ejercicio.createMany({
+      data: [
+        EJ("e-imp-pub", "t-imp", "1/2 + 1/3", "5/6", "PUBLICADO", MARCA("$.ejercicios[0]")),
+        EJ("e-imp-bor", "t-imp-b", "1/4 + 1/4", "1/2", "BORRADOR", MARCA("$.ejercicios[0]")),
+        EJ("e-man-pub", "t-base", "3/4 + 1/8", "7/8", "PUBLICADO", {}),
+      ],
+    });
+    const PR = (id, nodoId, tipo, estado, metadatos) => ({ id, nodoId, tipo, estado, metadatos, ambito: "MAESTRO", institucionId: null, autorId: "sa", titulo: `Procedimiento ${id}`, ejemplo: "1/2 + 1/3", motor: "FRACCIONES" });
+    await prisma.procedimiento.createMany({
+      data: [
+        PR("p-imp-pub", "t-imp", "PROCEDIMIENTO", "PUBLICADO", MARCA("$.procedimientos[0]")),
+        PR("m-imp-pub", "t-imp", "METODO", "PUBLICADO", MARCA("$.metodos[0]")),
+        PR("p-imp-bor", "t-imp-b", "PROCEDIMIENTO", "BORRADOR", MARCA("$.procedimientos[0]")),
+      ],
+    });
+    const rTemas = await ruta("temas");
+    const pistas = { pistas: ["Pista corregida en el panel."] };
+    const bloqueo = async (nombre, manejador, id, metodo, cuerpo) => {
+      const antes = await huella();
+      const temaAntes = JSON.stringify(await prisma.nodoConocimiento.findMany({ orderBy: { id: "asc" } }));
+      const r = await llamar("sa", manejador, id, metodo, cuerpo);
+      check(`${nombre} → 409 importado_publicado`, r.status === 409 && r.json?.codigo === "importado_publicado" && /importación curricular/.test(r.json?.error ?? ""), `${r.status} ${r.texto.slice(0, 140)}`);
+      check("  …la base queda igual", antes === (await huella()) && temaAntes === JSON.stringify(await prisma.nodoConocimiento.findMany({ orderBy: { id: "asc" } })));
+    };
+    await bloqueo("SUPERADMIN edita un EJERCICIO importado publicado", rEj.PATCH, "e-imp-pub", "PATCH", pistas);
+    await bloqueo("…cambiar contenido y estado a la vez tampoco cuela", rEj.PATCH, "e-imp-pub", "PATCH", { ...pistas, estado: "BORRADOR" });
+    await bloqueo("SUPERADMIN edita un PROCEDIMIENTO importado publicado", rProc.PATCH, "p-imp-pub", "PATCH", { titulo: "Procedimiento cambiado" });
+    await bloqueo("SUPERADMIN edita un MÉTODO importado publicado (procedimiento tipo METODO)", rProc.PATCH, "m-imp-pub", "PATCH", { titulo: "Método cambiado" });
+    await bloqueo("SUPERADMIN edita el TEMA importado publicado", rTema.PATCH, "t-imp", "PATCH", { titulo: "Unidad renombrada" });
+    await bloqueo("SUPERADMIN borra un ejercicio importado publicado", rEj.DELETE, "e-imp-pub", "DELETE", undefined);
+    await bloqueo("SUPERADMIN borra un procedimiento importado publicado", rProc.DELETE, "p-imp-pub", "DELETE", undefined);
+    await bloqueo("SUPERADMIN borra el tema importado publicado", rTema.DELETE, "t-imp", "DELETE", undefined);
+    const d1imp = await llamar("d1", rEj.PATCH, "e-imp-pub", "PATCH", pistas);
+    check("un DOCENTE sigue recibiendo 404 (catálogo base: sin pistas de que existe)", d1imp.status === 404, String(d1imp.status));
+
+    const eb = await llamar("sa", rEj.PATCH, "e-imp-bor", "PATCH", pistas);
+    check("ejercicio importado en BORRADOR → editable (200)", eb.status === 200 && (await prisma.ejercicio.findUnique({ where: { id: "e-imp-bor" } })).pistas[0] === "Pista corregida en el panel.", `${eb.status} ${eb.texto.slice(0, 140)}`);
+    const pb = await llamar("sa", rProc.PATCH, "p-imp-bor", "PATCH", { titulo: "Procedimiento en borrador corregido" });
+    check("procedimiento importado en BORRADOR → editable (200)", pb.status === 200, `${pb.status} ${pb.texto.slice(0, 140)}`);
+    const tb = await llamar("sa", rTema.PATCH, "t-imp-b", "PATCH", { titulo: "Unidad en borrador renombrada" });
+    check("tema importado en BORRADOR → editable (200)", tb.status === 200, `${tb.status} ${tb.texto.slice(0, 140)}`);
+    const man = await llamar("sa", rEj.PATCH, "e-man-pub", "PATCH", pistas);
+    check("ejercicio publicado NO importado → se sigue editando como siempre (200)", man.status === 200, `${man.status} ${man.texto.slice(0, 140)}`);
+    const est = await llamar("sa", rProc.PATCH, "m-imp-pub", "PATCH", { estado: "ARCHIVADO" });
+    check("cambiar SÓLO el estado de lo importado publicado (archivar) sigue permitido", est.status === 200 && (await prisma.procedimiento.findUnique({ where: { id: "m-imp-pub" } })).estado === "ARCHIVADO", `${est.status} ${est.texto.slice(0, 140)}`);
+    const des = await llamar("sa", rEj.PATCH, "e-imp-pub", "PATCH", { estado: "BORRADOR" });
+    const tras = await llamar("sa", rEj.PATCH, "e-imp-pub", "PATCH", pistas);
+    check("…despublicado (acción explícita y visible), vuelve a ser editable como borrador", des.status === 200 && tras.status === 200, `${des.status} ${tras.status} ${tras.texto.slice(0, 120)}`);
+
+    // HITO 4 intacto: el catálogo de un colegio lo sigue editando su docente (no es importado).
+    const h4 = await llamar("d1", rProc.PATCH, "p-d1", "PATCH", { titulo: "Sigue siendo mío" });
+    const h4b = await llamar("d1", rTema.PATCH, "t-a", "PATCH", { titulo: "Tema A editado por su docente" });
+    check("HITO 4: el docente edita su banco y el catálogo de SU colegio (200)", h4.status === 200 && h4b.status === 200, `${h4.status} ${h4b.status} ${h4b.texto.slice(0, 120)}`);
+
+    // ── Objetivo B: el recuento del listado tampoco cuenta privados ajenos ──
+    const lista = await llamar("d1", rTemas.GET, "-", "GET");
+    const enLista = (id) => lista.json?.temas?.find((t) => t.id === id)?._count?.ejercicios;
+    check("listado de temas (d1): t-a cuenta 3 y t-base 3 (sin los privados de d2)", lista.status === 200 && enLista("t-a") === 3 && enLista("t-base") === 3, `${lista.status} t-a=${enLista("t-a")} t-base=${enLista("t-base")}`);
+    const listaDir = await llamar("dir", rTemas.GET, "-", "GET");
+    check("listado de temas (director): t-a cuenta 2 (sólo catálogo)", listaDir.json?.temas?.find((t) => t.id === "t-a")?._count?.ejercicios === 2);
   }
 
   // ═════════════════════════════════════════════════════════════════════════

@@ -11,7 +11,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { SIN_USO, usoDeTemas } from "@/lib/docente/uso-contenido";
 import { puedeEditarCurriculo } from "@/lib/rbac";
-import { SELECCION_TEMA } from "@/lib/docente/temas";
+import { autorizacionDeSesion, seleccionTema } from "@/lib/docente/bancos";
 import type { Estado } from "@/lib/docente/curriculo";
 
 export const metadata: Metadata = { title: "Currículo · Panel docente" };
@@ -41,7 +41,8 @@ export default async function PaginaCurriculo() {
     }),
     prisma.nodoConocimiento.findMany({
       orderBy: [{ orden: "asc" }, { titulo: "asc" }],
-      select: SELECCION_TEMA,
+      // El recuento de ejercicios no cuenta los bancos privados ajenos.
+      select: seleccionTema(autorizacionDeSesion(sesion?.user)),
       take: 500,
     }),
   ]);

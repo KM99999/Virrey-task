@@ -12,6 +12,7 @@ import {
   puedeLeerDeInstitucion,
 } from "@/lib/docente/api";
 import { puedeEscribirEjercicio } from "@/lib/docente/bancos";
+import { editaPublicado, esContenidoImportado, importadoPublicado } from "@/lib/docente/importado";
 import { cambioDeContenido } from "@/lib/docente/calificacion";
 import { OPCIONES_TX } from "@/lib/docente/evaluacion-servidor";
 import { ejercicioActualizacionSchema, type Motor } from "@/lib/docente/curriculo";
@@ -49,6 +50,10 @@ export async function PATCH(req: Request, { params }: Contexto) {
     // OTRO docente responde exactamente igual que uno que no existe.
     if (!puedeEscribirEjercicio(permiso.quien, actual)) {
       return noEncontrado("El ejercicio");
+    }
+    // Cierre Hito 1 (F2): lo importado y publicado no se edita en su sitio (ver lib/docente/importado.ts).
+    if (esContenidoImportado(actual) && editaPublicado(actual.estado, datos)) {
+      return importadoPublicado("ejercicio");
     }
     if (datos.imagenUrl && datos.imagenUrl !== actual.imagenUrl && !imagenPropia(datos.imagenUrl)) {
       return NextResponse.json({ error: "La imagen del enunciado tiene que subirse desde el editor." }, { status: 400 });
@@ -267,12 +272,19 @@ export async function DELETE(_req: Request, { params }: Contexto) {
         ambito: true,
         autorId: true,
         imagenUrl: true,
+        estado: true,
+        metadatos: true,
+        informeValidacion: true,
         _count: { select: { progreso: true } },
       },
     });
     if (!ejercicio) return noEncontrado("El ejercicio");
     if (!puedeEscribirEjercicio(permiso.quien, ejercicio)) {
       return noEncontrado("El ejercicio");
+    }
+    // Cierre Hito 1 (F2): lo importado y publicado no se edita en su sitio (ver lib/docente/importado.ts).
+    if (esContenidoImportado(ejercicio) && ejercicio.estado === "PUBLICADO") {
+      return importadoPublicado("ejercicio", "borrar");
     }
 
     if (ejercicio._count.progreso > 0) {

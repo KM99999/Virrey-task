@@ -10,9 +10,10 @@ import {
   puedeEscribirEnInstitucion,
   puedeLeerDeInstitucion,
 } from "@/lib/docente/api";
-import { dondeEjerciciosVisibles } from "@/lib/docente/bancos";
+import { dondeEjerciciosVisibles, seleccionTema } from "@/lib/docente/bancos";
+import { editaPublicado, esTemaImportado, importadoPublicado } from "@/lib/docente/importado";
 import { puedeSerPadre, temaActualizacionSchema, type Estado, type Motor } from "@/lib/docente/curriculo";
-import { SELECCION_TEMA, normalizarEtiquetas, reglasParaGuardar } from "@/lib/docente/temas";
+import { normalizarEtiquetas, reglasParaGuardar } from "@/lib/docente/temas";
 import { normalizarLatex } from "@/lib/matematicas";
 import { camposDeValidacion, pasosJson } from "@/lib/docente/ejercicios";
 import { validarEjercicio } from "@/lib/docente/validador";
@@ -35,7 +36,8 @@ export async function GET(_req: Request, { params }: Contexto) {
     const tema = await prisma.nodoConocimiento.findUnique({
       where: { id },
       select: {
-        ...SELECCION_TEMA,
+        // El recuento de ejercicios sigue la misma regla de visibilidad.
+        ...seleccionTema(permiso.quien),
         reglas: { orderBy: { orden: "asc" } },
         // Sólo los ejercicios que quien pregunta puede ver: el catálogo que le
         // alcanza y SU banco privado. Los ejercicios privados de otro docente
@@ -94,6 +96,10 @@ export async function PATCH(req: Request, { params }: Contexto) {
     if (!puedeEscribirEnInstitucion(permiso.quien, actual.institucionId)) {
       return noEncontrado("El tema");
     }
+    // Cierre Hito 1 (F2): lo importado y publicado no se edita en su sitio (ver lib/docente/importado.ts).
+    if (esTemaImportado(actual) && editaPublicado(actual.estado, datos)) {
+      return importadoPublicado("tema");
+    }
 
     // ── Nunca un tema puede ser su propio antepasado ─────────────────────────
     // Es un error fácil de cometer al reorganizar el temario y muy difícil de
@@ -149,7 +155,7 @@ export async function PATCH(req: Request, { params }: Contexto) {
           // La clave NO se regenera al renombrar: es la referencia estable del
           // tema y hay contenido y enlaces que ya la citan.
         },
-        select: SELECCION_TEMA,
+        select: seleccionTema(permiso.quien),
       });
 
       // ── Reglas: el formulario manda el juego completo ───────────────────────
@@ -287,6 +293,8 @@ export async function DELETE(_req: Request, { params }: Contexto) {
       select: {
         id: true,
         titulo: true,
+        clave: true,
+        estado: true,
         institucionId: true,
         _count: { select: { hijos: true, ejercicios: true } },
       },
@@ -294,6 +302,10 @@ export async function DELETE(_req: Request, { params }: Contexto) {
     if (!tema) return noEncontrado("El tema");
     if (!puedeEscribirEnInstitucion(permiso.quien, tema.institucionId)) {
       return noEncontrado("El tema");
+    }
+    // Cierre Hito 1 (F2): lo importado y publicado no se edita en su sitio (ver lib/docente/importado.ts).
+    if (esTemaImportado(tema) && tema.estado === "PUBLICADO") {
+      return importadoPublicado("tema", "borrar");
     }
 
     if (tema._count.hijos > 0) {

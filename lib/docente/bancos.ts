@@ -1,6 +1,7 @@
 import type { AmbitoContenido, Prisma } from "@prisma/client";
 
 import { puedeEscribirEnInstitucion, type Autorizacion } from "./api";
+import { SELECCION_TEMA } from "./temas";
 
 /**
  * CATÁLOGO MAESTRO Y BANCOS PRIVADOS POR DOCENTE (PMV 3 · HITO 1).
@@ -51,6 +52,19 @@ export function esFiltroBanco(valor: string | null): valor is FiltroBanco {
  * consulta se comería este filtro, que es justo lo que ya pasó con la cláusula
  * institucional.
  */
+/**
+ * La selección de un tema (`SELECCION_TEMA`) para quien pregunta: el recuento
+ * de ejercicios cuenta sólo los que puede ver (`dondeEjerciciosVisibles`), así
+ * que tampoco revela cuántos ejercicios privados de otros docentes hay. Los
+ * recuentos internos (p. ej. al borrar un tema) usan su propia consulta.
+ */
+export function seleccionTema(quien: Autorizacion) {
+  return {
+    ...SELECCION_TEMA,
+    _count: { select: { reglas: true, hijos: true, ejercicios: { where: dondeEjerciciosVisibles(quien) } } },
+  } satisfies Prisma.NodoConocimientoSelect;
+}
+
 export function dondeEjerciciosVisibles(quien: Autorizacion): Prisma.EjercicioWhereInput {
   if (quien.rol === "SUPERADMIN") return {};
   return {
