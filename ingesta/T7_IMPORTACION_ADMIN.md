@@ -144,8 +144,13 @@ El cuerpo de la importación (`{ importacion: … }`) trae `estado`, `codigo`,
      (sólo deja de ser la vigente y anota `reemplazadoEn`); nada se borra;
    - cualquier fallo → **reversión completa**. Sólo queda el registro del
      intento (`FALLIDO`/`RECHAZADO`), sin contenido, como en T6.
-   - Lo importado entra en `BORRADOR`. Publicarlo es otra operación (T8, §7
-     de `T6_2_INTEGRACION_BD.md`).
+   - Una unidad **nueva** entra en `BORRADOR`. Publicarla es otra operación
+     (T8, §7 de `T6_2_INTEGRACION_BD.md`).
+   - **Corrección (T8.0):** una nueva versión de una unidad que **ya está
+     publicada** hereda el estado del tema (`lib/ingesta/importador.ts:513-515`).
+     Sus ejercicios y procedimientos nuevos o reactivados entran
+     **publicados**, sin pasar por revisión. Es diseño de T6 («sin hueco»),
+     pendiente de decisión: ver `T8_0_ARQUITECTURA_INVENTARIO.md` §9.2, R3.
 
 ## 6. Protección frente a la semilla
 
