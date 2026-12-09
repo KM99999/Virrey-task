@@ -6,6 +6,7 @@ import { conflicto, fallo, leerCuerpo, noEncontrado } from "@/lib/docente/api";
 import { aulaDelColegio, exigirGestor } from "@/lib/gestor/api";
 import { crearEstudianteGestorSchema } from "@/lib/gestor/esquemas";
 import { cifrar, crearAlumno, matricularEnAula } from "@/lib/gestor/servidor";
+import { CupoAgotadoError, cuerpoCupoAgotado, reservarCupo } from "@/lib/instituciones/capacidad";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,12 +26,15 @@ export async function POST(req: Request) {
     const passwordHash = await cifrar(d.password);
 
     const alumno = await prisma.$transaction(async (tx) => {
+      // T11: la plaza se reserva con el colegio bloqueado, antes de escribir.
+      await reservarCupo(tx, permiso.quien.institucionId, { nuevasCuentas: 1 });
       const creado = await crearAlumno(tx, { nombre: d.nombre, email: d.email, passwordHash }, aula, permiso.quien.usuarioId);
       await matricularEnAula(tx, creado.id, aula, permiso.quien.usuarioId);
       return creado;
     });
     return NextResponse.json({ alumno, aula: aula.nombre }, { status: 201 });
   } catch (e) {
+    if (e instanceof CupoAgotadoError) return NextResponse.json(cuerpoCupoAgotado(e), { status: 409 });
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
       return NextResponse.json(
         { error: "Ya existe una cuenta con ese correo. Si es un alumno, usa «Matricular alumno existente»." },

@@ -5,6 +5,7 @@ import { conflicto, fallo, leerCuerpo, noEncontrado } from "@/lib/docente/api";
 import { aulaDelColegio, exigirGestor } from "@/lib/gestor/api";
 import { matricularGestorSchema } from "@/lib/gestor/esquemas";
 import { matricularEnAula } from "@/lib/gestor/servidor";
+import { CupoAgotadoError, cuerpoCupoAgotado, reservarCupo } from "@/lib/instituciones/capacidad";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,10 +31,15 @@ export async function POST(req: Request) {
     if (!alumno) return noEncontrado("Una cuenta con ese correo");
     if (alumno.rol !== "ESTUDIANTE") return conflicto("Ese correo no es de una cuenta de alumno.");
 
-    const nueva = await prisma.$transaction((tx) => matricularEnAula(tx, alumno.id, aula, permiso.quien.usuarioId));
+    // T11: si el alumno aún no es del colegio, pide plaza (colegio bloqueado).
+    const nueva = await prisma.$transaction(async (tx) => {
+      await reservarCupo(tx, permiso.quien.institucionId, { existentes: [alumno.id] });
+      return matricularEnAula(tx, alumno.id, aula, permiso.quien.usuarioId);
+    });
     if (!nueva) return conflicto(`${alumno.nombre} ya está matriculado en ${aula.nombre}.`);
     return NextResponse.json({ alumno: alumno.nombre, aula: aula.nombre }, { status: 201 });
   } catch (e) {
+    if (e instanceof CupoAgotadoError) return NextResponse.json(cuerpoCupoAgotado(e), { status: 409 });
     return fallo(e, "gestor/matriculas:crear");
   }
 }

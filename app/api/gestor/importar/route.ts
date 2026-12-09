@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { fallo, leerCuerpo } from "@/lib/docente/api";
 import { exigirGestor } from "@/lib/gestor/api";
 import { contrasenaInicial, importarGestorSchema, leerCsvAlumnos, MAX_FILAS_IMPORTACION } from "@/lib/gestor/esquemas";
 import { cifrar, crearAlumno, matricularEnAula } from "@/lib/gestor/servidor";
+import { CupoAgotadoError, cuerpoCupoAgotado, reservarCupo } from "@/lib/instituciones/capacidad";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,9 +26,20 @@ type Resultado =
  *   · correo de un alumno     → se matricula (su contraseña no se toca);
  *   · correo de otro rol      → error en esa fila, sin tocar nada.
  *
- * Cada fila va en su propia transacción: una fila mala no deshace las buenas, y
+ * Las filas que no se pueden importar (aula inexistente o inactiva, correo de
+ * otro rol, formato) se informan como error y no impiden importar las demás;
  * la respuesta dice qué pasó con cada una. Las contraseñas generadas se
  * devuelven UNA vez, para que el gestor descargue las credenciales.
+ *
+ * CAPACIDAD (T11): el lote se PLANIFICA entero antes de escribir nada; luego
+ * todas las filas válidas se escriben en UNA transacción que primero reserva
+ * las plazas con el colegio bloqueado. Si el lote no cabe en `max_alumnos`,
+ * se rechaza entero (409) y no se crea ni matricula a nadie: no se recorta el
+ * lote en silencio. Cuentan como plazas nuevas sólo los alumnos que aún no
+ * son del colegio (los ya matriculados en otra aula del colegio no; un correo
+ * repetido en el archivo ya es error de fila y no se cuenta dos veces). Si
+ * algo falla a mitad de la escritura (p. ej. un correo que otra persona
+ * registró mientras tanto), se deshace el lote entero.
  */
 export async function POST(req: Request) {
   const permiso = await exigirGestor();
@@ -56,6 +69,19 @@ export async function POST(req: Request) {
 
     const resultados: Resultado[] = errores.map((e) => ({ linea: e.linea, email: "", nombre: "", estado: "error" as const, error: e.error }));
 
+    // ── 1. Planificar (sin escribir) ──────────────────────────────────────
+    type Plan =
+      | { tipo: "crear"; base: { linea: number; email: string; nombre: string }; fila: (typeof filas)[number]; aula: NonNullable<ReturnType<typeof buscarAula>> }
+      | { tipo: "matricular"; base: { linea: number; email: string; nombre: string }; estudianteId: string; aula: NonNullable<ReturnType<typeof buscarAula>> };
+    const planes: Plan[] = [];
+    const existentes = new Map(
+      (
+        await prisma.usuario.findMany({
+          where: { email: { in: filas.map((f) => f.email) } },
+          select: { id: true, rol: true, email: true },
+        })
+      ).map((u) => [u.email, u]),
+    );
     for (const fila of filas) {
       const base = { linea: fila.linea, email: fila.email, nombre: fila.nombre };
       const aula = buscarAula(fila.aula);
@@ -67,26 +93,69 @@ export async function POST(req: Request) {
         resultados.push({ ...base, estado: "error", error: `El aula ${aula.nombre} está inactiva.` });
         continue;
       }
+      const existente = existentes.get(fila.email);
+      if (existente && existente.rol !== "ESTUDIANTE") {
+        resultados.push({ ...base, estado: "error", error: "Ese correo es de una cuenta que no es de alumno." });
+        continue;
+      }
+      planes.push(existente ? { tipo: "matricular", base, estudianteId: existente.id, aula } : { tipo: "crear", base, fila, aula });
+    }
+
+    // ── 2. Cifrar fuera de la transacción (bcrypt es lento a propósito) ────
+    const claves = new Map<number, { password: string; passwordHash: string; generada: boolean }>();
+    for (const plan of planes) {
+      if (plan.tipo !== "crear") continue;
+      const password = plan.fila.password ?? contrasenaInicial();
+      claves.set(plan.base.linea, { password, passwordHash: await cifrar(password), generada: plan.fila.password === null });
+    }
+
+    // ── 3. Reservar plazas y escribir: todo o nada ────────────────────────
+    if (planes.length > 0) {
       try {
-        const existente = await prisma.usuario.findUnique({ where: { email: fila.email }, select: { id: true, rol: true } });
-        if (existente) {
-          if (existente.rol !== "ESTUDIANTE") {
-            resultados.push({ ...base, estado: "error", error: "Ese correo es de una cuenta que no es de alumno." });
-            continue;
-          }
-          const nueva = await prisma.$transaction((tx) => matricularEnAula(tx, existente.id, aula, usuarioId));
-          resultados.push({ ...base, estado: nueva ? "matriculado" : "ya-matriculado", aula: aula.nombre });
-          continue;
-        }
-        const password = fila.password ?? contrasenaInicial();
-        const passwordHash = await cifrar(password);
-        await prisma.$transaction(async (tx) => {
-          const alumno = await crearAlumno(tx, { nombre: fila.nombre, email: fila.email, passwordHash }, aula, usuarioId);
-          await matricularEnAula(tx, alumno.id, aula, usuarioId);
-        });
-        resultados.push({ ...base, estado: "creado", aula: aula.nombre, password, generada: fila.password === null });
+        const escritos = await prisma.$transaction(
+          async (tx) => {
+            await reservarCupo(tx, institucionId, {
+              nuevasCuentas: planes.filter((p) => p.tipo === "crear").length,
+              existentes: planes.flatMap((p) => (p.tipo === "matricular" ? [p.estudianteId] : [])),
+            });
+            const salida: Resultado[] = [];
+            for (const plan of planes) {
+              if (plan.tipo === "matricular") {
+                const nueva = await matricularEnAula(tx, plan.estudianteId, plan.aula, usuarioId);
+                salida.push({ ...plan.base, estado: nueva ? "matriculado" : "ya-matriculado", aula: plan.aula.nombre });
+              } else {
+                const c = claves.get(plan.base.linea)!;
+                const alumno = await crearAlumno(tx, { nombre: plan.fila.nombre, email: plan.fila.email, passwordHash: c.passwordHash }, plan.aula, usuarioId);
+                await matricularEnAula(tx, alumno.id, plan.aula, usuarioId);
+                salida.push({ ...plan.base, estado: "creado", aula: plan.aula.nombre, password: c.password, generada: c.generada });
+              }
+            }
+            return salida;
+          },
+          // Un lote de 200 filas son ~1000 consultas: el plazo por defecto (5 s)
+          // no basta. El colegio queda bloqueado mientras dura (sólo ESE colegio).
+          { maxWait: 10_000, timeout: 50_000 },
+        );
+        resultados.push(...escritos);
       } catch (e) {
-        resultados.push({ ...base, estado: "error", error: e instanceof Error && /Unique/i.test(e.message) ? "Ese correo ya se registró mientras se importaba." : "No se pudo guardar esta fila." });
+        if (e instanceof CupoAgotadoError) {
+          return NextResponse.json(
+            {
+              ...cuerpoCupoAgotado(e),
+              filasValidas: planes.length,
+              alumnosNuevosEnElLote: e.evaluacion.solicitadas,
+              erroresDeFila: resultados,
+            },
+            { status: 409 },
+          );
+        }
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+          return NextResponse.json(
+            { error: "Un correo del archivo se registró mientras se importaba. No se importó nada: vuelve a importar el archivo." },
+            { status: 409 },
+          );
+        }
+        throw e;
       }
     }
 

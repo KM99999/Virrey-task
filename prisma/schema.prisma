@@ -347,6 +347,17 @@ model Institucion {
   logoPdfUrl   String?
   logo         LogoInstitucion?
 
+  /// LICENCIA (IC §D «Control de Licencias», T11). Nombres de columna los del
+  /// cliente. Ambas NULL en los colegios que ya existían: nadie queda
+  /// bloqueado por la migración.
+  /// `max_alumnos`: tope de alumnos DISTINTOS matriculados en aulas del
+  /// colegio. NULL = sin límite; 0 = ninguna plaza; n > 0 = como máximo n.
+  /// Se aplica en las cinco vías de matrícula (ver lib/instituciones/capacidad.ts).
+  maxAlumnos      Int?      @map("max_alumnos")
+  /// `fecha_expiracion`: se GUARDA pero todavía NO se aplica (no bloquea
+  /// login, altas ni matrículas): falta la decisión de política del cliente.
+  fechaExpiracion DateTime? @map("fecha_expiracion") @db.Date
+
   usuarios Usuario[]
   aulas    Aula[]
 

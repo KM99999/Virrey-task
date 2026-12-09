@@ -61,7 +61,7 @@ Fuentes:
 | Taxonomía CNEB (competencia, capacidades, desempeño, rama, ciclo) | **No existe** | Es el hueco principal (§4.1). |
 | Registro del paquete importado | **No existe** | Es el hueco principal (§4.1). |
 | Roles | `Rol`: ESTUDIANTE, DOCENTE, DIRECTOR, SUPERADMIN, GESTOR | Los roles de Hito 3 ya existen. |
-| Marca del colegio | `Institucion.logoUrl`, `logoPdfUrl`, `LogoInstitucion` | Faltan los colores, `max_alumnos` y `fecha_expiracion` (§7). |
+| Marca del colegio | `Institucion.logoUrl`, `logoPdfUrl`, `LogoInstitucion` | Faltan los colores (§7). `max_alumnos` y `fecha_expiracion` añadidos en T11 (`T11_CAPACIDAD_INSTITUCIONAL.md`). |
 
 Reglas de inquilino (`lib/docente/api.ts`):
 
@@ -270,7 +270,9 @@ Recomendación: **(a)**. Con ella, A no necesita `paqueteId` en `reglas_matemati
 - **Copy-on-write**: §7.
 - **Licencias y marca**: `instituciones.max_alumnos`, `fecha_expiracion`,
   `color_primario`, `color_secundario`, `color_superficie_suave`, todas NULL.
-  Hito 2 (`max_alumnos`) y Hito 3 (colores).
+  Hito 2 (`max_alumnos`) y Hito 3 (colores). *Actualización T11:*
+  `max_alumnos` y `fecha_expiracion` ya existen (migración
+  `20261209100000_instituciones_licencia`); faltan los colores.
 - **Caché de audio TTS** (A3, D7): una tabla `(hash del texto, voz, url,
   creadoEn)`, no una columna del contenido.
 - **Catálogos CNEB en BD** (D8): hoy son archivos locales (T4). Sólo harían

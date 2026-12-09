@@ -37,6 +37,7 @@
     "legacy:start": "node server.js",
     "qa:paso1": "node qa/paso1.mjs",
     "qa:t10-registro-cerrado": "node qa/t10-registro-cerrado.mjs",
+    "qa:t11-capacidad": "node --experimental-transform-types --no-warnings qa/t11-capacidad.mjs",
     "qa:hito1": "node qa/hito1.mjs",
     "qa:matematicas": "node qa/matematicas.mjs",
     "qa:diagnostico-nivel": "node qa/diagnostico-nivel.mjs",

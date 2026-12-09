@@ -23,6 +23,8 @@ interface ColegioVista {
   direccion: string | null;
   logoUrl: string | null;
   _count: { usuarios: number; aulas: number };
+  /** T11: alumnos distintos matriculados y `max_alumnos` (null = sin límite). */
+  capacidad?: { alumnos: number; maximo: number | null; disponibles: number | null };
 }
 
 interface Formulario {
@@ -399,6 +401,14 @@ export function GestorColegios({ abrirAlta = false }: { abrirAlta?: boolean }) {
                     <p className="text-xs text-muted-foreground">
                       {c._count.usuarios} usuario(s) · {c._count.aulas} aula(s)
                     </p>
+                    {c.capacidad && (
+                      <p className="text-xs text-muted-foreground" data-testid="capacidad-colegio">
+                        Alumnos: {c.capacidad.alumnos}
+                        {c.capacidad.maximo === null
+                          ? " · sin límite de plazas"
+                          : ` de ${c.capacidad.maximo} plazas · quedan ${c.capacidad.disponibles}`}
+                      </p>
+                    )}
                   </div>
                   <Button variant="outline" size="sm" onClick={() => abrir(c)}>
                     Editar

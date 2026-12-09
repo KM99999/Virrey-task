@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { explicarFalloDeBaseDeDatos } from "@/lib/errores-bd";
 import { unirseSchema } from "@/lib/docente/aulas";
 import { permiteIntento, segundosParaReintentar } from "@/lib/seguridad/limite-tasa";
+import { CupoAgotadoError, cuerpoCupoAgotadoAlumno, reservarCupo } from "@/lib/instituciones/capacidad";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -84,19 +85,25 @@ export async function POST(req: Request) {
     // `origen` explícito, aunque coincida con el default del esquema: deja a
     // la vista, sin tener que ir a mirar `schema.prisma`, que ÉSTA es la
     // única vía que de verdad produce CODIGO_INVITACION (ver `OrigenMatricula`).
-    await prisma.matricula.create({
-      data: { aulaId: aula.id, estudianteId: sesion.user.id, origen: "CODIGO_INVITACION" },
-    });
-
-    // Mismo autocompletado de grado que `POST /api/admin/matriculas`: si el
-    // aula declara etapa y el alumno todavía no tiene una propia, se la
-    // completa con la del aula a la que se acaba de unir.
-    if (aula.etapa) {
-      await prisma.perfilEstudiante.updateMany({
-        where: { usuarioId: sesion.user.id, etapa: null },
-        data: { etapa: aula.etapa, curso: aula.grado },
+    // T11: matrícula y grado en UNA transacción con la plaza reservada
+    // (colegio bloqueado): un código de aula no es una puerta trasera al tope.
+    const estudianteId = sesion.user.id;
+    await prisma.$transaction(async (tx) => {
+      await reservarCupo(tx, aula.institucionId, { existentes: [estudianteId] });
+      await tx.matricula.create({
+        data: { aulaId: aula.id, estudianteId, origen: "CODIGO_INVITACION" },
       });
-    }
+
+      // Mismo autocompletado de grado que `POST /api/admin/matriculas`: si el
+      // aula declara etapa y el alumno todavía no tiene una propia, se la
+      // completa con la del aula a la que se acaba de unir.
+      if (aula.etapa) {
+        await tx.perfilEstudiante.updateMany({
+          where: { usuarioId: estudianteId, etapa: null },
+          data: { etapa: aula.etapa, curso: aula.grado },
+        });
+      }
+    });
 
     return NextResponse.json(
       {
@@ -112,6 +119,7 @@ export async function POST(req: Request) {
       { status: 201 },
     );
   } catch (e) {
+    if (e instanceof CupoAgotadoError) return NextResponse.json(cuerpoCupoAgotadoAlumno(), { status: 409 });
     const infra = explicarFalloDeBaseDeDatos(e);
     if (infra) {
       console.error(`[estudiante/unirse] ${infra.registro}`);

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { exigirSuperadmin } from "@/lib/admin/api";
 import { matriculaAdminSchema } from "@/lib/admin/aulas";
 import { conflicto, fallo, leerCuerpo, noEncontrado } from "@/lib/docente/api";
+import { CupoAgotadoError, cuerpoCupoAgotado, reservarCupo } from "@/lib/instituciones/capacidad";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,7 +30,7 @@ export async function POST(req: Request) {
   try {
     const [estudiante, aula] = await Promise.all([
       prisma.usuario.findUnique({ where: { id: datos.estudianteId }, select: { id: true, rol: true } }),
-      prisma.aula.findUnique({ where: { id: datos.aulaId }, select: { id: true, activa: true, etapa: true, grado: true } }),
+      prisma.aula.findUnique({ where: { id: datos.aulaId }, select: { id: true, activa: true, etapa: true, grado: true, institucionId: true } }),
     ]);
     if (!estudiante) return noEncontrado("Ese alumno");
     if (estudiante.rol !== "ESTUDIANTE") {
@@ -49,6 +50,8 @@ export async function POST(req: Request) {
     // HITO 4: "auditar la vía de enrolamiento del estudiante") nunca queda
     // desalineado con lo que de verdad pasó en la base.
     const matricula = await prisma.$transaction(async (tx) => {
+      // T11: el SUPERADMIN tampoco se salta el tope del colegio del aula.
+      await reservarCupo(tx, aula.institucionId, { existentes: [estudiante.id] });
       const creada = await tx.matricula.create({
         data: { aulaId: aula.id, estudianteId: estudiante.id, origen: "ADMIN", creadoPorId: permiso.quien.usuarioId },
       });
@@ -82,6 +85,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ matricula }, { status: 201 });
   } catch (e) {
+    if (e instanceof CupoAgotadoError) return NextResponse.json(cuerpoCupoAgotado(e), { status: 409 });
     return fallo(e, "admin/matriculas:crear");
   }
 }

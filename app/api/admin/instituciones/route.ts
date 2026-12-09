@@ -7,6 +7,7 @@ import { columnasInstitucion, institucionSchema } from "@/lib/admin/institucione
 import { conflicto, fallo, leerCuerpo } from "@/lib/docente/api";
 import { SELECCION_INSTITUCION } from "@/lib/instituciones/datos";
 import { almacenLogos } from "@/lib/instituciones/logo";
+import { alumnosPorColegio, maximoEfectivo, plazasDisponibles } from "@/lib/instituciones/capacidad";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,8 @@ export const dynamic = "force-dynamic";
  * COLEGIOS (cierre HITO 4, ampliado con ubicación, dirección y logo).
  *
  * GET: el listado completo para el módulo de Colegios (/admin/colegios), con
- * cuántos usuarios y aulas tiene cada uno. Los selectores de institución de
+ * cuántos usuarios y aulas tiene cada uno y su capacidad (T11, sólo lectura):
+ * alumnos distintos matriculados, `max_alumnos` y plazas libres. Los selectores de institución de
  * /admin/usuarios siguen usando la lista corta de `GET /api/admin/usuarios`.
  *
  * POST: alta. El logo se sube aparte, una vez creado el colegio —ver
@@ -26,9 +28,17 @@ export async function GET() {
   if (!permiso.ok) return permiso.respuesta;
 
   try {
-    const instituciones = await prisma.institucion.findMany({
-      orderBy: { nombre: "asc" },
-      select: { ...SELECCION_INSTITUCION, _count: { select: { usuarios: true, aulas: true } } },
+    const [filas, alumnos] = await Promise.all([
+      prisma.institucion.findMany({
+        orderBy: { nombre: "asc" },
+        select: { ...SELECCION_INSTITUCION, maxAlumnos: true, fechaExpiracion: true, _count: { select: { usuarios: true, aulas: true } } },
+      }),
+      alumnosPorColegio(prisma),
+    ]);
+    const instituciones = filas.map(({ maxAlumnos, ...c }) => {
+      const maximo = maximoEfectivo(maxAlumnos);
+      const ocupadas = alumnos.get(c.id) ?? 0;
+      return { ...c, capacidad: { alumnos: ocupadas, maximo, disponibles: plazasDisponibles(maximo, ocupadas) } };
     });
     return NextResponse.json({ instituciones, almacen: almacenLogos() });
   } catch (e) {
