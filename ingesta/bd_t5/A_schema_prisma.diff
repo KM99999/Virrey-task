@@ -1,6 +1,6 @@
 --- a/prisma/schema.prisma
 +++ b/prisma/schema.prisma
-@@ -298,6 +298,9 @@
+@@ -298,6 +298,9 @@ model Usuario {
    actividadContenido ActividadContenido[]
    logsComoAutor      LogAuditoria[]       @relation("AutorDeLog")
  
@@ -10,7 +10,7 @@
    @@index([rol])
    @@index([institucionId])
    @@map("usuarios")
-@@ -924,11 +927,16 @@
+@@ -924,11 +927,16 @@ model NodoConocimiento {
    errores        RegistroError[]
    tareas         Tarea[]
  
@@ -27,7 +27,7 @@
    @@map("nodos_conocimiento")
  }
  
-@@ -1043,6 +1051,12 @@
+@@ -1043,6 +1051,12 @@ model Ejercicio {
  
    sesionesTutoria SesionTutoria[]
  
@@ -40,7 +40,7 @@
    /// UNICIDAD (PMV 3 · HITO 1). Hasta el PMV 2 había aquí un
    /// `@@unique([motor, nivel, enunciado])` global. Con bancos privados esa
    /// restricción FILTRARÍA información entre docentes —"ya existe un ejercicio
-@@ -1069,6 +1083,7 @@
+@@ -1069,6 +1083,7 @@ model Ejercicio {
    @@index([etapa, cursoMin])
    @@index([institucionId])
    @@index([habilidadId])
@@ -48,7 +48,7 @@
    @@map("ejercicios")
  }
  
-@@ -1151,9 +1166,16 @@
+@@ -1151,9 +1166,16 @@ model Procedimiento {
    creadoEn      DateTime @default(now())
    actualizadoEn DateTime @default(now()) @updatedAt
  
@@ -65,7 +65,7 @@
    @@map("procedimientos")
  }
  
-@@ -1742,3 +1764,60 @@
+@@ -1742,3 +1764,79 @@ model ImagenContenido {
  
    @@map("imagenes_contenido")
  }
@@ -84,9 +84,14 @@
 +
 +/// Registro de cada paquete curricular v2.2 (uno por intento). Sólo existe
 +/// para el CATÁLOGO MAESTRO: el contrato fija `institucion_id = null`.
++/// Cada fila IMPORTADO es una VERSIÓN inmutable de una unidad lógica
++/// (capituloId, competenciaId); a lo sumo una es la vigente (T6 · D2, D4, N2).
 +/// Las restricciones que Prisma no expresa viven en SQL (ver la migración):
 +///   · `paquetes_curriculares_sha256_importado`: sha256 único entre IMPORTADO.
++///   · `paquetes_curriculares_vigente_unico`: una vigente por unidad.
++///   · `paquetes_curriculares_version_unica`: versión única por unidad.
 +///   · `paquetes_curriculares_importado_completo`: un IMPORTADO trae su identificación.
++///   · RLS activada sin políticas + REVOKE a `anon`/`authenticated` (Supabase).
 +model PaqueteCurricular {
 +  id              String          @id @default(cuid())
 +  /// SHA-256 de los bytes exactos del archivo (Anexo 3).
@@ -94,6 +99,19 @@
 +  estado          EstadoPaquete
 +  /// `metadata_catalogo.codigo_paquete`. NO es único: ver ESQUEMA_BD_T5.md (D2).
 +  codigoPaquete   String?
++  /// T6 · D2: `metadata_catalogo.capitulo_id`, verificado contra `capitulos[]` del catálogo.
++  capituloId      String?
++  /// T6 · N2: número de versión dentro de la unidad (capituloId, competenciaId): 1, 2, 3…
++  version         Int?
++  /// T6 · N2: ¿es la versión vigente de su unidad? Se marca al FINAL de la transacción.
++  vigente         Boolean         @default(false)
++  /// T6 · N2: cuándo dejó de ser vigente porque otra versión la sustituyó.
++  reemplazadoEn   DateTime?
++  /// `unidad.tema` de esta versión (el tema conserva el de la vigente).
++  tema            String?
++  /// T6 · N1: `unidad.motor_id` tal como llegó y el motor de la app al que corresponde.
++  motorId         String?
++  motor           Tema?
 +  /// `metadata_catalogo.version` ("2.2").
 +  versionContrato String?
 +  marcoCurricular String?
@@ -124,5 +142,6 @@
 +
 +  @@index([codigoPaquete])
 +  @@index([estado, creadoEn])
++  @@index([capituloId, competenciaId])
 +  @@map("paquetes_curriculares")
 +}

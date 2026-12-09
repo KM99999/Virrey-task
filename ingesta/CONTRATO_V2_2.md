@@ -45,6 +45,7 @@ catálogo se lee en tiempo de ejecución desde una ruta local.
 | `codigo_paquete` | texto | sí | no | `^[A-Z0-9][A-Z0-9_-]{2,63}$` | Identificador único del paquete. El patrón del ejemplo `SEC-1-ALG-CAP01-V2_2` sólo da **advertencias** (formato no confirmado, D2): si encaja, se deducen capítulo y grado, y se comparan con `version` y `grado_minimo`. |
 | `version` | texto | sí | no | `"2.2"` | Versión del contrato. |
 | `marco_curricular` | texto | sí | no | ≤ 200 | Igual al del catálogo → OK; empieza por «CNEB» pero difiere → advertencia `marco_curricular_distinto` (A2 y el ejemplo usan textos distintos); otro → `marco_curricular_no_admitido`. |
+| `capitulo_id` | texto | **no** (extensión D2, T6) | sí | `^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$` | Identificador canónico del capítulo. **Opcional para validar** (A2 no lo trae; ausente no produce hallazgos ni cambia la identificación); **obligatorio para importar** (T6). Si figura, se verifica contra `capitulos[]` del catálogo (ver «Extensión D2»). Nunca se deduce de `codigo_paquete`. |
 
 ### `unidad` (objeto, requerido)
 
@@ -149,6 +150,38 @@ define rechazo estricto). Con `campos_desconocidos="rechazar"`, error.
 `audio_cdn_url` (A3) se reconoce pero su ubicación no está definida:
 `campo_pendiente_decision` (D7).
 
+### Extensión D2: `capitulo_id` y `capitulos[]` del catálogo (T6)
+
+El catálogo real del cliente **no trae capítulos** (ver
+`ESQUEMA_BD_T5.md` §6.4). T6 propone esta forma para cuando lo amplíe
+(alternativa R1). Es **pendiente de confirmación del cliente**; hoy sólo la
+usan catálogos sintéticos de pruebas:
+
+```json
+"capitulos": [
+  {"id": "<id oficial>", "competencia_ids": ["COMP_…"], "grado": "1.º Grado", "rama": "Álgebra"}
+]
+```
+
+- `id` (mismo formato que `capitulo_id`, sin repetir) y `competencia_ids`
+  (ids existentes en `competencias[]`) son obligatorios. `grado` y `rama` son
+  opcionales; si figuran, también se comprueban. Un `capitulos[]` mal formado
+  invalida el catálogo entero (como el resto del catálogo).
+- Con `capitulo_id` presente, el informe añade a `identificacion` las claves
+  `capitulo_id` y `capitulo_verificado`. Sin `capitulo_id`, la identificación
+  es exactamente la de antes.
+- Hallazgos:
+
+| Código | Severidad | Cuándo |
+|---|---|---|
+| `capitulo_no_verificable` | advertencia (D2) | El catálogo no trae `capitulos[]`; `capitulo_verificado = false`. |
+| `capitulo_desconocido` | error | El id no figura en `capitulos[]`. |
+| `capitulo_competencia_no_corresponde` | error | La competencia del paquete no está en `competencia_ids` del capítulo. Un capítulo con varias competencias se importa en paquetes separados, uno por competencia (D4). |
+| `capitulo_grado_no_corresponde`, `capitulo_rama_no_corresponde` | error | El grado o la rama no son los del capítulo. |
+
+`capitulo_verificado = true` sólo cuando el capítulo existe y todo corresponde.
+El importador (T6) exige `capitulo_verificado = true`.
+
 ## Conteos (configurables)
 
 | Regla | Por defecto | Severidad | Fuente |
@@ -229,6 +262,7 @@ grado, rama, competencia, capacidades, dificultad…), tipos y conteos.
 | `competencia_desconocida`, `competencia_redaccion_distinta`, `capacidad_desconocida`, `capacidad_redaccion_distinta`, `capacidad_de_otra_competencia`, `capacidad_asociada_no_declarada` | Taxonomía CNEB (error). |
 | `desempeno_no_coincide_catalogo`, `rama_no_afin_a_competencia`, `marco_curricular_distinto`, `marco_curricular_no_admitido` | Alineación (advertencia salvo `marco_curricular_no_admitido`). |
 | `codigo_paquete_formato_no_confirmado`, `codigo_paquete_inconsistente`, `capitulo_no_identificado`, `activo_por_defecto_falso` | Identificación (advertencia). |
+| `capitulo_no_verificable` (advertencia), `capitulo_desconocido`, `capitulo_competencia_no_corresponde`, `capitulo_grado_no_corresponde`, `capitulo_rama_no_corresponde` | Capítulo canónico (extensión D2). |
 | `latex_mal_formado`, `comando_no_admitido`, `texto_no_admitido`, `hueco_sin_resolver`, `expresion_invalida`, `no_soportado`, `matematica_indefinida` | LaTeX/expresión (T2/T1). |
 | `enunciado_falso`, `implicacion_invalida` | Cadenas y pasos (T2). |
 | `formato_respuesta_invalido`, `respuesta_incorrecta`, `combinaciones_fallidas`, `hueco_no_declarado`, `variable_no_usada`, `verificado_sympy_desactualizado` | Ejercicios y plantillas. |

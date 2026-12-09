@@ -1,0 +1,329 @@
+/**
+ * T6 — Tipos del importador curricular v2.2.
+ *
+ * El importador habla con la base de datos SÓLO a través de `AlmacenImportacion`
+ * (un «puerto»). Hay dos implementaciones:
+ *
+ *   · `almacen-prisma.ts`: la real, sobre una transacción interactiva de Prisma.
+ *     Requiere el esquema del borrador (ingesta/bd_t5) ya migrado.
+ *   · `qa/ingesta-almacen-memoria.mjs`: la de pruebas, en memoria, que imita las
+ *     restricciones únicas y la atomicidad. NO es una base de datos real.
+ *
+ * Los tipos de datos (`Datos*`) NO llevan `institucionId` ni `ambito`: la
+ * propiedad del contenido la fija el almacén (siempre catálogo maestro, sin
+ * colegio), así que ningún dato del paquete ni de quien llama puede cambiarla.
+ */
+
+import type { EstadoContenido, EtapaEducativa, NivelAcademico, Tema, TipoProcedimiento } from "@prisma/client";
+
+import type { AjustesValidacion, ModoValidacion, ResultadoValidacion, SolicitudValidacion } from "./tipos.ts";
+
+/** Política de lote de T3 (D6 pendiente). */
+export type PoliticaLote = NonNullable<AjustesValidacion["politicaLote"]>;
+
+// ── Resultado ───────────────────────────────────────────────────────────────
+
+export type EstadoImportacion =
+  /** Transacción confirmada: hay una versión nueva y es la vigente. */
+  | "importado"
+  /** El archivo exacto (mismo sha256) ya estaba importado: no se hizo nada. */
+  | "duplicado"
+  /** El paquete o el contexto no son admisibles: no se escribió contenido. */
+  | "rechazado"
+  /** Fallo de ejecución o de base de datos: se revirtió todo. */
+  | "fallido";
+
+export type CodigoImportacion =
+  // Contexto y entrada
+  | "no_autorizado"
+  | "contexto_invalido"
+  | "configuracion_invalida"
+  | "entrada_demasiado_grande"
+  // Validación T1–T3 (puente T4)
+  | "validacion_no_disponible"
+  | "entrada_invalida"
+  | "validacion_con_errores"
+  | "sha256_discrepante"
+  | "estructura_invalida"
+  // Identidad (D2, D4)
+  | "institucion_no_admitida"
+  | "capitulo_id_ausente"
+  | "capitulo_id_discrepante"
+  | "capitulo_no_verificado"
+  | "competencia_no_identificada"
+  // Motor (N1)
+  | "motor_sin_correspondencia"
+  | "motor_incoherente"
+  // Correspondencia con los modelos de la app
+  | "excede_limite_app"
+  | "ejercicio_no_valido_app"
+  | "motor_no_reproduce"
+  | "enunciado_repetido"
+  | "svg_no_soportado"
+  | "etapa_no_admitida"
+  | "grado_no_admitido"
+  // Duplicados, versiones y base de datos
+  | "paquete_ya_importado"
+  | "colision_clave_tema"
+  | "colision_ejercicio_maestro"
+  | "estado_inconsistente"
+  | "conflicto_concurrente"
+  | "error_base_datos";
+
+export interface HallazgoImportacion {
+  codigo: string;
+  /** JSONPath dentro del paquete (`$.ejercicios[2].enunciado_katex`) o `$`. */
+  ruta: string;
+  mensaje: string;
+  /** T1–T3: hallazgo del validador; T6: del importador. */
+  componente: "T1" | "T2" | "T3" | "T6";
+}
+
+export interface IdentidadUnidad {
+  capituloId: string;
+  competenciaId: string;
+  /** `NodoConocimiento.clave`: `cneb:<capituloId>:<competenciaId>`. */
+  clave: string;
+}
+
+export interface ConteosImportacion {
+  metodos: number;
+  procedimientos: number;
+  ejercicios: number;
+  /** Ítems excluidos por la política `omitir_items` (0 con `revertir`). */
+  omitidos: number;
+}
+
+export interface ResultadoImportacion {
+  estado: EstadoImportacion;
+  /** Código principal cuando no es `importado`. */
+  codigo: CodigoImportacion | null;
+  mensaje: string;
+  /**
+   * Fila de `paquetes_curriculares`: la versión creada (importado), la ya
+   * existente (duplicado) o el intento registrado (rechazado/fallido). `null` si
+   * no se registró nada (p. ej. sin autorización).
+   */
+  paqueteId: string | null;
+  sha256: string | null;
+  identidad: IdentidadUnidad | null;
+  /** Número de versión creada dentro de la unidad (1, 2, 3…). */
+  version: number | null;
+  /** Versión que deja de ser vigente al importar una corrección (N2). */
+  versionAnteriorId: string | null;
+  motor: Tema | null;
+  conteos: ConteosImportacion;
+  errores: HallazgoImportacion[];
+  advertencias: HallazgoImportacion[];
+  /** ¿Tiene sentido reintentar el MISMO archivo más tarde? */
+  reintentable: boolean;
+}
+
+// ── Contexto ────────────────────────────────────────────────────────────────
+
+/**
+ * Quién importa. Lo construye el servidor a partir de la sesión (T7:
+ * `exigirSuperadmin()`); nunca sale del cuerpo de una petición.
+ */
+export interface ContextoImportacion {
+  usuarioId: string;
+  rol: string;
+  /** Un SUPERADMIN no pertenece a ningún colegio: debe ser `null`. */
+  institucionId: string | null;
+}
+
+export interface OpcionesImportacion {
+  /** D6 pendiente: `revertir` (por defecto, el más seguro) u `omitir_items`. */
+  politicaLote: PoliticaLote;
+  modo: ModoValidacion;
+  /** Tope de bytes del paquete (≤ 2 MiB, el del motor T4). */
+  maxBytes: number;
+  /** N3 pendiente: estado del contenido de una unidad NUEVA. */
+  estadoInicial: Extract<EstadoContenido, "BORRADOR" | "PUBLICADO">;
+  /** Código de la materia a la que cuelgan los temas importados. */
+  codigoMateria: string;
+}
+
+// ── Datos que se escriben ───────────────────────────────────────────────────
+
+export interface DatosPaquete {
+  sha256: string;
+  codigoPaquete: string;
+  versionContrato: string;
+  marcoCurricular: string;
+  capituloId: string;
+  competenciaId: string;
+  version: number;
+  tema: string;
+  etapa: EtapaEducativa;
+  grado: number;
+  ciclo: string | null;
+  rama: string;
+  competencia: string;
+  capacidades: string[];
+  desempeno: string;
+  motorId: string | null;
+  motor: Tema | null;
+  resumen: Record<string, unknown>;
+  informe: Record<string, unknown>;
+  importadoPorId: string;
+}
+
+export interface DatosIntento {
+  sha256: string;
+  estado: "RECHAZADO" | "FALLIDO";
+  codigoPaquete: string | null;
+  capituloId: string | null;
+  competenciaId: string | null;
+  resumen: Record<string, unknown>;
+  informe: Record<string, unknown>;
+  importadoPorId: string;
+}
+
+export interface DatosNodo {
+  clave: string;
+  titulo: string;
+  materiaId: string | null;
+  motor: Tema | null;
+  etapa: EtapaEducativa;
+  cursoMin: number;
+  estado: EstadoContenido;
+  paqueteId: string;
+  autorId: string;
+}
+
+export interface PasoGuardado {
+  explica: string;
+  escribe: string;
+  tipo: "transformacion" | "definicion" | "resultado";
+}
+
+export interface PreguntaGuardada {
+  enunciado: string;
+  respuesta: string | null;
+  pistas: string[];
+}
+
+export interface DatosProcedimiento {
+  /** Ruta del ítem en el paquete, para informar un error de base de datos. */
+  ruta: string;
+  nodoId: string;
+  paqueteId: string;
+  tipo: Extract<TipoProcedimiento, "METODO" | "PROCEDIMIENTO">;
+  titulo: string;
+  descripcion: string | null;
+  motor: Tema | null;
+  ejemplo: string;
+  pasos: PasoGuardado[];
+  preguntas: PreguntaGuardada[];
+  capacidadCneb: string | null;
+  estado: EstadoContenido;
+  informeVerificacion: Record<string, unknown>;
+  metadatos: Record<string, unknown>;
+  autorId: string;
+}
+
+export interface DatosEjercicio {
+  ruta: string;
+  nodoId: string;
+  paqueteId: string;
+  motor: Tema | null;
+  nivel: NivelAcademico;
+  enunciado: string;
+  respuestaCorrecta: string;
+  plantilla: boolean;
+  parametros: Array<{ nombre: string; valores: number[] }>;
+  respuestaFormula: string | null;
+  pistas: string[];
+  capacidadCneb: string;
+  estado: EstadoContenido;
+  informeValidacion: Record<string, unknown>;
+  metadatos: Record<string, unknown>;
+  autorId: string;
+}
+
+export interface DatosAuditoria {
+  usuarioId: string;
+  accion: "importar_paquete";
+  paqueteId: string;
+  datos: Record<string, unknown>;
+}
+
+// ── Puerto de almacenamiento ────────────────────────────────────────────────
+
+export interface NodoExistente {
+  id: string;
+  institucionId: string | null;
+  /** `null` = el tema NO lo creó el importador (semilla, docente, colegio…). */
+  paqueteId: string | null;
+  estado: EstadoContenido;
+}
+
+export interface VersionVigente {
+  id: string;
+  version: number;
+}
+
+/** Restricciones únicas que el importador sabe interpretar. */
+export type RestriccionUnica =
+  | "sha256_importado"
+  | "vigente_unico"
+  | "version_unica"
+  | "clave_tema"
+  | "ejercicio_maestro"
+  | "otra";
+
+/** Error de base de datos ya traducido por el almacén (nunca lleva contenido). */
+export class ErrorAlmacen extends Error {
+  readonly tipo: "unicidad" | "otro";
+  readonly restriccion: RestriccionUnica | null;
+  constructor(tipo: "unicidad" | "otro", restriccion: RestriccionUnica | null, mensaje = "error de base de datos") {
+    super(mensaje);
+    this.name = "ErrorAlmacen";
+    this.tipo = tipo;
+    this.restriccion = restriccion;
+  }
+}
+
+/** Operaciones dentro de UNA transacción. Todo o nada. */
+export interface OperacionesTransaccion {
+  /** Serializa las importaciones de la misma unidad (bloqueo hasta el final de la transacción). */
+  bloquearUnidad(clave: string): Promise<void>;
+  paqueteVigente(capituloId: string, competenciaId: string): Promise<VersionVigente | null>;
+  /** Mayor `version` IMPORTADA de la unidad; 0 si no hay ninguna. */
+  ultimaVersion(capituloId: string, competenciaId: string): Promise<number>;
+  buscarNodoPorClave(clave: string): Promise<NodoExistente | null>;
+  materiaPorCodigo(codigo: string): Promise<string | null>;
+  crearPaquete(datos: DatosPaquete): Promise<string>;
+  crearNodo(datos: DatosNodo): Promise<string>;
+  actualizarTituloNodo(nodoId: string, titulo: string): Promise<void>;
+  crearProcedimiento(datos: DatosProcedimiento): Promise<string>;
+  crearEjercicio(datos: DatosEjercicio): Promise<string>;
+  /**
+   * Archiva (no borra) el contenido de una versión anterior: sólo filas con ese
+   * `paqueteId`, del catálogo maestro (`institucionId = null`, `ambito = MAESTRO`).
+   */
+  archivarContenidoDePaquete(paqueteId: string, cuando: Date): Promise<{ procedimientos: number; ejercicios: number }>;
+  retirarVigencia(paqueteId: string, cuando: Date): Promise<void>;
+  marcarVigente(paqueteId: string): Promise<void>;
+  auditar(datos: DatosAuditoria): Promise<void>;
+}
+
+export interface AlmacenImportacion {
+  buscarImportadoPorSha(sha256: string): Promise<{ id: string } | null>;
+  /** Registra un intento RECHAZADO/FALLIDO, FUERA de la transacción del contenido. */
+  registrarIntento(datos: DatosIntento): Promise<string>;
+  transaccion<T>(fn: (tx: OperacionesTransaccion) => Promise<T>): Promise<T>;
+}
+
+// ── Dependencias del importador ─────────────────────────────────────────────
+
+export type ValidadorPaquetes = (solicitud: SolicitudValidacion) => Promise<ResultadoValidacion>;
+
+export interface DependenciasImportador {
+  validar: ValidadorPaquetes;
+  almacen: AlmacenImportacion;
+  ahora?: () => Date;
+  /** Registro operativo: sólo metadatos (nunca contenido del paquete). */
+  registrar?: (evento: { evento: string; codigo: string; sha256?: string | null }) => void;
+}

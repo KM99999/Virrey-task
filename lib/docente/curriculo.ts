@@ -123,7 +123,13 @@ export function claveUnica(base: string, ocupadas: Iterable<string>): string {
 
 const textoCorto = (max: number) => z.string().trim().max(max);
 
-export const parametroSchema = z
+const nombreParametro = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z][A-Za-z0-9_]{0,15}$/, "El nombre del parámetro debe empezar por letra.");
+
+/** Forma original: rango `{ nombre, min, max, paso?, excluir? }` (sin cambios). */
+export const parametroRangoSchema = z
   .object({
     nombre: z
       .string()
@@ -137,6 +143,35 @@ export const parametroSchema = z
   .refine((p) => p.max >= p.min, {
     message: "El máximo de un parámetro no puede ser menor que su mínimo.",
   });
+
+/**
+ * T6: lista explícita `{ nombre, valores }` (contrato v2.2). `strict` para que
+ * un objeto con `min`/`max` Y `valores` no se acepte por la rama equivocada.
+ * Hasta 100 valores por variable, como el contrato.
+ */
+export const parametroListaSchema = z
+  .object({
+    nombre: nombreParametro,
+    valores: z.array(z.number().finite()).min(1, "La lista de valores está vacía.").max(100),
+  })
+  .strict();
+
+/**
+ * Un parámetro: rango (lo de siempre) o lista (T6).
+ *
+ * No es un `z.union`: un union convertiría el error de un rango mal escrito
+ * («El máximo… no puede ser menor que su mínimo») en un genérico «Invalid
+ * input», y el editor dejaría de explicar qué falla. Aquí se elige la rama por
+ * la presencia de `valores` y se reenvían sus errores tal cual, así que para un
+ * rango los mensajes son exactamente los de antes.
+ */
+export const parametroSchema = z.unknown().transform((valor, ctx) => {
+  const esLista = typeof valor === "object" && valor !== null && "valores" in valor;
+  const r = esLista ? parametroListaSchema.safeParse(valor) : parametroRangoSchema.safeParse(valor);
+  if (r.success) return r.data as z.infer<typeof parametroRangoSchema> | z.infer<typeof parametroListaSchema>;
+  for (const issue of r.error.issues) ctx.addIssue(issue as z.IssueData);
+  return z.NEVER;
+});
 
 export const materiaSchema = z.object({
   nombre: z.string().trim().min(2, "El nombre es demasiado corto").max(120),

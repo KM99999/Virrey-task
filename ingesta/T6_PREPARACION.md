@@ -10,6 +10,17 @@
 > siguen sin respuesta, y el borrador A de T5 sin aprobar. Este documento **no supone ninguna respuesta**: cada punto
 > que depende de ellas lleva la marca **⏳ CLIENTE (Dn/Nn)**.
 >
+> **Actualización:** el núcleo del importador ya está implementado con las
+> decisiones autorizadas (D2 con `capitulo_id` explícito, D4, N1 sólo con ids
+> inequívocos, N2 con versiones inmutables, D6 `revertir` configurable). Ver
+> [`T6_IMPORTADOR.md`](T6_IMPORTADOR.md). Este documento se conserva como
+> análisis previo. Lo que cambió respecto a él:
+>
+> - el borrador A **sí** cambia: `capituloId`, `version`, `vigente`,
+>   `reemplazadoEn`, `tema`, `motorId`, `motor`, índices parciales y RLS;
+> - `grafico_svg` no nulo se rechaza (`svg_no_soportado`);
+> - lo que excede un límite de la app se rechaza, nunca se trunca.
+>
 > Las marcas **🔧 T6** señalan decisiones técnicas propias de T6, que se toman
 > al implementar y no son del cliente.
 

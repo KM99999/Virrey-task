@@ -11,6 +11,9 @@
 >
 > **T5 — esquema de base de datos** (sólo diseño, sin migración aplicada):
 > [`ESQUEMA_BD_T5.md`](ESQUEMA_BD_T5.md) y el borrador en `bd_t5/`.
+>
+> **T6 — importador transaccional** (núcleo, sin interfaz ni migración aplicada):
+> `lib/ingesta/importador.ts`; ver [`T6_IMPORTADOR.md`](T6_IMPORTADOR.md).
 
 Paquete Python independiente que verifica, con SymPy, los ejercicios de los
 paquetes curriculares **sin confiar** en las respuestas que traen ni en su campo

@@ -314,6 +314,59 @@ class _Validador:
                            esperado=version, encontrado=m["ver"].replace("_", "."))
         self._codigo_grado = m["grado"]
 
+    # ── Capítulo canónico (extensión D2, T6) ────────────────────────────────
+
+    def capitulo(self, meta: Any) -> None:
+        """`metadata_catalogo.capitulo_id` contra `capitulos[]` del catálogo.
+
+        Ausente: no se informa nada y la identificación no cambia (el contrato A2
+        no lo trae; exigirlo es cosa del importador). Presente con formato válido:
+        se añaden `capitulo_id` y `capitulo_verificado` a la identificación. Presente: sólo queda `capitulo_verificado = True` si el
+        catálogo tiene capítulos, el id existe y corresponde a la competencia,
+        el grado y la rama del paquete. Nunca se deduce de `codigo_paquete`.
+        """
+        ruta = "$.metadata_catalogo.capitulo_id"
+        if not isinstance(meta, dict) or meta.get("capitulo_id") is None or self._ya_fallo(ruta):
+            return
+        capitulo_id = meta["capitulo_id"]
+        if not isinstance(capitulo_id, str):
+            return
+        self.identificacion["capitulo_id"] = capitulo_id
+        self.identificacion["capitulo_verificado"] = False
+        catalogo = self.catalogo
+        if catalogo is None:
+            return  # ya hay `catalogo_no_disponible`
+        if catalogo.capitulos is None:
+            self.rec.aviso("capitulo_no_verificable", CURRICULAR, ruta,
+                           "el catálogo no trae `capitulos[]`: el identificador no se puede verificar",
+                           encontrado=valor_seguro(capitulo_id), decision="PENDING_CLIENT_DECISION:D2")
+            return
+        capitulo = catalogo.capitulo(capitulo_id)
+        if capitulo is None:
+            self.rec.error("capitulo_desconocido", CURRICULAR, ruta, "capítulo inexistente en `capitulos[]` del catálogo",
+                           encontrado=valor_seguro(capitulo_id))
+            return
+        fallos = 0
+        competencia_id = self.identificacion.get("competencia_id")
+        if competencia_id is None or competencia_id not in capitulo.competencia_ids:
+            fallos += 1
+            self.rec.error("capitulo_competencia_no_corresponde", CURRICULAR, ruta,
+                           "la competencia del paquete no figura en las del capítulo en el catálogo",
+                           esperado=" | ".join(capitulo.competencia_ids), encontrado=valor_seguro(competencia_id))
+        grado = self.identificacion.get("grado")
+        if capitulo.grado is not None and grado != capitulo.grado:
+            fallos += 1
+            self.rec.error("capitulo_grado_no_corresponde", CURRICULAR, ruta,
+                           "el grado del paquete no es el del capítulo en el catálogo",
+                           esperado=capitulo.grado, encontrado=valor_seguro(grado))
+        rama = self.identificacion.get("rama")
+        if capitulo.rama is not None and rama != capitulo.rama:
+            fallos += 1
+            self.rec.error("capitulo_rama_no_corresponde", CURRICULAR, ruta,
+                           "la rama del paquete no es la del capítulo en el catálogo",
+                           esperado=capitulo.rama, encontrado=valor_seguro(rama))
+        self.identificacion["capitulo_verificado"] = fallos == 0
+
     # ── Unidad y alineación curricular ──────────────────────────────────────
 
     def unidad(self, unidad: Any, meta: Any) -> None:
@@ -736,6 +789,7 @@ def validar_paquete(
             meta = paquete.get("metadata_catalogo")
             v.metadatos(meta)
             v.unidad(paquete.get("unidad"), meta)
+            v.capitulo(meta)
             for clave, metodo in (("metodos", v.metodos), ("procedimientos", v.procedimientos), ("ejercicios", v.ejercicios)):
                 lista = _lista(paquete, clave)
                 if lista is not None:

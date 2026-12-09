@@ -44,30 +44,43 @@ function check(nombre, condicion, detalle) {
 }
 const x = (n) => "x".repeat(n);
 
-// ── 1. Variables de plantilla: hoy sólo existen RANGOS ────────────────────────
+// ── 1. Variables de plantilla: RANGOS (como siempre) y LISTAS (desde T6) ─────
+// Hasta T6 este bloque fijaba «hoy no hay listas»; T6_PREPARACION.md §4 preveía
+// que cambiara justo al implementar el soporte de listas. Los rangos no cambian.
 const rango = { nombre: "a", min: 1, max: 3 };
 const lista = { nombre: "a", valores: [2, 3, 4] }; // forma v2.2 llevada a la forma de la app
 
 check("parametroSchema acepta un rango", parametroSchema.safeParse(rango).success);
-check("parametroSchema RECHAZA una lista de valores (sin min/max)", !parametroSchema.safeParse(lista).success);
-check("parametroSchema RECHAZA el objeto v2.2 {a:[...]}", !parametroSchema.safeParse({ a: [1, 2] }).success);
+check("T6: parametroSchema ACEPTA una lista de valores", parametroSchema.safeParse(lista).success);
+check("T6: parametroSchema rechaza una lista vacía", !parametroSchema.safeParse({ nombre: "a", valores: [] }).success);
+check(
+  "T6: un rango inválido conserva su mensaje de siempre",
+  parametroSchema.safeParse({ nombre: "a", min: 5, max: 1 }).error?.issues[0]?.message ===
+    "El máximo de un parámetro no puede ser menor que su mínimo.",
+);
+check("parametroSchema sigue rechazando el objeto v2.2 crudo {a:[...]}", !parametroSchema.safeParse({ a: [1, 2] }).success);
 check(
   "valoresPosibles de un rango",
   valoresPosibles(rango).join(",") === "1,2,3",
   valoresPosibles(rango),
 );
 check(
-  "valoresPosibles IGNORA en silencio una lista (devuelve [])",
-  valoresPosibles(lista).length === 0,
-  valoresPosibles(lista),
+  "T6: valoresPosibles de una lista respeta su orden",
+  valoresPosibles({ nombre: "a", valores: [4, 2, 3, 2] }).join(",") === "4,2,3",
+  valoresPosibles({ nombre: "a", valores: [4, 2, 3, 2] }),
 );
 check(
-  "combinaciones con una lista no produce muestras",
-  combinaciones([lista]).muestras.length === 0,
+  "T6: combinaciones con una lista recorre todos sus valores",
+  combinaciones([lista]).muestras.length === 3 && combinaciones([lista]).exhaustivo,
 );
 check(
-  "revisarDeclaracion marca la lista como «no admite ningún valor»",
-  revisarDeclaracion(["x + {a} = 5"], [lista]).some((p) => p.includes("no admite ningún valor")),
+  "T6: revisarDeclaracion acepta una lista bien formada",
+  revisarDeclaracion(["x + {a} = 5"], [lista]).length === 0,
+  revisarDeclaracion(["x + {a} = 5"], [lista]),
+);
+check(
+  "T6: una lista con un valor no numérico no admite valores",
+  revisarDeclaracion(["x + {a} = 5"], [{ nombre: "a", valores: [1, Number.NaN] }]).some((p) => p.includes("lista")),
 );
 check(
   "los nombres de variable del contrato (x_sol) son huecos válidos para la app",
@@ -83,7 +96,13 @@ const plantillaLista = validarEjercicio({
   ],
   motor: null,
 });
-check("validarEjercicio NO acepta hoy una plantilla con listas", plantillaLista.valido === false, plantillaLista.errores);
+check(
+  "T6: validarEjercicio acepta una plantilla con listas y recorre las 4 combinaciones",
+  plantillaLista.valido === true && plantillaLista.totalCombinaciones === 4 && plantillaLista.exhaustivo,
+  plantillaLista.errores,
+);
+check("T6: la respuesta guardada es la de la primera combinación (a=1, b=10 → 9)",
+  plantillaLista.respuestaCorrecta === "9", plantillaLista.respuestaCorrecta);
 const plantillaRango = validarEjercicio({
   enunciado: "x + {a} = {b}",
   respuestaFormula: "{b} - {a}",

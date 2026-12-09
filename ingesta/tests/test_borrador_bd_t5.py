@@ -3,6 +3,12 @@
 Garantizan que la propuesta A sigue siendo lo que dice ESQUEMA_BD_T5.md:
 aditiva, no destructiva y NO incorporada todavía al historial ejecutable de
 Prisma (que `vercel-build` aplica solo con `prisma migrate deploy`).
+
+Desde T6 el borrador incluye controles de acceso para la tabla NUEVA (RLS sin
+políticas y REVOKE a `anon`/`authenticated` en un bloque `DO` que comprueba
+que el rol existe). Se admiten EXACTAMENTE esas sentencias y sólo sobre
+`paquetes_curriculares`; GRANT, POLICY, DISABLE y cualquier otra cosa siguen
+prohibidos (ver `test_controles_de_acceso_solo_sobre_la_tabla_nueva`).
 """
 
 from __future__ import annotations
@@ -17,9 +23,22 @@ ESQUEMA = RAIZ / "prisma" / "schema.prisma"
 MIGRACIONES = RAIZ / "prisma" / "migrations"
 
 
+_BLOQUE_DO = re.compile(r"\bDO \$\$(.*?)\$\$;", re.DOTALL)
+_REVOKE_PERMITIDO = re.compile(r"""^EXECUTE 'REVOKE ALL ON TABLE "paquetes_curriculares" FROM (anon|authenticated)'$""")
+
+
+def _sin_comentarios(sql: str) -> str:
+    return "\n".join(l.split("--", 1)[0] for l in sql.splitlines())
+
+
+def bloques_do(sql: str) -> list[str]:
+    return _BLOQUE_DO.findall(_sin_comentarios(sql))
+
+
 def sentencias(sql: str) -> list[str]:
-    sin_comentarios = "\n".join(l.split("--", 1)[0] for l in sql.splitlines())
-    return [" ".join(s.split()) for s in sin_comentarios.split(";") if s.strip()]
+    """Sentencias SQL fuera de los bloques `DO` (que se comprueban aparte)."""
+    sin_do = _BLOQUE_DO.sub("", _sin_comentarios(sql))
+    return [" ".join(s.split()) for s in sin_do.split(";") if s.strip()]
 
 
 def tablas_existentes() -> set[str]:
@@ -98,3 +117,35 @@ def test_sql_y_esquema_describen_las_mismas_columnas():
     tabla = sql.split('CREATE TABLE "paquetes_curriculares"', 1)[1].split(");", 1)[0]
     for campo in campos:
         assert f'"{campo}"' in tabla, campo
+
+
+def test_controles_de_acceso_solo_sobre_la_tabla_nueva():
+    sql = BORRADOR.read_text(encoding="utf-8")
+    existentes = tablas_existentes()
+    rls = [s for s in sentencias(sql) if "ROW LEVEL SECURITY" in s.upper()]
+    assert rls == ['ALTER TABLE "paquetes_curriculares" ENABLE ROW LEVEL SECURITY'], rls
+    for t in existentes:
+        assert f'ALTER TABLE "{t}" ENABLE ROW LEVEL SECURITY' not in sql
+    bloques = bloques_do(sql)
+    assert len(bloques) == 1, bloques
+    revocados = []
+    for linea in (" ".join(l.split()) for l in bloques[0].splitlines()):
+        if not linea or linea in {"BEGIN", "END IF;", "END"}:
+            continue
+        if linea.startswith("IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '") and linea.endswith("') THEN"):
+            continue
+        m = _REVOKE_PERMITIDO.match(linea.rstrip(";"))
+        assert m, f"sentencia no admitida en el bloque DO: {linea}"
+        revocados.append(m.group(1))
+    assert sorted(revocados) == ["anon", "authenticated"]
+    assert not re.search(r"\b(GRANT|POLICY|DISABLE|BYPASSRLS|SECURITY DEFINER)\b", _sin_comentarios(sql), re.IGNORECASE)
+
+
+def test_versiones_e_identidad_t6():
+    sentencias_sql = sentencias(BORRADOR.read_text(encoding="utf-8"))
+    unicos = {s.split('"')[1]: s for s in sentencias_sql if s.upper().startswith("CREATE UNIQUE INDEX")}
+    assert unicos["paquetes_curriculares_vigente_unico"].endswith('("capituloId", "competenciaId") WHERE "vigente"')
+    assert "WHERE \"estado\" = 'IMPORTADO'" in unicos["paquetes_curriculares_version_unica"]
+    completo = next(s for s in sentencias_sql if "importado_completo" in s)
+    for campo in ("capituloId", "competenciaId", "version", "tema"):
+        assert f'"{campo}" IS NOT NULL' in completo, campo

@@ -251,6 +251,11 @@ function entero(valor: unknown, campo: string): number {
   return valor;
 }
 
+function booleano(valor: unknown, campo: string): boolean {
+  exigir(typeof valor === "boolean", `${campo} no es booleano`);
+  return valor;
+}
+
 function hallazgo(crudo: unknown): ErrorValidacion | AdvertenciaValidacion {
   exigir(crudo && typeof crudo === "object" && !Array.isArray(crudo), "hallazgo no es un objeto");
   const h = crudo as Record<string, unknown>;
@@ -312,7 +317,12 @@ export function interpretarInforme(documento: unknown, ejecucion: MetadatosEjecu
     ciclo: textoONulo(i.ciclo, "ciclo"),
     rama: textoONulo(i.rama, "rama"),
     competenciaId: textoONulo(i.competencia_id, "competencia_id"),
+    // Extensión D2 (T6): el motor sólo emite estas claves si el paquete trae
+    // `capitulo_id`; su ausencia equivale a «sin capítulo, sin verificar».
+    capituloId: i.capitulo_id === undefined ? null : textoONulo(i.capitulo_id, "capitulo_id"),
+    capituloVerificado: i.capitulo_verificado === undefined ? false : booleano(i.capitulo_verificado, "capitulo_verificado"),
   };
+  exigir(!identificacion.capituloVerificado || identificacion.capituloId !== null, "capitulo verificado sin identificador");
   const resumen: ResumenValidacion = {
     errores: entero(r.errores, "errores"),
     advertencias: entero(r.advertencias, "advertencias"),

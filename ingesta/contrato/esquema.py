@@ -37,6 +37,10 @@ from .hallazgos import (
 
 VERSION_CONTRATO = "2.2"
 
+#: Formato del identificador canónico de capítulo (D2). Sin `:` porque T6 lo usa
+#: como separador en la clave del tema (`cneb:<capitulo>:<competencia>`).
+PATRON_CAPITULO_ID = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+
 DIFICULTADES = ("Básico", "Intermedio", "Avanzado")
 #: Anexo 1: ramas disciplinares de los libros (Secundaria).
 RAMAS = ("Aritmética", "Álgebra", "Geometría", "Trigonometría")
@@ -109,6 +113,11 @@ METADATA = Campo(
         "codigo_paquete": Campo("texto", patron=r"^[A-Z0-9][A-Z0-9_-]{2,63}$", citable=True, descripcion="Identificador único del paquete (p. ej. `SEC-1-ALG-CAP01-V2_2`)."),
         "version": Campo("texto", valor_fijo=VERSION_CONTRATO, citable=True, descripcion="Versión del contrato: `\"2.2\"`."),
         "marco_curricular": Campo("texto", max_longitud=_TITULO, citable=True, descripcion="Marco curricular; se compara con el del catálogo."),
+        # Extensión D2 (T6): identidad canónica del capítulo. Opcional para VALIDAR
+        # (el contrato A2 no la trae y un paquete sin ella sigue validando igual);
+        # obligatoria para IMPORTAR (T6). Se verifica contra `capitulos[]` del catálogo.
+        "capitulo_id": Campo("texto", requerido=False, nulable=True, patron=PATRON_CAPITULO_ID, citable=True, fuente="D2",
+                             descripcion="Identificador canónico del capítulo (extensión D2); debe existir en `capitulos[]` del catálogo."),
     },
 )
 

@@ -1,12 +1,14 @@
 -- ═══════════════════════════════════════════════════════════════════════════
--- T5 · PROPUESTA A — BORRADOR NO APLICADO
+-- T5 · PROPUESTA A (+ T6) — BORRADOR NO APLICADO
 --
 -- Paquetes curriculares v2.2: registro de importación + vínculo del contenido
--- importado. Sólo requisitos CONFIRMADOS (ver ingesta/ESQUEMA_BD_T5.md, §4).
+-- importado (T5, ingesta/ESQUEMA_BD_T5.md §4) y, desde T6, identidad canónica
+-- (capituloId + competenciaId), versiones inmutables con una sola vigente y
+-- controles de acceso denegados por defecto (ingesta/T6_IMPORTADOR.md §5).
 --
 -- ¡NO ESTÁ EN prisma/migrations A PROPÓSITO! `vercel-build` (Vercel y Render)
 -- ejecuta `prisma migrate deploy`: cualquier carpeta en prisma/migrations se
--- aplicaría sola en el siguiente despliegue. Para adoptarla (T6, con
+-- aplicaría sola en el siguiente despliegue. Para adoptarla (T7, con
 -- aprobación):
 --   1. aplicar ingesta/bd_t5/A_schema_prisma.diff a prisma/schema.prisma;
 --   2. copiar este archivo a prisma/migrations/<fecha>_t5_paquetes_curriculares/migration.sql;
@@ -41,6 +43,13 @@ CREATE TABLE "paquetes_curriculares" (
     "sha256" TEXT NOT NULL,
     "estado" "EstadoPaquete" NOT NULL,
     "codigoPaquete" TEXT,
+    "capituloId" TEXT,
+    "version" INTEGER,
+    "vigente" BOOLEAN NOT NULL DEFAULT false,
+    "reemplazadoEn" TIMESTAMP(3),
+    "tema" TEXT,
+    "motorId" TEXT,
+    "motor" "Tema",
     "versionContrato" TEXT,
     "marcoCurricular" TEXT,
     "etapa" "EtapaEducativa",
@@ -64,6 +73,9 @@ CREATE INDEX "paquetes_curriculares_codigoPaquete_idx" ON "paquetes_curriculares
 
 -- CreateIndex
 CREATE INDEX "paquetes_curriculares_estado_creadoEn_idx" ON "paquetes_curriculares"("estado", "creadoEn");
+
+-- CreateIndex
+CREATE INDEX "paquetes_curriculares_capituloId_competenciaId_idx" ON "paquetes_curriculares"("capituloId", "competenciaId");
 
 -- CreateIndex
 CREATE INDEX "nodos_conocimiento_paqueteId_idx" ON "nodos_conocimiento"("paqueteId");
@@ -108,6 +120,10 @@ ALTER TABLE "paquetes_curriculares"
   CHECK (
     "estado" <> 'IMPORTADO' OR (
       "codigoPaquete"   IS NOT NULL AND
+      "capituloId"      IS NOT NULL AND
+      "competenciaId"   IS NOT NULL AND
+      "version"         IS NOT NULL AND
+      "tema"            IS NOT NULL AND
       "versionContrato" IS NOT NULL AND
       "marcoCurricular" IS NOT NULL AND
       "etapa"           IS NOT NULL AND
@@ -123,3 +139,64 @@ ALTER TABLE "paquetes_curriculares"
 ALTER TABLE "paquetes_curriculares"
   ADD CONSTRAINT "paquetes_curriculares_grado_rango"
   CHECK ("grado" IS NULL OR "grado" BETWEEN 1 AND 10);
+
+-- ── T6 · Identidad y versiones (D2, D4, N2) ────────────────────────────────
+
+-- A lo sumo UNA versión vigente por unidad lógica (capítulo, competencia). Es
+-- la garantía de base de datos: aunque fallara el bloqueo de aviso del
+-- importador, dos importaciones simultáneas no pueden dejar dos vigentes.
+CREATE UNIQUE INDEX "paquetes_curriculares_vigente_unico"
+  ON "paquetes_curriculares"("capituloId", "competenciaId")
+  WHERE "vigente";
+
+-- Números de versión únicos dentro de la unidad (sólo entre IMPORTADO).
+CREATE UNIQUE INDEX "paquetes_curriculares_version_unica"
+  ON "paquetes_curriculares"("capituloId", "competenciaId", "version")
+  WHERE "estado" = 'IMPORTADO';
+
+-- Sólo una versión IMPORTADA puede ser vigente o haber sido reemplazada.
+ALTER TABLE "paquetes_curriculares"
+  ADD CONSTRAINT "paquetes_curriculares_vigente_importado"
+  CHECK ((NOT "vigente" AND "reemplazadoEn" IS NULL) OR "estado" = 'IMPORTADO');
+
+ALTER TABLE "paquetes_curriculares"
+  ADD CONSTRAINT "paquetes_curriculares_version_positiva"
+  CHECK ("version" IS NULL OR "version" >= 1);
+
+-- Mismo formato que `PATRON_CAPITULO_ID` (ingesta/contrato/esquema.py).
+ALTER TABLE "paquetes_curriculares"
+  ADD CONSTRAINT "paquetes_curriculares_capitulo_formato"
+  CHECK ("capituloId" IS NULL OR "capituloId" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$');
+
+
+-- ── 8. Acceso: denegado por defecto (Supabase Data API) ────────────────────
+--
+-- Ninguna tabla del proyecto tiene RLS: si el esquema `public` está expuesto
+-- por la Data API de Supabase, `anon`/`authenticated` podrían leer o escribir
+-- tablas directamente. La tabla NUEVA no hereda ese riesgo:
+--
+--   · RLS activada y SIN políticas: para cualquier rol que no sea el dueño de
+--     la tabla ni tenga BYPASSRLS, no hay filas visibles ni escribibles.
+--   · REVOKE de todos los privilegios a `anon` y `authenticated` (Supabase los
+--     concede por defecto en `public`). Va en un bloque que comprueba que el
+--     rol existe, para que la migración también funcione en un PostgreSQL local
+--     o en la base auxiliar de `prisma migrate dev`, donde esos roles no existen.
+--
+-- ⚠ Antes de aplicar: confirmar que el rol con el que Prisma se conecta es el
+-- DUEÑO de la tabla (lo es si la crea esta misma migración) o tiene BYPASSRLS.
+-- Si no, RLS sin políticas bloquearía también al importador.
+-- No se toca ninguna tabla existente (sería otra decisión, fuera de T6).
+-- Estos controles NO están activos hasta que la migración se aplique y se
+-- verifique en la base real.
+
+ALTER TABLE "paquetes_curriculares" ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    EXECUTE 'REVOKE ALL ON TABLE "paquetes_curriculares" FROM anon';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    EXECUTE 'REVOKE ALL ON TABLE "paquetes_curriculares" FROM authenticated';
+  END IF;
+END $$;

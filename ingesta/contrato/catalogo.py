@@ -19,8 +19,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .esquema import PATRON_CAPITULO_ID
+
 MAX_BYTES_CATALOGO = 1024 * 1024
 _RE_PARENTESIS = re.compile(r"\s*\(.*\)\s*$")
+_RE_CAPITULO_ID = re.compile(PATRON_CAPITULO_ID)
 
 
 class ErrorCatalogo(Exception):
@@ -43,12 +46,32 @@ class Competencia:
 
 
 @dataclass(frozen=True)
+class Capitulo:
+    """Capítulo oficial del catálogo (extensión D2 propuesta, R1).
+
+    El catálogo actual del cliente NO trae `capitulos[]`: esta forma es la que
+    T6 propone para cuando lo amplíe. Sólo `id` y `competencia_ids` son
+    obligatorios; `grado` y `rama`, si figuran, también se comprueban.
+    """
+
+    id: str
+    competencia_ids: tuple[str, ...]
+    grado: str | None = None
+    rama: str | None = None
+
+
+@dataclass(frozen=True)
 class CatalogoCNEB:
     marco_curricular: str
     nivel: str
     #: grado (`"1.º Grado"`) → ciclo (`"Ciclo VI"`).
     ciclo_por_grado: dict[str, str]
     competencias: tuple[Competencia, ...]
+    #: `None` = el catálogo no trae capítulos (caso del catálogo real actual).
+    capitulos: tuple[Capitulo, ...] | None = None
+
+    def capitulo(self, capitulo_id: str) -> Capitulo | None:
+        return next((c for c in self.capitulos or () if c.id == capitulo_id), None)
 
     @property
     def etapa(self) -> str:
@@ -130,7 +153,36 @@ def catalogo_desde_dict(datos: Any) -> CatalogoCNEB:
     ids = [c.id for c in competencias]
     if len(set(nombres)) != len(nombres) or len(set(ids)) != len(ids):
         raise ErrorCatalogo("competencias repetidas")
-    return CatalogoCNEB(marco, nivel, ciclo_por_grado, tuple(competencias))
+    capitulos = _capitulos(datos.get("capitulos"), set(ids), ciclo_por_grado) if "capitulos" in datos else None
+    return CatalogoCNEB(marco, nivel, ciclo_por_grado, tuple(competencias), capitulos)
+
+
+def _capitulos(valor: Any, ids_competencia: set[str], ciclo_por_grado: dict[str, str]) -> tuple[Capitulo, ...]:
+    """`capitulos[]` (extensión D2): estricta, como el resto del catálogo."""
+    if not isinstance(valor, list) or not valor:
+        raise ErrorCatalogo("capitulos: se esperaba una lista no vacía")
+    capitulos: list[Capitulo] = []
+    for i, cap in enumerate(valor):
+        donde = f"capitulos[{i}]"
+        if not isinstance(cap, dict):
+            raise ErrorCatalogo(f"{donde}: se esperaba un objeto")
+        ident = _texto(cap.get("id"), f"{donde}.id")
+        if not _RE_CAPITULO_ID.match(ident):
+            raise ErrorCatalogo(f"{donde}.id: formato no admitido")
+        competencias = _lista_textos(cap.get("competencia_ids"), f"{donde}.competencia_ids")
+        desconocidas = [c for c in competencias if c not in ids_competencia]
+        if desconocidas:
+            raise ErrorCatalogo(f"{donde}.competencia_ids: competencia inexistente en el catálogo")
+        grado = cap.get("grado")
+        if grado is not None and _texto(grado, f"{donde}.grado") not in ciclo_por_grado:
+            raise ErrorCatalogo(f"{donde}.grado: grado inexistente en los ciclos")
+        rama = cap.get("rama")
+        if rama is not None:
+            _texto(rama, f"{donde}.rama")
+        capitulos.append(Capitulo(ident, competencias, grado, rama))
+    if len({c.id for c in capitulos}) != len(capitulos):
+        raise ErrorCatalogo("capitulos: identificadores repetidos")
+    return tuple(capitulos)
 
 
 def cargar_catalogo(ruta: str | Path) -> CatalogoCNEB:

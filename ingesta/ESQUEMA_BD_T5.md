@@ -98,6 +98,19 @@ Archivos:
     ese diff;
   - la sección 7 es SQL manual: el índice parcial y los CHECK.
 
+> **Ampliado en T6** ([`T6_IMPORTADOR.md`](T6_IMPORTADOR.md)):
+>
+> - `PaqueteCurricular` gana `capituloId`, `version`, `vigente`,
+>   `reemplazadoEn`, `tema`, `motorId`, `motor` y el índice
+>   `(capituloId, competenciaId)`.
+> - La sección 7 añade los índices parciales `vigente_unico` y
+>   `version_unica`, y los CHECK `vigente_importado`, `version_positiva` y
+>   `capitulo_formato`. Además, `importado_completo` exige la identidad.
+> - La sección 8 activa RLS sin políticas y hace REVOKE a
+>   `anon`/`authenticated`.
+>
+> Todo esto sigue siendo un borrador: no está en `prisma/migrations/`.
+
 **Nueva tabla `paquetes_curriculares` (modelo `PaqueteCurricular`) y enum `EstadoPaquete`**
 
 | Campo | Por qué | ¿Confirmado? | ¿Existe ya? | Riesgo |
@@ -440,6 +453,17 @@ leído sin copiarlo; sólo se describe su estructura):
    - Por tanto, la identidad del **paquete** no es la del **capítulo**: haría
      falta, como mínimo, `(capítulo, competencia)`. Se cruza con D4.
 
+> **Actualización T6** ([`T6_IMPORTADOR.md`](T6_IMPORTADOR.md) §4): se
+> implementó R1, con autorización expresa:
+>
+> - El contrato tiene `metadata_catalogo.capitulo_id` (opcional para validar,
+>   obligatorio para importar).
+> - T3 lo valida contra `capitulos[]` cuando el catálogo los trae.
+> - El borrador A añade `capituloId`, `version` y `vigente` (§4.1).
+>
+> El catálogo real **sigue sin `capitulos[]`**, así que la brecha de datos
+> sigue abierta y ningún paquete real se puede importar todavía.
+
 **Unicidad y estabilidad:**
 
 - **Verificadas** sólo para `competencias[].id`: son 4 valores distintos.
@@ -568,7 +592,7 @@ leído sin copiarlo; sólo se describe su estructura):
   importador y corregir hacia delante.
   - RESTRICT impide perder la procedencia por accidente.
 
-**Prerrequisitos de T6:**
+**Prerrequisitos de T6** (estado tras T6: ver `T6_IMPORTADOR.md` §12):
 
 1. El **identificador oficial de capítulo** en el catálogo (D2: dirección
    elegida, pero el catálogo no lo tiene, §6.4). Respuestas a **N1** y **N2**,

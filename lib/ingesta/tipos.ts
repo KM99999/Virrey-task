@@ -72,6 +72,13 @@ export interface Identificacion {
   ciclo: string | null;
   rama: string | null;
   competenciaId: string | null;
+  /**
+   * Extensión D2 (T6): `metadata_catalogo.capitulo_id` si el paquete lo trae
+   * con formato válido; `null` si no. El motor sólo lo informa cuando existe.
+   */
+  capituloId: string | null;
+  /** `true` sólo si el catálogo tiene `capitulos[]` y el capítulo corresponde. */
+  capituloVerificado: boolean;
 }
 
 export interface ResumenValidacion {

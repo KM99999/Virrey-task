@@ -1,18 +1,22 @@
 """D2 — identidad canónica del capítulo: la documentación frente al contrato y al catálogo.
 
 Pruebas de CARACTERIZACIÓN, sin base de datos. Fijan lo que
-`ESQUEMA_BD_T5.md` §6.4 y `T6_PREPARACION.md` §6.1 afirman:
+`ESQUEMA_BD_T5.md` §6.4, `T6_PREPARACION.md` §6.1 y `T6_IMPORTADOR.md` §4
+afirman tras T6 (alternativa R1, autorizada):
 
-- el contrato v2.2 no tiene un campo de identificador de capítulo;
+- el contrato v2.2 tiene UN campo de capítulo, `metadata_catalogo.capitulo_id`,
+  opcional para validar y obligatorio para importar (T6);
 - `codigo_paquete` lleva la versión del contrato, así que no es una
-  identidad estable;
-- el catálogo CNEB real no contiene capítulos, sólo competencias con un `id`.
+  identidad estable (y el importador no lo usa como identidad);
+- el catálogo CNEB real TODAVÍA no contiene capítulos, sólo competencias con un
+  `id`: con él, ningún paquete se puede importar (`capitulo_no_verificado`).
   Esta prueba se omite si `MENTORIA_CATALOGO_CNEB` no está definida; el catálogo
   nunca se copia.
-- los borradores de T5 no añaden una columna de capítulo.
+- los borradores de T5 añaden `capituloId` (T6) sin ninguna deducción del
+  capítulo a partir de `codigo_paquete`.
 
-Si el cliente amplía el catálogo o el contrato (alternativa R1), estas pruebas
-fallarán a propósito: hay que revisar D2 en los dos documentos.
+Si el cliente amplía el catálogo con `capitulos[]`, la prueba del catálogo real
+fallará a propósito: hay que revisar D2 en los documentos.
 """
 
 from __future__ import annotations
@@ -31,10 +35,14 @@ RAIZ = Path(__file__).resolve().parent.parent
 _PATRON_CAPITULO = re.compile(r"cap[ií]tulo|chapter", re.IGNORECASE)
 
 
-def test_contrato_no_tiene_campo_de_capitulo():
-    rutas = [ruta for ruta, _ in recorrer_campos(PAQUETE)]
-    assert "$.metadata_catalogo.codigo_paquete" in rutas
-    assert not [r for r in rutas if _PATRON_CAPITULO.search(r.rsplit(".", 1)[-1])], rutas
+def test_contrato_tiene_un_solo_campo_de_capitulo_y_es_opcional():
+    campos = dict(recorrer_campos(PAQUETE))
+    assert "$.metadata_catalogo.codigo_paquete" in campos
+    de_capitulo = [r for r in campos if _PATRON_CAPITULO.search(r.rsplit(".", 1)[-1])]
+    assert de_capitulo == ["$.metadata_catalogo.capitulo_id"], de_capitulo
+    campo = campos["$.metadata_catalogo.capitulo_id"]
+    # Opcional para T3 (compatibilidad con paquetes v2.2 existentes); T6 lo exige.
+    assert campo.requerido is False and campo.fuente == "D2"
 
 
 def test_codigo_paquete_lleva_la_version_del_contrato():
@@ -69,10 +77,12 @@ def test_catalogo_real_no_tiene_capitulos_y_solo_ids_de_competencia():
                for c in catalogo["competencias"])
 
 
-def test_borradores_t5_no_anaden_columna_de_capitulo():
+def test_borradores_t5_anaden_capitulo_id_sin_deducirlo():
     for nombre in ("A_schema_prisma.diff", "A_paquetes_curriculares.sql"):
         texto = (RAIZ / "bd_t5" / nombre).read_text(encoding="utf-8")
-        assert not re.search(r"capitulo", texto, re.IGNORECASE), nombre
+        assert "capituloId" in texto, nombre
+        # Ninguna deducción del capítulo desde el código del paquete ni desde el título.
+        assert not re.search(r"CAP\d|substring|regexp_|split_part", texto, re.IGNORECASE), nombre
 
 
 def test_documentos_registran_d2_sin_darlo_por_resuelto():
