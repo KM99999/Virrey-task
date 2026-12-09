@@ -686,6 +686,9 @@ console.log("\n · H. Comprobaciones estáticas: rutas, bandera y cableado");
   // La bandera no está activada en ningún archivo del repositorio.
   const archivos = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: RAIZ, encoding: "utf8" }).split("\n").filter(Boolean);
   const permitidos = new Set(["lib/ingesta/admin-importacion.ts", "lib/ingesta/admin-servidor.ts", "qa/ingesta-admin.mjs", "ingesta/T7_IMPORTACION_ADMIN.md", "app/api/admin/ingesta/previsualizar/route.ts", "app/api/admin/ingesta/importar/route.ts"]);
+  // Documentos que pueden NOMBRAR la bandera pero no activarla (siguen sujetos
+  // a la comprobación de activación de abajo).
+  const soloMencion = new Set(["ingesta/T8_PLAN_TECNICO.md"]);
   const conBandera = [];
   const activada = [];
   for (const f of archivos) {
@@ -701,7 +704,7 @@ console.log("\n · H. Comprobaciones estáticas: rutas, bandera y cableado");
     if (/INGESTA_CURRICULAR_HABILITADA\s*[=:]\s*["']?true/i.test(s) && !permitidos.has(f)) activada.push(f);
   }
   check(`4. ningún archivo del repositorio (${archivos.length}) activa la bandera`, activada.length === 0, activada.join(", "));
-  check("4. la bandera sólo aparece en los archivos de T7", conBandera.every((f) => permitidos.has(f)), conBandera.filter((f) => !permitidos.has(f)).join(", "));
+  check("4. la bandera sólo aparece en los archivos de T7", conBandera.every((f) => permitidos.has(f) || soloMencion.has(f)), conBandera.filter((f) => !permitidos.has(f) && !soloMencion.has(f)).join(", "));
   // `.env.example` (plantilla ya versionada) es el único permitido; la comprobación
   // de arriba ya garantiza que no activa la bandera.
   check("4. ningún archivo .env* (salvo .env.example) versionado ni pendiente de versionar", !archivos.some((f) => /(^|\/)\.env/.test(f) && !/(^|\/)\.env\.example$/.test(f)));
