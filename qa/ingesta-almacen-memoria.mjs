@@ -272,6 +272,38 @@ export function crearAlmacenMemoria({ bloqueo = true, fallos = {} } = {}) {
           const id = nuevoId("aud");
           escribir("auditoria", { ...clonar(d), id });
         },
+        // S2 · correcciones pendientes de una unidad publicada.
+        async correccionPendiente(capituloId, competenciaId) {
+          await pausa();
+          const p = [...trabajo.paquetes.values()].find(
+            (x) => x.capituloId === capituloId && x.competenciaId === competenciaId && x.estado === "IMPORTADO" && !x.vigente && !x.reemplazadoEn,
+          );
+          return p ? { id: p.id, version: p.version, sha256: p.sha256, tema: p.tema ?? "" } : null;
+        },
+        async miembrosDePaquete(paqueteId) {
+          await pausa();
+          return [...trabajo.miembros.values()]
+            .filter((m) => m.paqueteId === paqueteId)
+            .sort((a, b) => (a.ruta < b.ruta ? -1 : a.ruta > b.ruta ? 1 : 0))
+            .map(({ ejercicioId, ruta, accion, versionEjercicio, contenido }) => clonar({ ejercicioId, ruta, accion, versionEjercicio, contenido }));
+        },
+        async publicarProcedimientosDePaquete(paqueteId, estado) {
+          quizaFallar("publicarProcedimientosDePaquete", paqueteId);
+          let n = 0;
+          for (const f of [...trabajo.procedimientos.values()]) {
+            if (f.paqueteId === paqueteId && f.institucionId === null && f.ambito === "MAESTRO" && f.estado === "BORRADOR") {
+              escribir("procedimientos", { ...f, estado });
+              n++;
+            }
+          }
+          return n;
+        },
+        async descartarPaquete(paqueteId) {
+          quizaFallar("descartarPaquete", paqueteId);
+          const p = trabajo.paquetes.get(paqueteId);
+          if (!p || p.estado !== "IMPORTADO" || p.vigente || p.reemplazadoEn) throw new ErrorAlmacen("otro", null);
+          escribir("paquetes", { ...p, estado: "RECHAZADO" });
+        },
       };
 
       try {

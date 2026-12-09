@@ -146,11 +146,11 @@ El cuerpo de la importación (`{ importacion: … }`) trae `estado`, `codigo`,
      intento (`FALLIDO`/`RECHAZADO`), sin contenido, como en T6.
    - Una unidad **nueva** entra en `BORRADOR`. Publicarla es otra operación
      (T8, §7 de `T6_2_INTEGRACION_BD.md`).
-   - **Corrección (T8.0):** una nueva versión de una unidad que **ya está
-     publicada** hereda el estado del tema (`lib/ingesta/importador.ts:513-515`).
-     Sus ejercicios y procedimientos nuevos o reactivados entran
-     **publicados**, sin pasar por revisión. Es diseño de T6 («sin hueco»),
-     pendiente de decisión: ver `T8_0_ARQUITECTURA_INVENTARIO.md` §9.2, R3.
+   - **Corrección de una unidad publicada (S2, sustituye al diseño de T6):**
+     entra en **BORRADOR pendiente** y no cambia nada de lo que ven los
+     alumnos hasta que un SUPERADMIN la publica explícitamente. La respuesta
+     lleva `pendientePublicacion: true`. Otra corrección encima → 409
+     `correccion_pendiente`. Ver `S2_CORRECCIONES_BORRADOR.md`.
 
 ## 6. Protección frente a la semilla
 

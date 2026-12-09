@@ -441,6 +441,17 @@ console.log("\n · D. Previsualización");
   check("C. corrección → efecto «nueva_version» 1 → 2", r4.cuerpo?.previsualizacion?.efecto?.tipo === "nueva_version" && r4.cuerpo?.previsualizacion?.efecto?.versionVigente === 1 && r4.cuerpo?.previsualizacion?.efecto?.versionSiguiente === 2, JSON.stringify(r4.cuerpo?.previsualizacion?.efecto));
   check("11. previsualizar una corrección tampoco escribe", todo(e3.almacen) === antes3);
 
+  // S2: la unidad se publica (desde el editor); una corrección queda en borrador y otra encima es un conflicto.
+  const e5 = entorno();
+  await imp(confirmada(t), e5.deps);
+  const nodo5 = e5.almacen.instantanea().nodos[0];
+  e5.almacen.sembrar("nodos", { ...nodo5, estado: "PUBLICADO" });
+  const rS2a = await imp(confirmada(corr), e5.deps);
+  check("S2. corrección de una unidad PUBLICADA → 201, pendientePublicacion: true", rS2a.status === 201 && rS2a.cuerpo?.importacion?.pendientePublicacion === true && rS2a.cuerpo?.importacion?.version === 2, rS2a.crudo.slice(0, 200));
+  const corr2 = texto(paquete({ tema: "Tema sintético de ecuaciones (otra)" }));
+  const rS2b = await imp(confirmada(corr2), e5.deps);
+  check("S2. otra corrección con una pendiente → 409 correccion_pendiente, sin detalles internos", rS2b.status === 409 && rS2b.cuerpo?.importacion?.codigo === "correccion_pendiente" && !/prisma|stack|select /i.test(rS2b.crudo), rS2b.crudo.slice(0, 200));
+
   // Paquete no importable: la previsualización lo cuenta, no escribe.
   const e4 = entorno({
     validar: validadorFalso(() => ({ ok: false, importable: false, errores: [{ codigo: "respuesta_incorrecta", ruta: "$.ejercicios[0]", mensaje: "la respuesta no coincide", componente: "T2" }], resumen: { errores: 1, advertencias: 0 } })),

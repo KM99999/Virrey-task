@@ -40,15 +40,18 @@ import {
   type IdentidadUnidad,
   type AlmacenImportacion,
   type OpcionesImportacion,
+  type OperacionesTransaccion,
+  type ResultadoCorreccion,
   type ResultadoImportacion,
   type ResultadoPrevisualizacion,
+  type UnidadCorreccion,
 } from "./importacion-tipos.ts";
 import { leerPaquete } from "./lectura.ts";
 import { mapearPaquete, type PlanImportacion } from "./mapeo.ts";
 import { resolverMotor } from "./motores.ts";
 import { reconciliarEjercicios } from "./reconciliacion.ts";
 import type { ResultadoValidado } from "./tipos.ts";
-import type { Tema } from "@prisma/client";
+import type { EstadoContenido, Tema } from "@prisma/client";
 
 export const OPCIONES_POR_DEFECTO: Readonly<OpcionesImportacion> = Object.freeze({
   politicaLote: "revertir", // D6 pendiente: lo más seguro
@@ -159,6 +162,7 @@ async function preparar(
       motor: ex.motor,
       conteos: SIN_CONTEOS,
       cambiosEjercicios: null,
+      pendientePublicacion: false,
       errores: [],
       advertencias: ex.advertencias,
       reintentable: false,
@@ -334,12 +338,13 @@ export async function importarPaqueteCurricular(
       }),
     );
     deps.registrar?.({ evento: "importacion_confirmada", codigo: "importado", sha256 });
-    return ex.resultado("importado", null, "paquete importado", {
+    return ex.resultado("importado", null, hecho.pendiente ? "corrección importada en borrador: pendiente de publicar" : "paquete importado", {
       paqueteId: hecho.paqueteId,
       version: hecho.version,
       versionAnteriorId: hecho.versionAnteriorId,
       conteos: conteosDe(plan),
       cambiosEjercicios: hecho.cambios,
+      pendientePublicacion: hecho.pendiente,
     });
   } catch (e) {
     const { codigo, ruta, mensaje, reintentable } = traducirError(e);
@@ -402,7 +407,7 @@ export async function previsualizarPaqueteCurricular(
 
   const previa = base(p.ex.resultado("importado", null, "el paquete se puede importar"));
   if (deps.almacen === null) return previa;
-  const { capituloId, competenciaId, origen, claveDerivada } = p.listo.identidad;
+  const { capituloId, competenciaId, clave, origen, claveDerivada } = p.listo.identidad;
   try {
     // Sólo lecturas: ni bloqueo de la unidad ni escrituras.
     const efecto = await deps.almacen.transaccion(async (tx) => {
@@ -410,10 +415,15 @@ export async function previsualizarPaqueteCurricular(
         return { tipo: "bloqueado_clave_derivada" as const, versionVigente: null, versionSiguiente: null };
       }
       const vigente = await tx.paqueteVigente(capituloId, competenciaId);
+      // S2: con una corrección pendiente, la importación no se hará.
+      if (await tx.correccionPendiente(capituloId, competenciaId)) {
+        return { tipo: "bloqueado_correccion_pendiente" as const, versionVigente: vigente?.version ?? null, versionSiguiente: null };
+      }
       const siguiente = (await tx.ultimaVersion(capituloId, competenciaId)) + 1;
-      return vigente
-        ? { tipo: "nueva_version" as const, versionVigente: vigente.version, versionSiguiente: siguiente }
-        : { tipo: "nueva_unidad" as const, versionVigente: null, versionSiguiente: siguiente };
+      if (!vigente) return { tipo: "nueva_unidad" as const, versionVigente: null, versionSiguiente: siguiente };
+      // S2: corregir una unidad PUBLICADA deja la versión en borrador, pendiente.
+      const publicada = (await tx.buscarNodoPorClave(clave))?.estado === "PUBLICADO";
+      return { tipo: publicada ? ("correccion_en_borrador" as const) : ("nueva_version" as const), versionVigente: vigente.version, versionSiguiente: siguiente };
     });
     return { ...previa, efecto };
   } catch {
@@ -438,7 +448,7 @@ async function persistir(
   tx: Parameters<Parameters<DependenciasImportador["almacen"]["transaccion"]>[0]>[0],
   plan: PlanImportacion,
   c: Contexto9,
-): Promise<{ paqueteId: string; version: number; versionAnteriorId: string | null; cambios: CambiosEjercicios }> {
+): Promise<{ paqueteId: string; version: number; versionAnteriorId: string | null; cambios: CambiosEjercicios; pendiente: boolean }> {
   const { capituloId, competenciaId, clave, origen, claveDerivada } = c.identidad;
   const autorId = c.contexto.usuarioId;
 
@@ -480,6 +490,17 @@ async function persistir(
     throw new AbortoImportacion("omision_en_correccion", "$", "una versión corregida no puede omitir ítems: corrige o retira los inválidos");
   }
 
+  // S2: mientras una corrección espera publicación, no se apila otra encima
+  // (se publica o se descarta antes, explícitamente).
+  if (await tx.correccionPendiente(capituloId, competenciaId)) {
+    throw new AbortoImportacion("correccion_pendiente", "$", "la unidad tiene una corrección pendiente de publicar: publícala o descártala antes de importar otra");
+  }
+  // S2: la corrección de una unidad PUBLICADA entra en BORRADOR. Lo que ven los
+  // alumnos no cambia: no se edita ni se archiva ninguna fila publicada, no
+  // cambia el título ni la versión vigente. Todo eso lo hace, después,
+  // `publicarCorreccionPendiente` (SUPERADMIN, explícito).
+  const enBorrador = nodo !== null && nodo.estado === "PUBLICADO";
+
   const version = (await tx.ultimaVersion(capituloId, competenciaId)) + 1;
   const paqueteId = await tx.crearPaquete({
     ...plan.paquete,
@@ -510,10 +531,14 @@ async function persistir(
   let estado = c.opciones.estadoInicial;
   if (nodo) {
     nodoId = nodo.id;
-    // Una corrección hereda la visibilidad de la unidad: si estaba publicada,
-    // la versión nueva sustituye a la anterior sin dejar un hueco.
-    if (nodo.estado !== "ARCHIVADO") estado = nodo.estado;
-    await tx.actualizarTituloNodo(nodoId, plan.nodo.titulo);
+    if (enBorrador) {
+      // S2: lo nuevo nace en BORRADOR; el título nuevo espera a la publicación.
+      estado = "BORRADOR";
+    } else {
+      // Una unidad en BORRADOR (nadie la ve) se corrige directamente.
+      if (nodo.estado !== "ARCHIVADO") estado = nodo.estado;
+      await tx.actualizarTituloNodo(nodoId, plan.nodo.titulo);
+    }
   } else {
     const materiaId = await tx.materiaPorCodigo(c.opciones.codigoMateria);
     nodoId = await tx.crearNodo({
@@ -552,6 +577,12 @@ async function persistir(
       if (d.accion === "REUTILIZADO") {
         versionEjercicio = x.version;
         cambios.reutilizados++;
+      } else if (enBorrador) {
+        // S2: la fila publicada NO se toca. Se registra la versión que tendrá
+        // al publicar; la publicación comprueba que nada cambió entretanto.
+        versionEjercicio = d.subeVersion ? x.version + 1 : x.version;
+        if (d.accion === "REACTIVADO") cambios.reactivados++;
+        else cambios.actualizados++;
       } else {
         // Como el editor: la fila conserva su tema, su paquete de origen y, si
         // sigue activa, su estado; reactivada, toma el de la unidad.
@@ -570,23 +601,208 @@ async function persistir(
     const { ruta, ...contenido } = e;
     await tx.registrarMiembro({ paqueteId, ejercicioId, ruta, accion: d.accion, versionEjercicio, contenido });
   }
-  // Lo que la unidad tenía y esta versión ya no trae se ARCHIVA (no se borra).
-  cambios.archivados = await tx.archivarEjercicios(rec.archivar, c.cuando);
+  if (enBorrador) {
+    // S2: nada se archiva ni cambia de vigencia hasta publicar (se informa
+    // de lo que archivará la publicación).
+    cambios.archivados = rec.archivar.length;
+  } else {
+    // Lo que la unidad tenía y esta versión ya no trae se ARCHIVA (no se borra).
+    cambios.archivados = await tx.archivarEjercicios(rec.archivar, c.cuando);
 
-  // N2: la versión anterior se conserva entera; deja de ser vigente y sus
-  // procedimientos se ARCHIVAN (no se borran ni se reescriben).
-  if (vigente) {
-    await tx.archivarProcedimientosDePaquete(vigente.id, c.cuando);
-    await tx.retirarVigencia(vigente.id, c.cuando);
+    // N2: la versión anterior se conserva entera; deja de ser vigente y sus
+    // procedimientos se ARCHIVAN (no se borran ni se reescriben).
+    if (vigente) {
+      await tx.archivarProcedimientosDePaquete(vigente.id, c.cuando);
+      await tx.retirarVigencia(vigente.id, c.cuando);
+    }
+    await tx.marcarVigente(paqueteId);
   }
-  await tx.marcarVigente(paqueteId);
   await tx.auditar({
     usuarioId: autorId,
     accion: "importar_paquete",
     paqueteId,
-    datos: { sha256: c.sha256, capituloId, origenCapitulo: origen, capituloDeclarado: c.identidad.capituloDeclarado, competenciaId, version, versionAnteriorId: vigente?.id ?? null, ejercicios: { ...cambios } },
+    datos: {
+      sha256: c.sha256, capituloId, origenCapitulo: origen, capituloDeclarado: c.identidad.capituloDeclarado, competenciaId, version,
+      versionAnteriorId: vigente?.id ?? null, ejercicios: { ...cambios }, publicacion: enBorrador ? "pendiente" : "inmediata",
+    },
   });
-  return { paqueteId, version, versionAnteriorId: vigente?.id ?? null, cambios };
+  return { paqueteId, version, versionAnteriorId: enBorrador ? null : (vigente?.id ?? null), cambios, pendiente: enBorrador };
+}
+
+// ── S2 · Publicar o descartar una corrección pendiente ─────────────────────
+
+/**
+ * S2 · Publica la corrección PENDIENTE de una unidad publicada. Sólo
+ * SUPERADMIN, sin colegio, y nombrando la versión exacta (`unidad.paqueteId`).
+ *
+ * Publica exactamente lo que se validó al importar: la copia de cada
+ * ejercicio que registró la versión (`miembrosDePaquete`), reconciliada de
+ * nuevo con la unidad tal como está AHORA. Si algo cambió desde la importación
+ * (alguien editó un ejercicio, o lo que haría difiere de lo registrado), no
+ * publica nada (`correccion_desactualizada`): se vuelve a importar.
+ *
+ * En UNA transacción, todo o nada: ejercicios corregidos (con su historial de
+ * versiones, como hoy), nuevos y procedimientos de la versión al estado de la
+ * unidad; lo que ya no trae, archivado; título; vigencia; auditoría.
+ */
+export async function publicarCorreccionPendiente(
+  unidad: UnidadCorreccion,
+  contexto: ContextoImportacion,
+  deps: Pick<DependenciasImportador, "almacen" | "ahora">,
+): Promise<ResultadoCorreccion> {
+  const rechazo = comprobarCorreccion(unidad, contexto);
+  if (rechazo) return rechazo;
+  const cuando = (deps.ahora ?? (() => new Date()))();
+  try {
+    const r = await deps.almacen.transaccion(async (tx) => {
+      const { pendiente, vigente, nodo } = await leerCorreccion(tx, unidad);
+      if (!vigente) throw new AbortoImportacion("estado_inconsistente", "$", "la unidad no tiene versión vigente");
+      const autorId = contexto.usuarioId;
+      // Se publica con el estado de la unidad (si alguien la despublicó entretanto, queda en BORRADOR).
+      const estado: EstadoContenido = nodo.estado === "PUBLICADO" ? "PUBLICADO" : "BORRADOR";
+
+      const miembros = await tx.miembrosDePaquete(pendiente.id);
+      const porRuta = new Map(miembros.map((m) => [m.ruta, m]));
+      const plan = miembros.map((m) => ({ ...m.contenido, ruta: m.ruta }) as unknown as PlanImportacion["ejercicios"][number]);
+      const existentes = await tx.ejerciciosDeUnidad(nodo.id, unidad.capituloId, unidad.competenciaId);
+      const rec = reconciliarEjercicios(plan, existentes);
+      if (!rec.ok) throw new AbortoImportacion(rec.codigo, rec.ruta, rec.mensaje);
+
+      const desactualizada = (ruta: string) =>
+        new AbortoImportacion("correccion_desactualizada", ruta, "la unidad cambió desde que se importó la corrección: vuelve a importarla");
+      const cambios: CambiosEjercicios = { creados: 0, reutilizados: 0, actualizados: 0, reactivados: 0, archivados: 0 };
+      for (const d of rec.decisiones) {
+        const m = porRuta.get(d.plan.ruta);
+        const x = d.existente;
+        if (!m || !x || x.id !== m.ejercicioId) throw desactualizada(d.plan.ruta);
+        const informeValidacion = { ...d.plan.informeValidacion, ingesta: { ...(d.plan.informeValidacion.ingesta as object), sha256: pendiente.sha256 } };
+        if (m.accion === "CREADO") {
+          // Lo creó la propia corrección, en BORRADOR, y nadie lo ha tocado.
+          if (x.paqueteId !== pendiente.id || x.estado !== "BORRADOR" || d.accion !== "REUTILIZADO") throw desactualizada(d.plan.ruta);
+          if (estado !== "BORRADOR") {
+            await conRuta(d.plan.ruta, () =>
+              tx.actualizarEjercicio(x.id, { datos: { ...d.plan, estado, informeValidacion }, anterior: null, versionActual: x.version, autorId }),
+            );
+          }
+          cambios.creados++;
+          continue;
+        }
+        if (d.accion !== m.accion) throw desactualizada(d.plan.ruta);
+        let version = x.version;
+        if (d.accion === "REUTILIZADO") {
+          cambios.reutilizados++;
+        } else {
+          // Igual que la importación directa: la fila conserva su tema, su
+          // paquete de origen y su estado; reactivada, toma el de la unidad.
+          version = await conRuta(d.plan.ruta, () =>
+            tx.actualizarEjercicio(x.id, {
+              datos: { ...d.plan, estado: d.accion === "REACTIVADO" ? estado : x.estado, informeValidacion },
+              anterior: d.subeVersion ? x : null,
+              versionActual: x.version,
+              autorId,
+            }),
+          );
+          if (d.accion === "REACTIVADO") cambios.reactivados++;
+          else cambios.actualizados++;
+        }
+        if (version !== m.versionEjercicio) throw desactualizada(d.plan.ruta);
+      }
+      if (rec.decisiones.length !== miembros.length) throw desactualizada("$.ejercicios");
+      cambios.archivados = await tx.archivarEjercicios(rec.archivar, cuando);
+
+      await tx.archivarProcedimientosDePaquete(vigente.id, cuando);
+      await tx.publicarProcedimientosDePaquete(pendiente.id, estado);
+      await tx.actualizarTituloNodo(nodo.id, pendiente.tema);
+      await tx.retirarVigencia(vigente.id, cuando);
+      await tx.marcarVigente(pendiente.id);
+      await tx.auditar({
+        usuarioId: autorId,
+        accion: "publicar_correccion",
+        paqueteId: pendiente.id,
+        datos: { capituloId: unidad.capituloId, competenciaId: unidad.competenciaId, version: pendiente.version, versionAnteriorId: vigente.id, estado, ejercicios: { ...cambios } },
+      });
+      return { version: pendiente.version, versionAnteriorId: vigente.id, cambios };
+    });
+    return { estado: "publicado", codigo: null, mensaje: "corrección publicada", paqueteId: unidad.paqueteId, version: r.version, versionAnteriorId: r.versionAnteriorId, cambiosEjercicios: r.cambios, reintentable: false };
+  } catch (e) {
+    return falloCorreccion(e, unidad);
+  }
+}
+
+/**
+ * S2 · Descarta la corrección PENDIENTE de una unidad. Sólo SUPERADMIN. La
+ * versión publicada no se toca; lo que la corrección creó (ejercicios y
+ * procedimientos en BORRADOR) se ARCHIVA, no se borra.
+ */
+export async function descartarCorreccionPendiente(
+  unidad: UnidadCorreccion,
+  contexto: ContextoImportacion,
+  deps: Pick<DependenciasImportador, "almacen" | "ahora">,
+): Promise<ResultadoCorreccion> {
+  const rechazo = comprobarCorreccion(unidad, contexto);
+  if (rechazo) return rechazo;
+  const cuando = (deps.ahora ?? (() => new Date()))();
+  try {
+    const version = await deps.almacen.transaccion(async (tx) => {
+      const { pendiente, nodo } = await leerCorreccion(tx, unidad);
+      const existentes = await tx.ejerciciosDeUnidad(nodo.id, unidad.capituloId, unidad.competenciaId);
+      const creados = existentes.filter((x) => x.paqueteId === pendiente.id && x.estado !== "ARCHIVADO");
+      const archivados = await tx.archivarEjercicios(creados, cuando);
+      const procedimientos = await tx.archivarProcedimientosDePaquete(pendiente.id, cuando);
+      await tx.descartarPaquete(pendiente.id);
+      await tx.auditar({
+        usuarioId: contexto.usuarioId,
+        accion: "descartar_correccion",
+        paqueteId: pendiente.id,
+        datos: { capituloId: unidad.capituloId, competenciaId: unidad.competenciaId, version: pendiente.version, ejerciciosArchivados: archivados, procedimientosArchivados: procedimientos },
+      });
+      return pendiente.version;
+    });
+    return { estado: "descartado", codigo: null, mensaje: "corrección descartada", paqueteId: unidad.paqueteId, version, versionAnteriorId: null, cambiosEjercicios: null, reintentable: false };
+  } catch (e) {
+    return falloCorreccion(e, unidad);
+  }
+}
+
+function resultadoCorreccion(estado: ResultadoCorreccion["estado"], codigo: CodigoImportacion, mensaje: string, reintentable = false): ResultadoCorreccion {
+  return { estado, codigo, mensaje, paqueteId: null, version: null, versionAnteriorId: null, cambiosEjercicios: null, reintentable };
+}
+
+/** Las mismas reglas de contexto que la importación (paso 1). */
+function comprobarCorreccion(unidad: UnidadCorreccion, contexto: ContextoImportacion): ResultadoCorreccion | null {
+  if (!contexto || typeof contexto.usuarioId !== "string" || !PATRON_USUARIO.test(contexto.usuarioId)) {
+    return resultadoCorreccion("rechazado", "contexto_invalido", "falta un usuario válido en el contexto");
+  }
+  if (contexto.rol !== "SUPERADMIN" || contexto.institucionId !== null) {
+    return resultadoCorreccion("rechazado", "no_autorizado", "sólo el administrador de la plataforma publica o descarta correcciones del catálogo maestro");
+  }
+  const texto = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 200;
+  if (!unidad || !texto(unidad.capituloId) || !texto(unidad.competenciaId) || !texto(unidad.paqueteId)) {
+    return resultadoCorreccion("rechazado", "entrada_invalida", "falta la unidad o la versión pendiente");
+  }
+  return null;
+}
+
+/** Bloquea la unidad y comprueba que `unidad.paqueteId` ES su corrección pendiente. */
+async function leerCorreccion(tx: OperacionesTransaccion, unidad: UnidadCorreccion) {
+  const clave = claveDeUnidad(unidad.capituloId, unidad.competenciaId);
+  await tx.bloquearUnidad(clave);
+  const pendiente = await tx.correccionPendiente(unidad.capituloId, unidad.competenciaId);
+  if (!pendiente || pendiente.id !== unidad.paqueteId) {
+    throw new AbortoImportacion("sin_correccion_pendiente", "$", "esa versión no es la corrección pendiente de la unidad");
+  }
+  const vigente = await tx.paqueteVigente(unidad.capituloId, unidad.competenciaId);
+  const nodo = await tx.buscarNodoPorClave(clave);
+  if (!nodo || nodo.institucionId !== null || nodo.paqueteId === null || (vigente && pendiente.version <= vigente.version)) {
+    throw new AbortoImportacion("estado_inconsistente", "$", "la unidad no está en un estado que permita esta operación");
+  }
+  return { pendiente, vigente, nodo };
+}
+
+function falloCorreccion(e: unknown, unidad: UnidadCorreccion): ResultadoCorreccion {
+  const { codigo, mensaje, reintentable } = traducirError(e);
+  const rechazo = codigo === "sin_correccion_pendiente" || codigo === "correccion_desactualizada" || codigo === "estado_inconsistente";
+  return { ...resultadoCorreccion(rechazo ? "rechazado" : "fallido", codigo, mensaje, reintentable), paqueteId: unidad.paqueteId };
 }
 
 async function conRuta<T>(ruta: string, fn: () => Promise<T>): Promise<T> {

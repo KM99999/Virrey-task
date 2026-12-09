@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import { crearAlmacenPrisma, restriccionDeP2002, traducirErrorPrisma } from "../lib/ingesta/almacen-prisma.ts";
 import { claveDerivada, claveDeUnidad, MAX_CLAVE, normalizarParaClave, PATRON_CAPITULO_ID } from "../lib/ingesta/identidad.ts";
 import { ErrorAlmacen } from "../lib/ingesta/importacion-tipos.ts";
-import { importarPaqueteCurricular, OPCIONES_POR_DEFECTO } from "../lib/ingesta/importador.ts";
+import { descartarCorreccionPendiente, importarPaqueteCurricular, OPCIONES_POR_DEFECTO, previsualizarPaqueteCurricular, publicarCorreccionPendiente } from "../lib/ingesta/importador.ts";
 import { ALIAS_MOTOR, MOTORES_CANONICOS, MOTORES_EXTERNOS_RECHAZADOS, resolverMotor, tablaMotores } from "../lib/ingesta/motores.ts";
 import { leerConfiguracion } from "../lib/ingesta/configuracion.ts";
 import { crearValidadorCurricular } from "../lib/ingesta/puente.ts";
@@ -378,15 +378,7 @@ console.log("\n · C. Duplicados y versiones (N2)");
   const v1otra = await e.importar(t1);
   check("re-importar los bytes de v1 → duplicado (no reactiva v1)", v1otra.estado === "duplicado" && e.almacen.instantanea().paquetes.find((p) => p.id === v1.paqueteId).vigente === false);
 
-  // Corrección de una unidad publicada: hereda PUBLICADO sin dejar hueco.
-  const pub = entorno();
-  await pub.importar(texto(paquete()), { estadoInicial: "PUBLICADO" });
-  const c2 = paquete();
-  c2.ejercicios[0].enunciado_katex = "x + 7 = 14";
-  await pub.importar(texto(c2));
-  const sp = pub.almacen.instantanea();
-  check("una corrección hereda el estado de la unidad (PUBLICADO)", sp.ejercicios.filter((x) => x.estado !== "ARCHIVADO").every((x) => x.estado === "PUBLICADO")
-    && sp.ejercicios.filter((x) => x.estado === "ARCHIVADO").every((x) => x.metadatos.ingestaArchivo.estadoAntesDeArchivar === "PUBLICADO"));
+  // S2: la corrección de una unidad PUBLICADA entra en BORRADOR (sección S2, más abajo).
 
   const d = entorno();
   const a = await d.importar(texto(paquete({ competencia: 0 })));
@@ -1140,6 +1132,134 @@ try {
   check("  …el informe REAL con capitulos[] dice catalogo.capitulos = true", (await validar({ paquete: new TextEncoder().encode(texto(paquete())), modo: "predeterminada" })).catalogoConCapitulos === true);
 } finally {
   rmSync(temporal, { recursive: true, force: true });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · S2. Corrección de una unidad PUBLICADA → BORRADOR pendiente; publicar / descartar explícito");
+{
+  // Lo que ve un alumno: ejercicios y procedimientos PUBLICADOS (y su contenido), y el título del tema.
+  const visible = (s) => JSON.stringify({
+    ejercicios: s.ejercicios.filter((x) => x.estado === "PUBLICADO").map((x) => [x.id, x.enunciado, x.respuestaCorrecta, x.pistas, x.version]).sort(),
+    procedimientos: s.procedimientos.filter((x) => x.estado === "PUBLICADO").map((x) => [x.id, x.titulo]).sort(),
+    temas: s.nodos.map((n) => [n.id, n.titulo, n.estado]),
+  });
+  const correccion = () => {
+    const c = paquete({ tema: "Tema sintético corregido" });
+    c.ejercicios[0].pistas = ["Pista corregida: mira el signo.", "Pista corregida: despeja."]; // ACTUALIZADO (sube versión)
+    c.ejercicios[1] = { ...c.ejercicios[0], orden: 2, enunciado_katex: "x + 8 = 15", respuesta_correcta: "7", pistas: PISTAS }; // CREADO; la plantilla se archivará
+    return c;
+  };
+  const preparar = async (opcionesAlmacen) => {
+    const e = entorno(opcionesAlmacen ? { almacen: crearAlmacenMemoria(opcionesAlmacen) } : {});
+    const v1 = await e.importar(texto(paquete()), { estadoInicial: "PUBLICADO" });
+    const publicado = e.almacen.instantanea();
+    const v2 = await e.importar(texto(correccion()));
+    const unidad = { capituloId: v1.identidad.capituloId, competenciaId: v1.identidad.competenciaId, paqueteId: v2.paqueteId };
+    const deps = { almacen: e.almacen, ahora: () => AHORA };
+    return { e, v1, v2, publicado, unidad, deps };
+  };
+
+  const vp = entorno();
+  await vp.importar(texto(paquete()), { estadoInicial: "PUBLICADO" });
+  const pvp = await previsualizarPaqueteCurricular(texto(correccion()), SUPERADMIN, { validar: validadorFalso(), almacen: vp.almacen });
+  check("S2 · la vista previa de una corrección de unidad PUBLICADA dice «correccion_en_borrador» 1 → 2", pvp.efecto?.tipo === "correccion_en_borrador"
+    && pvp.efecto.versionVigente === 1 && pvp.efecto.versionSiguiente === 2, ver(pvp.efecto));
+
+  const { e, v1, v2, publicado, unidad, deps } = await preparar();
+  const s = e.almacen.instantanea();
+  check("S2 · corregir una unidad PUBLICADA → importado, PENDIENTE de publicar, versión 2", v1.estado === "importado" && v2.estado === "importado" && v2.pendientePublicacion === true && v2.version === 2 && v2.versionAnteriorId === null, ver(v2));
+  check("  …lo que ven los alumnos NO cambia (ejercicios, procedimientos, título)", visible(s) === visible(publicado));
+  check("  …las filas publicadas siguen idénticas, sin historial nuevo", igual(publicado.ejercicios, s.ejercicios.filter((x) => publicado.ejercicios.some((y) => y.id === x.id))) && s.versiones.length === publicado.versiones.length);
+  const pv1 = s.paquetes.find((p) => p.id === v1.paqueteId);
+  const pv2 = s.paquetes.find((p) => p.id === v2.paqueteId);
+  check("  …v1 sigue vigente; v2 IMPORTADA, no vigente, no reemplazada", pv1.vigente && !pv1.reemplazadoEn && pv2.estado === "IMPORTADO" && !pv2.vigente && !pv2.reemplazadoEn);
+  check("  …lo nuevo (ejercicio y procedimientos) nace en BORRADOR", s.ejercicios.filter((x) => x.paqueteId === v2.paqueteId).every((x) => x.estado === "BORRADOR")
+    && s.ejercicios.some((x) => x.paqueteId === v2.paqueteId) && s.procedimientos.filter((x) => x.paqueteId === v2.paqueteId).length === 2
+    && s.procedimientos.filter((x) => x.paqueteId === v2.paqueteId).every((x) => x.estado === "BORRADOR")
+    && s.procedimientos.filter((x) => x.paqueteId === v1.paqueteId).every((x) => x.estado === "PUBLICADO"));
+  const m2 = s.miembros.filter((m) => m.paqueteId === v2.paqueteId);
+  check("  …v2 registra la copia exacta y la versión que tendrá cada ejercicio", m2.length === 2 && m2.some((m) => m.accion === "ACTUALIZADO" && m.versionEjercicio === 2)
+    && m2.some((m) => m.accion === "CREADO" && m.versionEjercicio === 1) && igual(v2.cambiosEjercicios, { creados: 1, reutilizados: 0, actualizados: 1, reactivados: 0, archivados: 1 }), ver(v2.cambiosEjercicios));
+  check("  …auditada como corrección pendiente", s.auditoria.at(-1).accion === "importar_paquete" && s.auditoria.at(-1).datos.publicacion === "pendiente");
+
+  const pv = await previsualizarPaqueteCurricular(texto({ ...correccion(), unidad: { ...correccion().unidad, tema: "Otra corrección" } }), SUPERADMIN, { validar: validadorFalso(), almacen: e.almacen });
+  check("S2 · la vista previa avisa: con una corrección pendiente, la importación queda bloqueada", pv.efecto?.tipo === "bloqueado_correccion_pendiente", ver(pv.efecto));
+  const r3 = await e.importar(texto({ ...correccion(), unidad: { ...correccion().unidad, tema: "Otra corrección" } }));
+  check("S2 · otra corrección con una pendiente → no se apila (correccion_pendiente) y nada cambia", r3.estado === "fallido" && r3.codigo === "correccion_pendiente"
+    && igual(contenido(e.almacen.instantanea()), contenido(s)), ver(r3));
+
+  // Autorización: sólo SUPERADMIN sin colegio, y nombrando la versión pendiente exacta.
+  const antes = JSON.stringify(e.almacen.instantanea());
+  const docente = await publicarCorreccionPendiente(unidad, { usuarioId: "docente-1", rol: "DOCENTE", institucionId: "colegio-1" }, deps);
+  const saColegio = await publicarCorreccionPendiente(unidad, { ...SUPERADMIN, institucionId: "colegio-1" }, deps);
+  const otraVersion = await publicarCorreccionPendiente({ ...unidad, paqueteId: v1.paqueteId }, SUPERADMIN, deps);
+  const descDocente = await descartarCorreccionPendiente(unidad, { usuarioId: "docente-1", rol: "DOCENTE", institucionId: null }, deps);
+  check("S2 · publicar/descartar: DOCENTE o SUPERADMIN con colegio → no_autorizado", docente.codigo === "no_autorizado" && saColegio.codigo === "no_autorizado" && descDocente.codigo === "no_autorizado", ver([docente, saColegio, descDocente]));
+  check("  …una versión que no es la pendiente → sin_correccion_pendiente", otraVersion.estado === "rechazado" && otraVersion.codigo === "sin_correccion_pendiente", ver(otraVersion));
+  check("  …y ninguno de esos intentos cambia nada", JSON.stringify(e.almacen.instantanea()) === antes);
+
+  // Un fallo a mitad de la publicación no deja nada a medias.
+  const f = await preparar({ fallos: { marcarVigente: 2 } });
+  const antesFallo = JSON.stringify(f.e.almacen.instantanea());
+  const rf = await publicarCorreccionPendiente(f.unidad, SUPERADMIN, f.deps);
+  check("S2 · fallo inyectado al publicar → fallido, la versión publicada y la pendiente intactas", rf.estado === "fallido" && JSON.stringify(f.e.almacen.instantanea()) === antesFallo, ver(rf));
+  const rf2 = await publicarCorreccionPendiente(f.unidad, SUPERADMIN, f.deps);
+  check("  …y se puede reintentar", rf2.estado === "publicado", ver(rf2));
+
+  // Si alguien edita la unidad entretanto, no se publica algo distinto de lo validado.
+  const d = await preparar();
+  const fila = d.e.almacen.instantanea().ejercicios.find((x) => x.paqueteId === d.v1.paqueteId && !x.plantilla);
+  d.e.almacen.sembrar("ejercicios", { ...fila, pistas: ["Editada en el panel."], version: fila.version + 1 });
+  const antesDeriva = JSON.stringify(d.e.almacen.instantanea());
+  const rd = await publicarCorreccionPendiente(d.unidad, SUPERADMIN, d.deps);
+  check("S2 · la unidad cambió desde la importación → correccion_desactualizada, nada se publica", rd.estado === "rechazado" && rd.codigo === "correccion_desactualizada"
+    && JSON.stringify(d.e.almacen.instantanea()) === antesDeriva, ver(rd));
+
+  // Publicar.
+  const rp = await publicarCorreccionPendiente(unidad, SUPERADMIN, deps);
+  const p = e.almacen.instantanea();
+  const corregido = p.ejercicios.find((x) => x.paqueteId === v1.paqueteId && !x.plantilla);
+  const plantilla = p.ejercicios.find((x) => x.plantilla);
+  const nuevo = p.ejercicios.find((x) => x.paqueteId === v2.paqueteId);
+  check("S2 · publicar (SUPERADMIN, versión explícita) → publicado", rp.estado === "publicado" && rp.version === 2 && rp.versionAnteriorId === v1.paqueteId
+    && igual(rp.cambiosEjercicios, v2.cambiosEjercicios), ver(rp));
+  check("  …v2 vigente, v1 reemplazada; una sola vigente", p.paquetes.find((x) => x.id === v2.paqueteId).vigente && p.paquetes.find((x) => x.id === v1.paqueteId).reemplazadoEn instanceof Date && p.paquetes.filter((x) => x.vigente).length === 1);
+  check("  …el ejercicio corregido es la MISMA fila: versión 2, pistas nuevas, sigue PUBLICADO, la v1 en el historial",
+    corregido.version === 2 && corregido.pistas[0] === "Pista corregida: mira el signo." && corregido.estado === "PUBLICADO"
+    && p.versiones.some((h) => h.ejercicioId === corregido.id && h.version === 1 && h.pistas[0] === PISTAS[0]));
+  check("  …el nuevo pasa a PUBLICADO; el retirado se ARCHIVA con su estado previo", nuevo.estado === "PUBLICADO" && plantilla.estado === "ARCHIVADO" && plantilla.metadatos.ingestaArchivo.estadoAntesDeArchivar === "PUBLICADO");
+  check("  …procedimientos: los de v1 ARCHIVADOS (antes PUBLICADOS), los de v2 PUBLICADOS",
+    p.procedimientos.filter((x) => x.paqueteId === v1.paqueteId).every((x) => x.estado === "ARCHIVADO" && x.estadoAntesDeArchivar === "PUBLICADO")
+    && p.procedimientos.filter((x) => x.paqueteId === v2.paqueteId).every((x) => x.estado === "PUBLICADO"));
+  check("  …el tema toma el título corregido y sigue PUBLICADO", p.nodos[0].titulo === "Tema sintético corregido" && p.nodos[0].estado === "PUBLICADO");
+  check("  …la pertenencia registrada coincide con las filas publicadas", p.miembros.filter((m) => m.paqueteId === v2.paqueteId).every((m) => p.ejercicios.find((x) => x.id === m.ejercicioId).version === m.versionEjercicio));
+  check("  …auditada (publicar_correccion)", p.auditoria.at(-1).accion === "publicar_correccion" && p.auditoria.at(-1).paqueteId === v2.paqueteId);
+  const otraVez = await publicarCorreccionPendiente(unidad, SUPERADMIN, deps);
+  check("  …publicar dos veces → sin_correccion_pendiente, nada cambia", otraVez.codigo === "sin_correccion_pendiente" && JSON.stringify(e.almacen.instantanea()) === JSON.stringify(p), ver(otraVez));
+
+  // Descartar.
+  const x = await preparar();
+  const rx = await descartarCorreccionPendiente(x.unidad, SUPERADMIN, x.deps);
+  const sx = x.e.almacen.instantanea();
+  check("S2 · descartar → descartado; lo publicado intacto, v1 vigente", rx.estado === "descartado" && visible(sx) === visible(x.publicado)
+    && sx.paquetes.find((q) => q.id === x.v1.paqueteId).vigente, ver(rx));
+  check("  …v2 pasa a RECHAZADO; lo que creó (ejercicio y procedimientos en BORRADOR) se ARCHIVA, no se borra",
+    sx.paquetes.find((q) => q.id === x.v2.paqueteId).estado === "RECHAZADO"
+    && sx.ejercicios.filter((q) => q.paqueteId === x.v2.paqueteId).every((q) => q.estado === "ARCHIVADO")
+    && sx.procedimientos.filter((q) => q.paqueteId === x.v2.paqueteId).every((q) => q.estado === "ARCHIVADO" && q.estadoAntesDeArchivar === "BORRADOR")
+    && sx.auditoria.at(-1).accion === "descartar_correccion");
+  const rr = await x.e.importar(texto(correccion()));
+  check("  …la misma corrección puede volver a importarse (pendiente otra vez, versión 2)", rr.estado === "importado" && rr.pendientePublicacion && rr.version === 2, ver(rr));
+  const rpx = await publicarCorreccionPendiente({ ...x.unidad, paqueteId: rr.paqueteId }, SUPERADMIN, x.deps);
+  check("  …y publicarse (reactiva el ejercicio que había creado el descarte)", rpx.estado === "publicado"
+    && x.e.almacen.instantanea().ejercicios.filter((q) => q.enunciado === "x + 8 = 15").every((q) => q.estado === "PUBLICADO"), ver(rpx));
+
+  // Una unidad en BORRADOR (nadie la ve) se sigue corrigiendo directamente.
+  const b = entorno();
+  await b.importar(texto(paquete()));
+  const rb = await b.importar(texto(correccion()));
+  check("S2 · corregir una unidad en BORRADOR → vigente al momento (sin cambios respecto a T6)", rb.estado === "importado" && rb.pendientePublicacion === false
+    && b.almacen.instantanea().paquetes.find((q) => q.id === rb.paqueteId).vigente, ver(rb));
 }
 
 console.log(`\nImportador T6 (simulado, sin base de datos): ${ok} correctas, ${fallos.length} fallidas`);

@@ -24,7 +24,11 @@ export type PoliticaLote = NonNullable<AjustesValidacion["politicaLote"]>;
 // ── Resultado ───────────────────────────────────────────────────────────────
 
 export type EstadoImportacion =
-  /** Transacción confirmada: hay una versión nueva y es la vigente. */
+  /**
+   * Transacción confirmada: hay una versión nueva. Es la vigente, salvo si
+   * corrige una unidad PUBLICADA (S2): entonces queda pendiente de publicar
+   * (`pendientePublicacion`).
+   */
   | "importado"
   /** El archivo exacto (mismo sha256) ya estaba importado: no se hizo nada. */
   | "duplicado"
@@ -74,6 +78,10 @@ export type CodigoImportacion =
   | "omision_en_correccion"
   | "estado_inconsistente"
   | "conflicto_concurrente"
+  // S2 · correcciones de una unidad PUBLICADA (quedan en borrador)
+  | "correccion_pendiente"
+  | "sin_correccion_pendiente"
+  | "correccion_desactualizada"
   | "error_base_datos";
 
 export interface HallazgoImportacion {
@@ -143,9 +151,36 @@ export interface ResultadoImportacion {
   conteos: ConteosImportacion;
   /** `null` salvo en `importado`. */
   cambiosEjercicios: CambiosEjercicios | null;
+  /**
+   * S2 · `true` si es la corrección de una unidad PUBLICADA: la versión quedó
+   * importada como BORRADOR pendiente (no vigente) y lo que ven los alumnos no
+   * cambió. Entonces `cambiosEjercicios` es lo que hará la publicación.
+   */
+  pendientePublicacion: boolean;
   errores: HallazgoImportacion[];
   advertencias: HallazgoImportacion[];
   /** ¿Tiene sentido reintentar el MISMO archivo más tarde? */
+  reintentable: boolean;
+}
+
+/** S2 · Unidad y versión pendiente sobre la que se actúa (explícita: nada se elige solo). */
+export interface UnidadCorreccion {
+  capituloId: string;
+  competenciaId: string;
+  /** La corrección pendiente que se quiere publicar o descartar. */
+  paqueteId: string;
+}
+
+/** S2 · Resultado de publicar o descartar una corrección pendiente. */
+export interface ResultadoCorreccion {
+  estado: "publicado" | "descartado" | "rechazado" | "fallido";
+  codigo: CodigoImportacion | null;
+  mensaje: string;
+  paqueteId: string | null;
+  version: number | null;
+  /** Al publicar: la versión que deja de ser vigente. */
+  versionAnteriorId: string | null;
+  cambiosEjercicios: CambiosEjercicios | null;
   reintentable: boolean;
 }
 
@@ -156,10 +191,21 @@ export interface ResultadoImportacion {
  *   · `nueva_unidad` / `nueva_version`: crearía la versión `versionSiguiente`.
  *   · `identico`: el mismo archivo ya está importado (la importación no hará nada).
  *   · `bloqueado_clave_derivada`: la unidad existe con clave derivada (D2).
+ *   · S2 · `correccion_en_borrador`: corrige una unidad PUBLICADA; la versión
+ *     quedará pendiente de publicar y los alumnos seguirán viendo la vigente.
+ *   · S2 · `bloqueado_correccion_pendiente`: la unidad ya tiene una corrección
+ *     pendiente; hay que publicarla o descartarla antes.
  *   · `desconocido`: no se pudo leer (p. ej. persistencia no disponible).
  */
 export interface EfectoPrevisualizacion {
-  tipo: "nueva_unidad" | "nueva_version" | "identico" | "bloqueado_clave_derivada" | "desconocido";
+  tipo:
+    | "nueva_unidad"
+    | "nueva_version"
+    | "correccion_en_borrador"
+    | "bloqueado_correccion_pendiente"
+    | "identico"
+    | "bloqueado_clave_derivada"
+    | "desconocido";
   versionVigente: number | null;
   versionSiguiente: number | null;
 }
@@ -363,7 +409,7 @@ export interface DatosMiembro {
 
 export interface DatosAuditoria {
   usuarioId: string;
-  accion: "importar_paquete";
+  accion: "importar_paquete" | "publicar_correccion" | "descartar_correccion";
   paqueteId: string;
   datos: Record<string, unknown>;
 }
@@ -381,6 +427,28 @@ export interface NodoExistente {
 export interface VersionVigente {
   id: string;
   version: number;
+}
+
+/**
+ * S2 · Corrección PENDIENTE de una unidad: versión IMPORTADA que no es la
+ * vigente ni ha sido reemplazada (estado que sólo deja una corrección de una
+ * unidad publicada). A lo sumo una por unidad.
+ */
+export interface CorreccionPendiente {
+  id: string;
+  version: number;
+  sha256: string;
+  /** Título de la unidad en esta versión (se aplica al publicar). */
+  tema: string;
+}
+
+/** S2 · Lo que una versión registró de cada ejercicio (`paquete_curricular_ejercicios`). */
+export interface MiembroPaquete {
+  ejercicioId: string | null;
+  ruta: string;
+  accion: AccionEjercicioPaquete;
+  versionEjercicio: number;
+  contenido: Record<string, unknown>;
 }
 
 /** Restricciones únicas que el importador sabe interpretar. */
@@ -440,6 +508,21 @@ export interface OperacionesTransaccion {
   retirarVigencia(paqueteId: string, cuando: Date): Promise<void>;
   marcarVigente(paqueteId: string): Promise<void>;
   auditar(datos: DatosAuditoria): Promise<void>;
+  /** S2 · La corrección pendiente de la unidad, si la hay. */
+  correccionPendiente(capituloId: string, competenciaId: string): Promise<CorreccionPendiente | null>;
+  /** S2 · Los ejercicios que registró una versión, con su copia exacta. */
+  miembrosDePaquete(paqueteId: string): Promise<MiembroPaquete[]>;
+  /**
+   * S2 · Pasa a `estado` los procedimientos en BORRADOR de esa versión (sólo
+   * filas del catálogo maestro con ese `paqueteId`). Devuelve cuántos.
+   */
+  publicarProcedimientosDePaquete(paqueteId: string, estado: EstadoContenido): Promise<number>;
+  /**
+   * S2 · Descarta una corrección pendiente: la versión pasa de IMPORTADO a
+   * RECHAZADO (sin vigencia ni reemplazo). Su historia (miembros, filas) se
+   * conserva; su número de versión y su sha256 quedan libres.
+   */
+  descartarPaquete(paqueteId: string): Promise<void>;
 }
 
 export interface AlmacenImportacion {

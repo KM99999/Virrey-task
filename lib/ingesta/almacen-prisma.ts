@@ -30,6 +30,7 @@ import {
   type DatosPaquete,
   type DatosProcedimiento,
   type EjercicioExistente,
+  type MiembroPaquete,
   type NodoExistente,
   type OperacionesTransaccion,
   type RestriccionUnica,
@@ -97,8 +98,21 @@ export interface TransaccionPrismaImportacion {
       where: { capituloId: string; competenciaId: string; estado: "IMPORTADO" };
       _max: { version: true };
     }): Promesa<{ _max: { version: number | null } }>;
+    // S2: la corrección pendiente (IMPORTADA, ni vigente ni reemplazada). `findMany`
+    // y no un segundo `findFirst`: Prisma no encaja con firmas sobrecargadas.
+    findMany(args: {
+      where: { capituloId: string; competenciaId: string; estado: "IMPORTADO"; vigente: false; reemplazadoEn: null };
+      select: { id: true; version: true; sha256: true; tema: true };
+      orderBy: { version: "desc" };
+      take: 1;
+    }): Promesa<Array<{ id: string; version: number | null; sha256: string; tema: string | null }>>;
     create(args: { data: CrearPaquete; select: { id: true } }): Promesa<{ id: string }>;
     update(args: { where: { id: string }; data: { vigente: boolean; reemplazadoEn?: Date } }): Promesa<unknown>;
+    // S2: descartar una corrección pendiente (sólo si sigue pendiente).
+    updateMany(args: {
+      where: { id: string; estado: "IMPORTADO"; vigente: false; reemplazadoEn: null };
+      data: { estado: "RECHAZADO" };
+    }): Promesa<{ count: number }>;
   };
   nodoConocimiento: {
     findUnique(args: {
@@ -113,9 +127,11 @@ export interface TransaccionPrismaImportacion {
   };
   procedimiento: {
     create(args: { data: CrearProcedimiento; select: { id: true } }): Promesa<{ id: string }>;
+    // Archivar (con estado previo y fecha) o, S2, publicar los de una corrección.
+    // Una sola firma: Prisma no encaja con firmas sobrecargadas.
     updateMany(args: {
       where: { paqueteId: string; institucionId: null; ambito: "MAESTRO"; estado: EstadoContenido };
-      data: { estado: "ARCHIVADO"; estadoAntesDeArchivar: EstadoContenido; archivadoEn: Date };
+      data: { estado: EstadoContenido; estadoAntesDeArchivar?: EstadoContenido; archivadoEn?: Date };
     }): Promesa<{ count: number }>;
   };
   ejercicio: {
@@ -152,6 +168,11 @@ export interface TransaccionPrismaImportacion {
   };
   paqueteEjercicio: {
     create(args: { data: CrearMiembro; select: { id: true } }): Promesa<{ id: string }>;
+    findMany(args: {
+      where: { paqueteId: string };
+      select: { ejercicioId: true; ruta: true; accion: true; versionEjercicio: true; contenido: true };
+      orderBy: { ruta: "asc" };
+    }): Promesa<Array<{ ejercicioId: string | null; ruta: string; accion: MiembroPaquete["accion"]; versionEjercicio: number; contenido: unknown }>>;
   };
   logAuditoria: {
     create(args: { data: { usuarioId: string; accion: string; entidad: string; entidadId: string; datosNuevos: Json } }): Promesa<unknown>;
@@ -396,6 +417,42 @@ function operaciones(tx: TransaccionPrismaImportacion): OperacionesTransaccion {
           data: { usuarioId: d.usuarioId, accion: d.accion, entidad: "PaqueteCurricular", entidadId: d.paqueteId, datosNuevos: d.datos as Json },
         }),
       );
+    },
+    async correccionPendiente(capituloId, competenciaId) {
+      const [p] = await traducido(() =>
+        tx.paqueteCurricular.findMany({
+          where: { capituloId, competenciaId, estado: "IMPORTADO", vigente: false, reemplazadoEn: null },
+          select: { id: true, version: true, sha256: true, tema: true },
+          orderBy: { version: "desc" },
+          take: 1,
+        }),
+      );
+      return p ? { id: p.id, version: p.version ?? 0, sha256: p.sha256, tema: p.tema ?? "" } : null;
+    },
+    async miembrosDePaquete(paqueteId): Promise<MiembroPaquete[]> {
+      const filas = await traducido(() =>
+        tx.paqueteEjercicio.findMany({
+          where: { paqueteId },
+          select: { ejercicioId: true, ruta: true, accion: true, versionEjercicio: true, contenido: true },
+          orderBy: { ruta: "asc" },
+        }),
+      );
+      return filas.map((f) => ({ ...f, contenido: (f.contenido ?? {}) as Record<string, unknown> }));
+    },
+    async publicarProcedimientosDePaquete(paqueteId, estado) {
+      const r = await traducido(() =>
+        tx.procedimiento.updateMany({ where: { paqueteId, ...MAESTRO, estado: "BORRADOR" }, data: { estado } }),
+      );
+      return r.count;
+    },
+    async descartarPaquete(paqueteId) {
+      const r = await traducido(() =>
+        tx.paqueteCurricular.updateMany({
+          where: { id: paqueteId, estado: "IMPORTADO", vigente: false, reemplazadoEn: null },
+          data: { estado: "RECHAZADO" },
+        }),
+      );
+      if (r.count !== 1) throw new ErrorAlmacen("otro", null, "la corrección ya no está pendiente");
     },
   };
 }

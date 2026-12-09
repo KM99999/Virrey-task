@@ -167,6 +167,8 @@ function respuestaImportacion(r: ResultadoImportacion) {
     motor: r.motor,
     conteos: r.conteos,
     cambiosEjercicios: r.cambiosEjercicios,
+    // S2: corrección de una unidad publicada → importada en borrador, pendiente de publicar.
+    pendientePublicacion: r.pendientePublicacion,
     errores: r.estado === "fallido" ? [] : hallazgos(r.errores),
     advertencias: hallazgos(r.advertencias),
     reintentable: r.reintentable,
@@ -338,6 +340,13 @@ export async function manejarImportacion(req: Request, deps: DependenciasRutaIng
     origenCapitulo: r.identidad?.origen ?? null,
     version: r.version,
   });
-  const status = r.estado === "importado" ? 201 : r.estado === "duplicado" ? 200 : r.estado === "rechazado" ? 422 : r.reintentable ? 503 : 500;
+  // S2: una corrección pendiente impide importar otra: es un conflicto (409), no un fallo del servidor.
+  const status =
+    r.estado === "importado" ? 201
+    : r.estado === "duplicado" ? 200
+    : r.estado === "rechazado" ? 422
+    : r.codigo === "correccion_pendiente" ? 409
+    : r.reintentable ? 503
+    : 500;
   return json({ importacion: respuestaImportacion(r) }, status);
 }

@@ -33,7 +33,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { crearAlmacenPrisma, restriccionDeP2002 } from "../lib/ingesta/almacen-prisma.ts";
-import { importarPaqueteCurricular } from "../lib/ingesta/importador.ts";
+import { descartarCorreccionPendiente, importarPaqueteCurricular, publicarCorreccionPendiente } from "../lib/ingesta/importador.ts";
 import { leerConfiguracion } from "../lib/ingesta/configuracion.ts";
 import { crearValidadorCurricular } from "../lib/ingesta/puente.ts";
 
@@ -97,6 +97,8 @@ const CATALOGO = {
   capitulos: [
     { id: "SINT-CAP-07", competencia_ids: ["COMP_SINT_ALG", "COMP_SINT_NUM"], grado: "1.º Grado", rama: "Álgebra" },
     { id: "SINT-CAP-08", competencia_ids: ["COMP_SINT_ALG"], grado: "1.º Grado", rama: "Álgebra" },
+    // S2: unidad propia para la corrección de una unidad publicada.
+    { id: "SINT-CAP-09", competencia_ids: ["COMP_SINT_ALG"], grado: "1.º Grado", rama: "Álgebra" },
   ],
 };
 const PISTAS = ["Observa qué operación acompaña a la incógnita.", "Aplica la operación inversa en ambos lados.", "Comprueba el resultado en la ecuación original."];
@@ -425,6 +427,68 @@ try {
   check("una nueva versión del maestro no toca las filas de un colegio", r5.estado === "importado" && r5.version === 3 && clonDespues.estado === "PUBLICADO" && clonDespues.paqueteId === null, ver(r5));
   const clonIgual = await prisma.ejercicio.create({ data: { nivel: "BASICO", enunciado: "x + 5 = 12", respuestaCorrecta: "7", motor: "ECUACIONES_LINEALES", ambito: "MAESTRO", institucionId: "colegio-1" } }).then(() => null, (e) => e.code);
   check("HALLAZGO previo (no cambia): una copia de colegio con el MISMO enunciado y ambito MAESTRO choca con ejercicios_maestro_unico (P2002)", clonIgual === "P2002", String(clonIgual));
+
+  // S2 · Corrección de una unidad PUBLICADA con Prisma REAL (otra unidad: SINT-CAP-09)
+  {
+    const almacen = crearAlmacenPrisma(prisma);
+    const importarCon = (p, opciones = {}, alm = almacen) =>
+      importarPaqueteCurricular(texto(p), SUPERADMIN, { validar: validadorFalso(), almacen: alm, ahora: () => new Date() }, opciones);
+    const clave = "cneb:SINT-CAP-09:COMP_SINT_ALG";
+    const visible = async () => {
+      const nodo = await prisma.nodoConocimiento.findUnique({ where: { clave }, select: { id: true, titulo: true, estado: true } });
+      const ej = await prisma.ejercicio.findMany({ where: { nodoId: nodo.id, estado: "PUBLICADO" }, select: { id: true, enunciado: true, respuestaCorrecta: true, pistas: true, version: true }, orderBy: { id: "asc" } });
+      const pr = await prisma.procedimiento.findMany({ where: { nodoId: nodo.id, estado: "PUBLICADO" }, select: { id: true, titulo: true }, orderBy: { id: "asc" } });
+      return JSON.stringify({ nodo, ej, pr });
+    };
+    const base = { capitulo: "SINT-CAP-09", tema: "Unidad publicada S2", ej: ["x + 11 = 20", "9"], plantilla: ["{a} + x = {b}", "{b} - {a}"] };
+    const u1 = await importarCon(paquete(base), { estadoInicial: "PUBLICADO" });
+    check("S2 · unidad publicada (v1) importada en PostgreSQL", u1.estado === "importado" && u1.pendientePublicacion === false, ver(u1));
+    const publicado = await visible();
+    const historial0 = await prisma.ejercicioVersion.count();
+
+    const corr = paquete({ ...base, tema: "Unidad publicada S2 corregida", ej: ["x + 12 = 21", "9"] });
+    corr.ejercicios[1].pistas = ["Pista S2 corregida uno.", "Pista dos.", "Pista tres."];
+    const u2 = await importarCon(corr);
+    const fila2 = await prisma.paqueteCurricular.findUnique({ where: { id: u2.paqueteId ?? "" } });
+    check("S2 · corrección → pendiente: IMPORTADA, no vigente, no reemplazada (CHECK reales satisfechos)", u2.estado === "importado" && u2.pendientePublicacion === true
+      && fila2?.estado === "IMPORTADO" && fila2.vigente === false && fila2.reemplazadoEn === null, ver(u2));
+    check("  …lo que ven los alumnos no cambia y no hay historial nuevo", (await visible()) === publicado && (await prisma.ejercicioVersion.count()) === historial0);
+    check("  …lo nuevo está en BORRADOR", (await prisma.ejercicio.findMany({ where: { paqueteId: u2.paqueteId } })).every((e) => e.estado === "BORRADOR")
+      && (await prisma.procedimiento.findMany({ where: { paqueteId: u2.paqueteId } })).every((p) => p.estado === "BORRADOR"));
+
+    const unidad = { capituloId: "SINT-CAP-09", competenciaId: "COMP_SINT_ALG", paqueteId: u2.paqueteId };
+    const conFallo = { ...almacen, transaccion: (fn) => almacen.transaccion((ops) => fn({ ...ops, marcarVigente: async () => { throw new Error("fallo inyectado al publicar"); } })) };
+    const pf = await publicarCorreccionPendiente(unidad, SUPERADMIN, { almacen: conFallo });
+    check("S2 · fallo al final de la publicación → fallido y ROLLBACK real: nada visible cambia, sigue pendiente", pf.estado === "fallido" && (await visible()) === publicado
+      && (await prisma.paqueteCurricular.findUnique({ where: { id: u2.paqueteId } })).vigente === false && (await prisma.ejercicioVersion.count()) === historial0, ver(pf));
+    const pn = await publicarCorreccionPendiente(unidad, { usuarioId: "usuario-superadmin-1", rol: "DOCENTE", institucionId: null }, { almacen });
+    check("  …publicar sin ser SUPERADMIN → no_autorizado, nada cambia", pn.codigo === "no_autorizado" && (await visible()) === publicado);
+
+    const pp = await publicarCorreccionPendiente(unidad, SUPERADMIN, { almacen });
+    const tras = JSON.parse(await visible());
+    check("S2 · publicar → v2 vigente, v1 reemplazada, una sola vigente", pp.estado === "publicado" && pp.versionAnteriorId === u1.paqueteId
+      && (await prisma.paqueteCurricular.findUnique({ where: { id: u2.paqueteId } })).vigente
+      && (await prisma.paqueteCurricular.findUnique({ where: { id: u1.paqueteId } })).reemplazadoEn instanceof Date
+      && (await prisma.paqueteCurricular.count({ where: { capituloId: "SINT-CAP-09", vigente: true } })) === 1, ver(pp));
+    check("  …título corregido; el nuevo ejercicio PUBLICADO; el retirado archivado; la plantilla corregida en versión 2 con su historial",
+      tras.nodo.titulo === "Unidad publicada S2 corregida" && tras.ej.some((e) => e.enunciado === "x + 12 = 21") && !tras.ej.some((e) => e.enunciado === "x + 11 = 20")
+      && tras.ej.some((e) => e.version === 2 && e.pistas[0] === "Pista S2 corregida uno.") && (await prisma.ejercicioVersion.count()) === historial0 + 1, JSON.stringify(tras).slice(0, 300));
+    check("  …procedimientos: los de v2 PUBLICADOS, los de v1 ARCHIVADOS",
+      (await prisma.procedimiento.findMany({ where: { paqueteId: u2.paqueteId } })).every((p) => p.estado === "PUBLICADO")
+      && (await prisma.procedimiento.findMany({ where: { paqueteId: u1.paqueteId } })).every((p) => p.estado === "ARCHIVADO" && p.estadoAntesDeArchivar === "PUBLICADO"));
+    check("  …auditado en el registro real", (await prisma.logAuditoria.count({ where: { accion: "publicar_correccion", entidadId: u2.paqueteId } })) === 1);
+
+    // Descartar con las restricciones reales: RECHAZADO libera el sha256 y el número de versión.
+    const corr3 = paquete({ ...base, tema: "Unidad publicada S2 tercera", ej: ["x + 12 = 21", "9"] });
+    const u3 = await importarCon(corr3);
+    const antes3 = await visible();
+    const dx = await descartarCorreccionPendiente({ ...unidad, paqueteId: u3.paqueteId }, SUPERADMIN, { almacen });
+    check("S2 · descartar → RECHAZADO, lo publicado intacto", u3.pendientePublicacion && dx.estado === "descartado" && (await visible()) === antes3
+      && (await prisma.paqueteCurricular.findUnique({ where: { id: u3.paqueteId } })).estado === "RECHAZADO", ver(dx));
+    const u3b = await importarCon(corr3);
+    check("  …los mismos bytes vuelven a importarse como pendiente (versión 3 otra vez)", u3b.estado === "importado" && u3b.pendientePublicacion && u3b.version === 3, ver(u3b));
+    await descartarCorreccionPendiente({ ...unidad, paqueteId: u3b.paqueteId }, SUPERADMIN, { almacen });
+  }
 
   // Identidad derivada (D2) en PostgreSQL
   const der = paquete({ capitulo: null, competencia: 1, motorId: null, tema: "Tema derivado de prueba" });
