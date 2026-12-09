@@ -9,6 +9,7 @@ import {
   fallo,
   leerCuerpo,
   noEncontrado,
+  puedeEscribirEnInstitucion,
   puedeLeerDeInstitucion,
 } from "@/lib/docente/api";
 import { puedeEscribirEjercicio, puedeLeerEjercicio } from "@/lib/docente/bancos";
@@ -79,7 +80,16 @@ export async function PATCH(req: Request, { params }: Contexto) {
         where: { id: datos.nodoId },
         select: { motor: true, institucionId: true },
       });
-      if (!tema || !puedeLeerDeInstitucion(quien, tema.institucionId)) return noEncontrado("El tema");
+      // Mover al tema destino: en el banco PRIVADO basta con poder leerlo; en
+      // el catálogo, con poder ESCRIBIR en él (la misma regla que al crear y
+      // que en los ejercicios). Si no, un docente movería el catálogo de su
+      // colegio a un tema del catálogo base, que sólo escribe SUPERADMIN.
+      const temaPermitido =
+        tema &&
+        (actual.ambito === "DOCENTE"
+          ? puedeLeerDeInstitucion(quien, tema.institucionId)
+          : puedeEscribirEnInstitucion(quien, tema.institucionId));
+      if (!tema || !temaPermitido) return noEncontrado("El tema");
       motor = tema.motor;
       institucionId = tema.institucionId;
     }

@@ -10,6 +10,7 @@ import {
   puedeEscribirEnInstitucion,
   puedeLeerDeInstitucion,
 } from "@/lib/docente/api";
+import { dondeEjerciciosVisibles } from "@/lib/docente/bancos";
 import { puedeSerPadre, temaActualizacionSchema, type Estado, type Motor } from "@/lib/docente/curriculo";
 import { SELECCION_TEMA, normalizarEtiquetas, reglasParaGuardar } from "@/lib/docente/temas";
 import { normalizarLatex } from "@/lib/matematicas";
@@ -36,7 +37,12 @@ export async function GET(_req: Request, { params }: Contexto) {
       select: {
         ...SELECCION_TEMA,
         reglas: { orderBy: { orden: "asc" } },
+        // Sólo los ejercicios que quien pregunta puede ver: el catálogo que le
+        // alcanza y SU banco privado. Los ejercicios privados de otro docente
+        // cuelgan del mismo tema, pero no son suyos (ni su enunciado ni su
+        // respuesta). Misma regla que el listado de ejercicios.
         ejercicios: {
+          where: dondeEjerciciosVisibles(permiso.quien),
           orderBy: { creadoEn: "desc" },
           select: {
             id: true,

@@ -3,7 +3,14 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
-import { exigirDocente, fallo, leerCuerpo, noEncontrado, puedeLeerDeInstitucion } from "@/lib/docente/api";
+import {
+  exigirDocente,
+  fallo,
+  leerCuerpo,
+  noEncontrado,
+  puedeEscribirEnInstitucion,
+  puedeLeerDeInstitucion,
+} from "@/lib/docente/api";
 import { puedeEscribirEjercicio } from "@/lib/docente/bancos";
 import { fichaSchema, leerFicha } from "@/lib/docente/fichas-metodo";
 import {
@@ -86,7 +93,16 @@ export async function PATCH(req: Request, { params }: Contexto) {
             where: { id: datos.nodoId },
             select: { motor: true, institucionId: true },
           });
-          if (!tema || !puedeLeerDeInstitucion(quien, tema.institucionId)) throw new Rechazo(404, { error: "El tema no existe o ya se ha eliminado." });
+          // Mover al tema destino: en el banco PRIVADO basta con poder leerlo; en
+          // el catálogo, con poder ESCRIBIR en él (la misma regla que al crear y
+          // que en los ejercicios). Si no, un docente movería el catálogo de su
+          // colegio a un tema del catálogo base, que sólo escribe SUPERADMIN.
+          const temaPermitido =
+            tema &&
+            (actual.ambito === "DOCENTE"
+              ? puedeLeerDeInstitucion(quien, tema.institucionId)
+              : puedeEscribirEnInstitucion(quien, tema.institucionId));
+          if (!tema || !temaPermitido) throw new Rechazo(404, { error: "El tema no existe o ya se ha eliminado." });
           motor = tema.motor;
           institucionId = tema.institucionId;
         }
