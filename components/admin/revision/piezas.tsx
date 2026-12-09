@@ -76,6 +76,14 @@ export function ListaHallazgos({ hallazgos, vacio }: { hallazgos: readonly Halla
             {h.componente} · {h.codigo} · {h.ruta}
           </span>
           <span>{h.mensaje}</span>
+          {h.esperado !== undefined || h.encontrado !== undefined ? (
+            <span className="basis-full pl-1 text-xs text-muted-foreground">
+              {h.esperado !== undefined ? <>Esperado: <span className="font-mono">{h.esperado}</span></> : null}
+              {h.esperado !== undefined && h.encontrado !== undefined ? " · " : null}
+              {h.encontrado !== undefined ? <>Encontrado: <span className="font-mono">{h.encontrado}</span></> : null}
+            </span>
+          ) : null}
+          {h.decision ? <span className="basis-full pl-1 text-xs text-muted-foreground">Depende de una decisión pendiente del cliente ({h.decision.replace("PENDING_CLIENT_DECISION:", "")}).</span> : null}
         </li>
       ))}
     </ul>

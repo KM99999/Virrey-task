@@ -181,6 +181,13 @@ export interface Hallazgo {
   codigo: string;
   ruta: string;
   mensaje: string;
+  /** `contrato` | `curricular` | `contenido` | `calidad` (lo da el validador). */
+  categoria?: string;
+  /** Lo que se esperaba / lo que se encontró, ya acotados por el validador. */
+  esperado?: string;
+  encontrado?: string;
+  /** `PENDING_CLIENT_DECISION:Dn` si depende de una decisión pendiente del cliente. */
+  decision?: string;
 }
 
 export function hallazgos(r: ResultadoValidacion | null): Hallazgo[] {
@@ -192,6 +199,10 @@ export function hallazgos(r: ResultadoValidacion | null): Hallazgo[] {
     codigo: h.codigo,
     ruta: h.ruta,
     mensaje: h.mensaje,
+    ...(h.categoria ? { categoria: h.categoria } : {}),
+    ...(typeof h.esperado === "string" ? { esperado: h.esperado } : {}),
+    ...(typeof h.encontrado === "string" ? { encontrado: h.encontrado } : {}),
+    ...(typeof h.decision === "string" ? { decision: h.decision } : {}),
   }));
 }
 
@@ -257,6 +268,7 @@ export function hallazgosEjercicio(hs: readonly Hallazgo[], ejercicio: Json, rut
       componente: agregado.componente,
       codigo: agregado.codigo,
       ruta: `${ruta}.${c}`,
+      ...(agregado.decision ? { decision: agregado.decision } : {}),
       mensaje: `falta ${NOMBRE_CAMPO_VOZ[c]}. Desglose del aviso del capítulo en ${AVISO_VOZ_AGREGADO.ruta} (hoy opcional; decisión D1 pendiente).`,
     }));
   return [...propios, ...desglose];

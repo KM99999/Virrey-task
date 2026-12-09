@@ -60,6 +60,32 @@ rotulada «derivada, no oficial». No se inventan ids del MINEDU.
 deja el resultado anterior sin efecto. No se guarda, no se importa, no se
 publica y el contenido no se registra.
 
+**Pestaña «Correcciones»** (`lib/revision/correcciones.ts`, pura). Convierte el
+informe en una lista accionable:
+
+- Cada hallazgo con su ubicación legible («Ejercicio 2 · pizarra
+  (formula_katex)»), una explicación en lenguaje llano, el esperado/encontrado
+  que da el validador, la decisión pendiente Dn con su pregunta y un botón
+  «Ver» que abre el elemento.
+- Tres grupos: **corregir** (errores), **revisar** (avisos sin decisión) y
+  **pendiente de decisión** (avisos con `PENDING_CLIENT_DECISION`). Un error
+  es siempre «corregir».
+- El aviso agregado `voz_ejercicio_ausente` lista los ejercicios afectados,
+  con el mismo criterio que el validador.
+- **Estado del paquete**: validado ≠ importable (política de lote vigente,
+  sólo informa) ≠ importado ≠ publicado (siempre «no» aquí), más la huella
+  SHA-256 del archivo validado (reproducibilidad).
+- **Descargar lista de correcciones (.md)**: informe con huella, resultado y
+  grupos. No copia el paquete. Se genera en el navegador y no se guarda en
+  ningún sitio.
+- **Simular reglas estrictas** (sólo paquete subido):
+  `POST …/validar-paquete?modo=estricta` usa la política `estricta` ya
+  definida en el puente, con las decisiones pendientes como obligatorias. Sólo
+  se admiten `predeterminada` (por defecto) y `estricta`; otro valor da 400.
+  El catálogo, los ajustes y el intérprete siguen sin poder elegirse. La
+  simulación se rotula «no es la política vigente» y no altera el resultado
+  vigente.
+
 **Edición**: sólo en demostración, y sólo en el navegador (`localStorage`).
 Guardar no llama al servidor ni publica. No hay ninguna ruta nueva que
 escriba en la base, y no se usa ninguna ruta `/api/docente/*`.

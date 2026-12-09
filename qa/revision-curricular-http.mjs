@@ -80,8 +80,8 @@ check("un id que no es de demostración → 404", (await validar(sa, { capituloI
 check("las respuestas no exponen rutas del sistema", !RUTA_SISTEMA.test(JSON.stringify([vj, e])));
 
 console.log("\n · POST /api/admin/revision/validar-paquete (paquete subido)");
-const subir = (cookie, cuerpo, cab = {}) =>
-  fetch(`${BASE}/api/admin/revision/validar-paquete`, {
+const subir = (cookie, cuerpo, cab = {}, q = "") =>
+  fetch(`${BASE}/api/admin/revision/validar-paquete${q}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}), ...cab },
     body: typeof cuerpo === "string" ? cuerpo : JSON.stringify(cuerpo),
@@ -111,6 +111,10 @@ if (sj.resultado?.estado === "fallo_ejecucion") {
   check("…un paquete con errores no supera la validación", m.resultado?.estado === "validado" && m.resultado.ok === false && m.resultado.errores.length >= 4);
 }
 check("las respuestas del paquete subido no exponen rutas del sistema", !RUTA_SISTEMA.test(JSON.stringify(sj)));
+check("?modo=estricta: anónimo → 401, DOCENTE → 403, DIRECTOR → 403", (await subir(null, texto, {}, "?modo=estricta")).status === 401 && (await subir(docente, texto, {}, "?modo=estricta")).status === 403 && (await subir(director, texto, {}, "?modo=estricta")).status === 403);
+check("?modo desconocido → 400", (await subir(sa, texto, {}, "?modo=laxa")).status === 400);
+const est = await (await subir(sa, texto, {}, "?modo=estricta")).json();
+check("?modo=estricta (SUPERADMIN) → la respuesta declara el modo y nunca da por validado un fallo", est.modo === "estricta" && (est.resultado?.estado !== "fallo_ejecucion" || est.resultado.ok === false));
 
 console.log(`\nRevisión curricular (HTTP): ${ok} correctas, ${fallos.length} fallidas`);
 process.exit(fallos.length ? 1 : 0);

@@ -24,6 +24,10 @@
 //       ($.ejercicios) se desglosa en cada ejercicio afectado con el mismo
 //       criterio que el validador; «falta» ≠ «inválido»; el aviso del
 //       capítulo y los recuentos no cambian (modelo puro y validador real).
+//   C · lista de correcciones: detalle del validador conservado (esperado,
+//       encontrado, decisión), ubicaciones legibles, grupos, estado del ciclo
+//       (validado ≠ importable ≠ importado ≠ publicado), informe Markdown,
+//       `?modo=estricta` (sólo los dos modos del puente) y reproducibilidad.
 //   B · capítulos de la base de datos (PGlite, si hay INGESTA_PGLITE_DIR):
 //       sólo catálogo base importado; nunca el banco privado ni el catálogo
 //       de un colegio que cuelguen del mismo tema; sólo lectura.
@@ -73,6 +77,7 @@ async function prepararBase() {
 const base = await prepararBase();
 
 const modelo = await imp("lib/revision/modelo.ts");
+const correccionesMod = await imp("lib/revision/correcciones.ts");
 const { PAQUETES_DEMOSTRACION } = await imp("lib/revision/demostracion.ts");
 const { manejarValidacionRevision, manejarValidacionPaquete } = await imp("lib/revision/validar.ts");
 const fuentes = await imp("lib/revision/fuentes.ts");
@@ -446,6 +451,98 @@ console.log("\n · E. Pizarra y voz por ejercicio (desglose del aviso agregado)"
     const conDesglose = p.ejercicios.filter((ej, i) => modelo.hallazgosEjercicio(hs, ej, `$.ejercicios[${i}]`).some((h) => h.codigo === "voz_ejercicio_ausente")).length;
     check("real: nº de ejercicios con desglose = N del aviso agregado", n === 1 && conDesglose === n, `N=${n}, desglose=${conDesglose}`);
     check("real: el resumen del capítulo no cambia (advertencias = las del validador)", r.resumen.advertencias === r.advertencias.length && hs.length === r.errores.length + r.advertencias.length);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · C. Lista de correcciones");
+{
+  const { listaCorrecciones, ubicacion, estadoCiclo, informeMarkdown, porDecision, DECISIONES } = correccionesMod;
+  const informe = {
+    estado: "validado", ok: false, importable: false, versionContrato: "2.2", politicaLote: "revertir", sha256: "ab".repeat(32),
+    identificacion: {}, catalogoConCapitulos: false, itemsInvalidos: [],
+    resumen: { errores: 1, advertencias: 3, metodos: 1, procedimientos: 1, ejercicios: 2, plantillas: 0, verificacionesMatematicas: 1, combinacionesVerificadas: 0 },
+    errores: [{ severidad: "error", componente: "T1", categoria: "contenido", codigo: "respuesta_incorrecta", ruta: "$.ejercicios[1].respuesta_correcta", mensaje: "no coincide", esperado: "7", encontrado: "8" }],
+    advertencias: [
+      { severidad: "advertencia", componente: "T3", categoria: "curricular", codigo: "desempeno_no_coincide_catalogo", ruta: "$.unidad.desempeno_minedu", mensaje: "m1", decision: "PENDING_CLIENT_DECISION:D3" },
+      { severidad: "advertencia", componente: "T3", categoria: "calidad", codigo: "voz_ejercicio_ausente", ruta: "$.ejercicios", mensaje: "1 ejercicio(s) sin …", decision: "PENDING_CLIENT_DECISION:D1" },
+      { severidad: "advertencia", componente: "T3", categoria: "contrato", codigo: "campo_desconocido", ruta: "$.metodos[0].extra", mensaje: "m3" },
+    ],
+    ejecucion: { duracionMs: 1, bytesEntrada: 1, modo: "predeterminada", versionInforme: 1 },
+  };
+  const hs = modelo.hallazgos(informe);
+  check("el detalle del validador se conserva (esperado, encontrado, categoría, decisión)", hs[0].esperado === "7" && hs[0].encontrado === "8" && hs[0].categoria === "contenido" && hs[1].decision === "PENDING_CLIENT_DECISION:D3");
+  check("…sin añadir nada a lo que no lo trae", !("esperado" in hs[3]) && !("decision" in hs[3]));
+
+  const u = (r) => ubicacion(r);
+  check("ubicación: ejercicio y campo, con número humano y destino al ejercicio", u("$.ejercicios[1].formula_katex").texto === "Ejercicio 2 · pizarra (formula_katex)" && u("$.ejercicios[1].formula_katex").destino.ejercicio === 1 && u("$.ejercicios[1].formula_katex").destino.pestana === "ejercicios");
+  check("ubicación: pistas numeradas", u("$.ejercicios[0].pistas[2]").texto === "Ejercicio 1 · pistas 3");
+  check("ubicación: paso de procedimiento → pestaña Métodos", u("$.procedimientos[0].pasos[1].locucion_avatar").texto === "Procedimiento 1 · paso 2 · locución (locucion_avatar)" && u("$.procedimientos[0].pasos[1].locucion_avatar").destino.pestana === "metodos");
+  check("ubicación: unidad y lista entera", u("$.unidad.desempeno_minedu").texto === "Unidad · desempeño (desempeno_minedu)" && u("$.ejercicios").texto === "Ejercicios (todo el capítulo)" && u("$").texto === "Todo el paquete");
+
+  const paq = { ejercicios: [{ enunciado_katex: "ENUNCIADO-PRIVADO-71", respuesta_correcta: "1" }, { enunciado_katex: "ENUNCIADO-PRIVADO-72", respuesta_correcta: "2", formula_katex: "PIZARRA-PRIVADA-72", locucion_avatar: "LOCUCION-PRIVADA-72" }] };
+  const cs = listaCorrecciones(hs, paq);
+  check("grupos en orden: corregir → revisar → decisión", cs.map((c) => c.grupo).join() === "corregir,revisar,decision,decision", cs.map((c) => c.grupo).join());
+  check("un error es «corregir» con explicación llana y esperado/encontrado", cs[0].codigo === "respuesta_incorrecta" && /SymPy/.test(cs[0].explicacion) && cs[0].esperado === "7" && cs[0].encontrado === "8");
+  check("un aviso con decisión lleva su Dn (D3, D1)", cs.filter((c) => c.grupo === "decision").map((c) => c.decision).join() === "D3,D1");
+  const voz = cs.find((c) => c.codigo === "voz_ejercicio_ausente");
+  check("el aviso agregado de voz dice a qué ejercicios afecta (mismo criterio que el validador)", voz.afectados?.length === 1 && /^Ejercicio 1: falta pizarra .* y locución/.test(voz.afectados[0]), JSON.stringify(voz.afectados));
+  const sinExp = listaCorrecciones([{ severidad: "advertencia", componente: "T3", codigo: "orden_no_consecutivo", ruta: "$.metodos", mensaje: "MENSAJE-DEL-VALIDADOR" }], {})[0];
+  check("un código sin explicación propia muestra el mensaje del validador (no se inventa)", sinExp.explicacion === null && sinExp.mensaje === "MENSAJE-DEL-VALIDADOR");
+  check("un error con decisión (modo estricto) sigue siendo «corregir»", listaCorrecciones([{ severidad: "error", componente: "T3", codigo: "conteo_insuficiente", ruta: "$.ejercicios", mensaje: "m", decision: "PENDING_CLIENT_DECISION:D5" }], {})[0].grupo === "corregir");
+  check("recuento por decisión", JSON.stringify(porDecision(cs)) === JSON.stringify([{ decision: "D1", cuantos: 1 }, { decision: "D3", cuantos: 1 }]));
+  check("cada decisión citada tiene su pregunta", ["D1", "D3", "D5", "D7"].every((d) => typeof DECISIONES[d] === "string"));
+
+  const e = estadoCiclo(informe);
+  check("estado: validado ≠ importable ≠ importado ≠ publicado", e.validado === false && e.importable === false && e.importado === false && e.publicado === false && e.sha256 === informe.sha256);
+  const eOk = estadoCiclo({ ...informe, ok: true, importable: true });
+  check("…superado e importable, pero NUNCA importado ni publicado desde esta pantalla", eOk.validado && eOk.importable && !eOk.importado && !eOk.publicado);
+  const eFallo = estadoCiclo({ estado: "fallo_ejecucion", ok: false, fallo: {}, ejecucion: {} });
+  check("…un fallo de ejecución no es «validado» ni «importable»", eFallo.validado === false && eFallo.importable === null && eFallo.sha256 === null);
+
+  const md = informeMarkdown({ titulo: "Cap", archivo: "p.json", cuando: "hoy", r: informe, correcciones: cs });
+  check("informe Markdown: huella, resultado, importable/importado/publicado y los tres grupos", md.includes(informe.sha256) && /no superada — 1 error\(es\), 3 aviso\(s\)/.test(md) && /Importado: no · Publicado: no/.test(md) && /## Debe corregirse \(errores\) \(1\)/.test(md) && /## Pendiente de una decisión del cliente \(2\)/.test(md));
+  check("…con la ubicación, la decisión y su pregunta", md.includes("**Ejercicio 2 · respuesta (respuesta_correcta)**") && md.includes(`Decisión D3: ${DECISIONES.D3}`));
+  check("…sin copiar el contenido del paquete (sólo lo que el validador acota)", !/PRIVAD[OA]-7\d/.test(md));
+}
+
+console.log("\n · C2. ?modo=estricta en validar-paquete");
+{
+  const llamadas = [];
+  const deps = { usuario: SA, validar: async (s) => (llamadas.push(s), { estado: "validado", ok: true, errores: [], advertencias: [], resumen: {}, identificacion: {}, catalogoConCapitulos: false }) };
+  const pedir = (q, d = deps) => manejarValidacionPaquete(new Request(`http://local.invalid/api/admin/revision/validar-paquete${q}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(correcto) }), d);
+  const a = await pedir("");
+  check("sin ?modo → predeterminada (como antes) y la respuesta lo dice", llamadas.at(-1).modo === "predeterminada" && (await a.json()).modo === "predeterminada");
+  const b = await pedir("?modo=estricta");
+  check("?modo=estricta → el validador recibe «estricta» y nada más", llamadas.at(-1).modo === "estricta" && Object.keys(llamadas.at(-1)).sort().join() === "modo,paquete" && (await b.json()).modo === "estricta");
+  const antes = llamadas.length;
+  const c = await pedir("?modo=laxa");
+  const d = await pedir("?modo=estricta&modo=predeterminada");
+  check("un modo desconocido o repetido → 400 «modo_no_admitido», sin validar", c.status === 400 && (await c.json()).codigo === "modo_no_admitido" && d.status === 400 && llamadas.length === antes);
+  check("…y el modo no salta la puerta: DOCENTE con ?modo=estricta → 403", (await pedir("?modo=estricta", { ...deps, usuario: { usuarioId: "d", rol: "DOCENTE" } })).status === 403 && llamadas.length === antes);
+  check("…ni elige catálogo: ?catalogo= se ignora (sólo modo y paquete llegan)", (await pedir("?modo=estricta&catalogo=/etc/passwd")).status === 200 && Object.keys(llamadas.at(-1)).sort().join() === "modo,paquete");
+}
+
+console.log("\n · C3. Validador REAL: reproducibilidad y simulación estricta");
+{
+  const { leerConfiguracion } = await imp("lib/ingesta/configuracion.ts");
+  const { crearValidadorCurricular } = await imp("lib/ingesta/puente.ts");
+  const conf = leerConfiguracion({ INGESTA_CATALOGO_CNEB: "ingesta/demo-catalogo-sintetico.json" }, RAIZ);
+  if (!conf.ok || !existsSync(conf.configuracion.python)) {
+    omitidas.push("C3 (no hay intérprete de Python en este equipo)");
+    console.log("  · OMITIDA: no hay intérprete de Python (.venv).");
+  } else {
+    const validar = crearValidadorCurricular(conf);
+    const texto = JSON.stringify(correcto, null, 2);
+    const sub = async (q) => (await (await manejarValidacionPaquete(new Request(`http://local.invalid/x${q}`, { method: "POST", headers: { "content-type": "application/json" }, body: texto }), { usuario: SA, validar })).json()).resultado;
+    const [r1, r2, rs] = [await sub(""), await sub(""), await sub("?modo=estricta")];
+    const firma = (r) => JSON.stringify(correccionesMod.listaCorrecciones(modelo.hallazgos(r), correcto));
+    check("mismo archivo dos veces → misma huella SHA-256 y misma lista de correcciones", r1.sha256 && r1.sha256 === r2.sha256 && firma(r1) === firma(r2));
+    check("la huella es la del archivo exacto", r1.sha256 === (await import("node:crypto")).createHash("sha256").update(texto).digest("hex"));
+    check("política vigente: el capítulo de demostración se supera e importable", r1.ok === true && r1.importable === true && r1.ejecucion.modo === "predeterminada");
+    const errEstrictos = correccionesMod.listaCorrecciones(modelo.hallazgos(rs), correcto).filter((c) => c.severidad === "error");
+    check("simulación estricta: los avisos con decisión pasan a error, todos con su Dn", rs.ejecucion.modo === "estricta" && rs.ok === false && rs.importable === false && errEstrictos.length > 0 && errEstrictos.every((c) => c.decision), JSON.stringify(correccionesMod.porDecision(errEstrictos)));
+    check("…la vigente no cambió por simular (tercera validación normal = primera)", firma(await sub("")) === firma(r1));
   }
 }
 

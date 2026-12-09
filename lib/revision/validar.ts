@@ -117,17 +117,27 @@ export interface DependenciasValidarPaquete {
  * capítulo que le daría la importación (T6.1: oficial si el catálogo trae
  * capítulos, derivada `der.…` si no). No se guarda, no se importa, no se
  * publica y no se registra el contenido.
+ *
+ * `?modo=estricta` (opcional) valida con la política ESTRICTA ya definida en
+ * el puente —las decisiones pendientes del cliente como obligatorias— para
+ * SIMULAR qué bloquearía. Sólo esos dos valores; el catálogo, los ajustes y
+ * el intérprete siguen sin poder elegirse.
  */
 export async function manejarValidacionPaquete(req: Request, deps: DependenciasValidarPaquete): Promise<Response> {
   const corte = puerta(deps);
   if (corte) return corte;
+  const pedido = new URL(req.url).searchParams.getAll("modo");
+  if (pedido.length > 1 || (pedido.length === 1 && pedido[0] !== "predeterminada" && pedido[0] !== "estricta")) {
+    return error(400, "modo_no_admitido", "Modo de validación no admitido (sólo «predeterminada» o «estricta»).");
+  }
+  const modo: "predeterminada" | "estricta" = pedido[0] === "estricta" ? "estricta" : "predeterminada";
   const lectura = await leerJson(req, Math.min(deps.maxBytes ?? MAX_ENTRADA_MOTOR, MAX_ENTRADA_MOTOR), "El paquete");
   if (!lectura.ok) return lectura.respuesta;
   if (!esObjeto(lectura.valor)) return error(400, "estructura_no_admitida", "El archivo no es un paquete curricular: la raíz debe ser un objeto JSON.");
 
   // Los bytes tal cual llegaron: lo validado es exactamente el archivo.
-  const resultado = await deps.validar({ paquete: lectura.texto, modo: "predeterminada" });
-  return NextResponse.json({ resultado: acotar(resultado), identidad: identidadDe(lectura.valor, resultado) });
+  const resultado = await deps.validar({ paquete: lectura.texto, modo });
+  return NextResponse.json({ resultado: acotar(resultado), identidad: identidadDe(lectura.valor, resultado), modo });
 }
 
 function identidadDe(paquete: Record<string, unknown>, r: ResultadoValidacion): IdentidadVista | null {

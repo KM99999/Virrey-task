@@ -31,13 +31,25 @@ import {
   type ResultadoValidacion,
 } from "@/lib/revision/modelo";
 
+import {
+  DECISIONES,
+  estadoCiclo,
+  informeMarkdown,
+  listaCorrecciones,
+  porDecision,
+  type Correccion,
+  type Destino,
+  type GrupoCorreccion,
+} from "@/lib/revision/correcciones";
+
 import { Campo, Dato, Insignia, InsigniaKatexLocal, InsigniaPistas, ListaHallazgos, VistaLatex } from "./piezas";
 
-type Pestana = "metadatos" | "metodos" | "ejercicios";
+type Pestana = "metadatos" | "metodos" | "ejercicios" | "correcciones";
 const PESTANAS: { id: Pestana; titulo: string }[] = [
   { id: "metadatos", titulo: "Metadatos CNEB" },
   { id: "metodos", titulo: "Métodos / Procedimientos" },
   { id: "ejercicios", titulo: "Ejercicios" },
+  { id: "correcciones", titulo: "Correcciones" },
 ];
 
 const claveBorrador = (id: string) => `mentoria:revision-borrador:${id}`;
@@ -83,7 +95,7 @@ export function RevisionCurricular({
     return (
       <div className="space-y-6">
         {cargador}
-        <Revision key={`subido-${cargas}`} capitulo={subido.capitulo} textoOriginal={subido.texto} opciones={opciones} onCambiar={irA} />
+        <Revision key={`subido-${cargas}`} capitulo={subido.capitulo} textoOriginal={subido.texto} nombreArchivo={subido.nombre} opciones={opciones} onCambiar={irA} />
       </div>
     );
   }
@@ -227,12 +239,14 @@ function Revision({
   opciones,
   onCambiar,
   textoOriginal,
+  nombreArchivo,
 }: {
   capitulo: CapituloRevision;
   opciones: OpcionCapitulo[];
   onCambiar: (id: string) => void;
   /** Sólo paquete subido: los bytes exactos del archivo, que es lo que se valida. */
   textoOriginal?: string;
+  nombreArchivo?: string;
 }) {
   const editable = capitulo.edicion.disponible;
   const [guardado, setGuardado] = useState<Json>(capitulo.paquete);
@@ -240,6 +254,12 @@ function Revision({
   const [hayBorradorLocal, setHayBorradorLocal] = useState(false);
   const [pestana, setPestana] = useState<Pestana>("ejercicios");
   const [validacion, setValidacion] = useState<EstadoValidacion>({ tipo: "inicial" });
+  // «Ver» desde Correcciones: qué ejercicio abrir (el contador fuerza a reabrirlo).
+  const [foco, setFoco] = useState<{ ejercicio: number; n: number } | null>(null);
+  const ver = (d: Destino) => {
+    setPestana(d.pestana);
+    if (d.ejercicio !== undefined) setFoco((f) => ({ ejercicio: d.ejercicio as number, n: (f?.n ?? 0) + 1 }));
+  };
 
   // Borrador LOCAL (sólo demostración): se recupera de este navegador.
   useEffect(() => {
@@ -359,7 +379,7 @@ function Revision({
 
       <div className="border-b">
         <div className="flex gap-1 overflow-x-auto" role="tablist">
-          {PESTANAS.map((p) => (
+          {PESTANAS.filter((p) => p.id !== "correcciones" || capitulo.validacion.disponible).map((p) => (
             <button
               key={p.id}
               role="tab"
@@ -371,6 +391,7 @@ function Revision({
               )}
             >
               {p.titulo}
+              {p.id === "correcciones" && validado ? ` (${hs.length})` : ""}
             </button>
           ))}
         </div>
@@ -379,7 +400,28 @@ function Revision({
       {pestana === "metadatos" ? <PestanaMetadatos paquete={trabajo} identificacion={identificacion} identidad={identidad} hs={hs} validado={validado} /> : null}
       {pestana === "metodos" ? <PestanaMetodos paquete={trabajo} hs={hs} validado={validado} editor={editor} /> : null}
       {pestana === "ejercicios" ? (
-        <PestanaEjercicios paquete={trabajo} hs={hs} validado={validado} editor={editor} cambiar={editable ? cambiar : undefined} evidencia={capitulo.evidencia} />
+        <PestanaEjercicios
+          key={foco ? `foco-${foco.n}` : "ejercicios"}
+          inicial={foco?.ejercicio}
+          paquete={trabajo}
+          hs={hs}
+          validado={validado}
+          editor={editor}
+          cambiar={editable ? cambiar : undefined}
+          evidencia={capitulo.evidencia}
+        />
+      ) : null}
+      {pestana === "correcciones" ? (
+        <PestanaCorrecciones
+          capitulo={capitulo}
+          paquete={trabajo}
+          validacion={validacion}
+          vigente={vigente}
+          hs={hs}
+          nombreArchivo={nombreArchivo ?? null}
+          textoOriginal={textoOriginal ?? null}
+          onVer={ver}
+        />
       ) : null}
     </div>
   );
@@ -688,6 +730,7 @@ function PestanaMetodos({ paquete, hs, validado, editor }: { paquete: Json; hs: 
 // ── Pestaña: Ejercicios ─────────────────────────────────────────────────────
 
 function PestanaEjercicios({
+  inicial,
   paquete,
   hs,
   validado,
@@ -695,6 +738,7 @@ function PestanaEjercicios({
   cambiar,
   evidencia,
 }: {
+  inicial?: number;
   paquete: Json;
   hs: Hallazgo[];
   validado: boolean;
@@ -703,7 +747,9 @@ function PestanaEjercicios({
   evidencia: CapituloRevision["evidencia"];
 }) {
   const ejercicios = lista(paquete.ejercicios);
-  const [abierto, setAbierto] = useState<number | null>(ejercicios.length ? 0 : null);
+  const [abierto, setAbierto] = useState<number | null>(
+    inicial !== undefined && inicial < ejercicios.length ? inicial : ejercicios.length ? 0 : null,
+  );
   if (!ejercicios.length) return <p className="text-sm text-muted-foreground">Este capítulo no trae ejercicios.</p>;
   return (
     <div className="grid gap-6 lg:grid-cols-[22rem_1fr]">
@@ -867,6 +913,271 @@ function DetalleEjercicio({
             <p className="text-sm text-muted-foreground">Sin validación vigente para este contenido.</p>
           )}
         </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+// ── Pestaña: Correcciones ───────────────────────────────────────────────────
+
+const GRUPOS: { id: GrupoCorreccion; titulo: string; descripcion: string }[] = [
+  { id: "corregir", titulo: "Debe corregirse", descripcion: "Errores: con ellos el paquete no supera la validación." },
+  { id: "revisar", titulo: "Revisar", descripcion: "Avisos: no bloquean, pero conviene revisarlos." },
+  {
+    id: "decision",
+    titulo: "Pendiente de una decisión del cliente",
+    descripcion: "Avisos cuya gravedad depende de una regla que el cliente aún no ha decidido. Hoy no bloquean.",
+  },
+];
+
+type EstadoSimulacion =
+  | { tipo: "inicial" }
+  | { tipo: "validando" }
+  | { tipo: "resultado"; resultado: ResultadoValidacion }
+  | { tipo: "error"; mensaje: string };
+
+/**
+ * Lo que hay que corregir, en lenguaje llano y con enlace a cada elemento.
+ * Separa validado / importable / importado / publicado y, para un paquete
+ * subido, permite SIMULAR la política estricta (decisiones pendientes como
+ * obligatorias) sin cambiar la vigente.
+ */
+function PestanaCorrecciones({
+  capitulo,
+  paquete,
+  validacion,
+  vigente,
+  hs,
+  nombreArchivo,
+  textoOriginal,
+  onVer,
+}: {
+  capitulo: CapituloRevision;
+  paquete: Json;
+  validacion: EstadoValidacion;
+  vigente: boolean;
+  hs: Hallazgo[];
+  nombreArchivo: string | null;
+  textoOriginal: string | null;
+  onVer: (d: Destino) => void;
+}) {
+  const [simulacion, setSimulacion] = useState<EstadoSimulacion>({ tipo: "inicial" });
+  const resultado = validacion.tipo === "resultado" && vigente ? validacion.resultado : null;
+  const correcciones = useMemo(() => listaCorrecciones(hs, paquete), [hs, paquete]);
+  const ciclo = estadoCiclo(resultado);
+
+  if (!resultado) {
+    return (
+      <Alert>
+        <AlertTitle>{validacion.tipo === "resultado" ? "La validación ya no corresponde al contenido" : "Sin validar"}</AlertTitle>
+        <AlertDescription>
+          Pulse «{capitulo.fuente === "paquete_subido" ? "Validar paquete" : "Validar capítulo"}» para obtener la lista de correcciones.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  function descargar() {
+    if (!resultado) return;
+    const md = informeMarkdown({ titulo: capitulo.titulo, archivo: nombreArchivo, cuando: new Date().toLocaleString(), r: resultado, correcciones });
+    const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `correcciones-${ciclo.sha256 ? ciclo.sha256.slice(0, 12) : "capitulo"}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function simular() {
+    if (!textoOriginal) return;
+    setSimulacion({ tipo: "validando" });
+    try {
+      const r = await fetch("/api/admin/revision/validar-paquete?modo=estricta", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: textoOriginal,
+      });
+      const cuerpo = await r.json().catch(() => null);
+      if (!r.ok || !cuerpo?.resultado || typeof cuerpo.resultado.estado !== "string") {
+        setSimulacion({ tipo: "error", mensaje: (cuerpo && typeof cuerpo.error === "string" && cuerpo.error) || `HTTP ${r.status}` });
+        return;
+      }
+      setSimulacion({ tipo: "resultado", resultado: cuerpo.resultado as ResultadoValidacion });
+    } catch {
+      setSimulacion({ tipo: "error", mensaje: "No se pudo contactar con el servidor." });
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>Estado del paquete</CardTitle>
+          <CardDescription>Validar, poder importarse, estar importado y estar publicado son cosas distintas.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <Dato etiqueta="Validación">
+            {resultado.estado === "validado" ? (
+              <Badge variant={resultado.ok ? "exito" : "error"}>{resultado.ok ? "superada" : "no superada"}</Badge>
+            ) : resultado.estado === "fallo_ejecucion" ? (
+              <Badge variant="aviso">no se pudo validar</Badge>
+            ) : (
+              <Badge variant="error">JSON no aceptable</Badge>
+            )}
+          </Dato>
+          <Dato etiqueta="Importable (política vigente)">
+            {ciclo.importable === null ? (
+              <span className="text-muted-foreground">no se sabe</span>
+            ) : (
+              <Badge variant={ciclo.importable ? "exito" : "error"}>{ciclo.importable ? "sí" : "no"}</Badge>
+            )}
+            <p className="text-xs text-muted-foreground">Sólo informa: la importación no está activada.</p>
+          </Dato>
+          <Dato etiqueta="Importado">
+            <Badge variant="contorno">no</Badge>
+          </Dato>
+          <Dato etiqueta="Publicado">
+            <Badge variant="contorno">no</Badge>
+          </Dato>
+          <Dato etiqueta="Huella del archivo (SHA-256)">
+            {ciclo.sha256 ? (
+              <span className="break-all font-mono text-xs" title={ciclo.sha256}>
+                {ciclo.sha256}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">no disponible</span>
+            )}
+            <p className="text-xs text-muted-foreground">El mismo archivo da siempre la misma huella y el mismo resultado.</p>
+          </Dato>
+        </CardContent>
+      </Card>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" onClick={descargar}>
+          Descargar lista de correcciones (.md)
+        </Button>
+        {capitulo.fuente === "paquete_subido" && textoOriginal ? (
+          <Button variant="outline" onClick={simular} disabled={simulacion.tipo === "validando"}>
+            {simulacion.tipo === "validando" ? "Simulando…" : "Simular reglas estrictas"}
+          </Button>
+        ) : null}
+      </div>
+
+      {simulacion.tipo !== "inicial" ? <SimulacionEstricta simulacion={simulacion} /> : null}
+
+      {resultado.estado === "fallo_ejecucion" ? (
+        <Alert>
+          <AlertTitle>El validador no pudo ejecutarse</AlertTitle>
+          <AlertDescription>{resultado.fallo.mensaje} No hay lista de correcciones: el paquete no se ha comprobado.</AlertDescription>
+        </Alert>
+      ) : correcciones.length === 0 ? (
+        <Alert>
+          <AlertTitle>Sin correcciones</AlertTitle>
+          <AlertDescription>El validador no encontró errores ni avisos.</AlertDescription>
+        </Alert>
+      ) : (
+        GRUPOS.map((g) => {
+          const cs = correcciones.filter((c) => c.grupo === g.id);
+          if (!cs.length) return null;
+          return (
+            <Card key={g.id}>
+              <CardHeader>
+                <CardTitle>
+                  {g.titulo} ({cs.length})
+                </CardTitle>
+                <CardDescription>{g.descripcion}</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ul className="divide-y">
+                  {cs.map((c, i) => (
+                    <ItemCorreccion key={`${c.ruta}-${c.codigo}-${i}`} c={c} onVer={onVer} />
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+function ItemCorreccion({ c, onVer }: { c: Correccion; onVer: (d: Destino) => void }) {
+  return (
+    <li className="flex flex-wrap items-start gap-3 py-3">
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={c.severidad === "error" ? "error" : "aviso"}>{c.severidad}</Badge>
+          <span className="text-sm font-medium">{c.ubicacion}</span>
+          {c.decision ? <Badge variant="contorno">decisión {c.decision}</Badge> : null}
+        </div>
+        <p className="text-sm">{c.explicacion ?? c.mensaje}</p>
+        {c.explicacion ? <p className="text-xs text-muted-foreground">Validador: {c.mensaje}</p> : null}
+        {c.esperado !== undefined || c.encontrado !== undefined ? (
+          <p className="text-xs text-muted-foreground">
+            {c.esperado !== undefined ? <>Esperado: <span className="font-mono">{c.esperado}</span></> : null}
+            {c.esperado !== undefined && c.encontrado !== undefined ? " · " : null}
+            {c.encontrado !== undefined ? <>Encontrado: <span className="font-mono">{c.encontrado}</span></> : null}
+          </p>
+        ) : null}
+        {c.afectados?.length ? (
+          <ul className="list-disc pl-5 text-xs">
+            {c.afectados.map((a) => (
+              <li key={a}>{a}</li>
+            ))}
+          </ul>
+        ) : null}
+        {c.decision ? <p className="text-xs text-muted-foreground">Pregunta al cliente: {DECISIONES[c.decision] ?? "decisión pendiente"}</p> : null}
+        <p className="font-mono text-[11px] text-muted-foreground">
+          {c.componente} · {c.codigo} · {c.ruta}
+        </p>
+      </div>
+      <Button size="sm" variant="ghost" onClick={() => onVer(c.destino)}>
+        Ver
+      </Button>
+    </li>
+  );
+}
+
+function SimulacionEstricta({ simulacion }: { simulacion: EstadoSimulacion }) {
+  if (simulacion.tipo === "validando") return <p className="text-sm text-muted-foreground">Validando con reglas estrictas…</p>;
+  if (simulacion.tipo === "error") return <p className="text-sm text-destructive">No se pudo simular: {simulacion.mensaje}</p>;
+  if (simulacion.tipo !== "resultado") return null;
+  const r = simulacion.resultado;
+  if (r.estado !== "validado") {
+    return (
+      <Alert>
+        <AlertTitle>Simulación no disponible</AlertTitle>
+        <AlertDescription>{r.estado === "fallo_ejecucion" ? r.fallo.mensaje : "El archivo no es un JSON aceptable."}</AlertDescription>
+      </Alert>
+    );
+  }
+  const errores = listaCorrecciones(hallazgosDe(r), {}).filter((c) => c.severidad === "error");
+  const decisiones = porDecision(errores);
+  const sinDecision = errores.filter((c) => !c.decision).length;
+  return (
+    <Card className="border-dashed">
+      <CardHeader>
+        <CardTitle className="text-base">Simulación: reglas estrictas (no es la política vigente)</CardTitle>
+        <CardDescription>
+          Si el cliente decidiera que todas las reglas pendientes son obligatorias, este mismo archivo daría:
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        <p>
+          <Badge variant={r.ok ? "exito" : "error"}>{r.ok ? "superada" : "no superada"}</Badge>{" "}
+          {r.resumen.errores} error(es) · importable: {r.importable ? "sí" : "no"}
+        </p>
+        {decisiones.length ? (
+          <ul className="list-disc pl-5">
+            {decisiones.map((d) => (
+              <li key={d.decision}>
+                <span className="font-medium">{d.decision}</span> — {d.cuantos} error(es): {DECISIONES[d.decision] ?? "decisión pendiente"}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {sinDecision ? <p className="text-xs text-muted-foreground">{sinDecision} error(es) no dependen de ninguna decisión.</p> : null}
       </CardContent>
     </Card>
   );

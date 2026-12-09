@@ -94,7 +94,16 @@ provisionales. Por eso conviene decidirlo antes de cargar capítulos reales.
   Procedimientos** y **Ejercicios**.
 - Ver las fórmulas tal como las verá el alumno.
 - Ejecutar la validación real con un clic.
-- Ver los errores y avisos de todo el capítulo y de cada elemento.
+- Ver los errores y avisos de todo el capítulo y de cada elemento. Cada
+  ejercicio indica si le falta la pizarra o la locución.
+- Pestaña **Correcciones**: la lista de lo que hay que corregir o decidir,
+  explicada en lenguaje llano y con un botón «Ver» que lleva a cada elemento.
+  Se puede descargar como archivo e incluye la huella del archivo validado:
+  el mismo archivo da siempre el mismo resultado.
+- **Simular reglas estrictas**: muestra qué pasaría si las cantidades
+  mínimas, la pizarra/locución y el desempeño literal fueran obligatorios.
+  Para este paquete serían 9 errores (D1: 4, D3: 1, D5: 4). Es sólo una
+  simulación: no cambia las reglas vigentes.
 
 **Todavía no está activado:**
 
@@ -149,5 +158,9 @@ misma revisión.
    - En **Metadatos CNEB**: los avisos generales del capítulo (como los 6 de
      este informe) y la identidad del capítulo.
    - En cada ejercicio, método o procedimiento: sus propios avisos.
+   - En **Correcciones**: todo junto, agrupado en «debe corregirse»,
+     «revisar» y «pendiente de una decisión del cliente», con «Ver» para ir
+     a cada elemento, «Descargar lista de correcciones» y «Simular reglas
+     estrictas».
 6. **«Descartar paquete»** lo quita de la pantalla. No queda guardado en
    ningún sitio.
