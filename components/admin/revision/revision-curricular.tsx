@@ -12,6 +12,7 @@ import {
   capituloDePaqueteSubido,
   comprobarArchivoPaquete,
   comprobacionesEjercicio,
+  hallazgosEjercicio,
   delCapitulo,
   deRuta,
   estadoComprobacion,
@@ -710,7 +711,9 @@ function PestanaEjercicios({
         {ejercicios.map((e, i) => {
           const ruta = `$.ejercicios[${i}]`;
           const c = comprobacionesEjercicio(e, ruta, validado, hs);
-          const errores = deRuta(hs, ruta).filter((h) => h.severidad === "error").length;
+          const propios = hallazgosEjercicio(hs, e, ruta);
+          const errores = propios.filter((h) => h.severidad === "error").length;
+          const avisos = propios.length - errores;
           return (
             <li key={ruta}>
               <button
@@ -722,6 +725,7 @@ function PestanaEjercicios({
                   {e.es_plantilla === true ? <Badge variant="neutro">plantilla</Badge> : null}
                   <InsigniaPistas cuantas={c.pistas.cuantas} />
                   {validado ? <Badge variant={errores ? "error" : "exito"}>{errores ? `${errores} error(es)` : "sin errores"}</Badge> : null}
+                  {validado && avisos ? <Badge variant="aviso">{`${avisos} aviso(s)`}</Badge> : null}
                 </div>
                 <div className="truncate font-mono text-xs text-muted-foreground">{texto(e.enunciado_katex) ?? "(sin enunciado)"}</div>
               </button>
@@ -777,7 +781,9 @@ function DetalleEjercicio({
         {texto(e.capacidad_asociada) ? <CardDescription>Capacidad: {texto(e.capacidad_asociada)}</CardDescription> : null}
         <div className="flex flex-wrap gap-1.5 pt-2">
           <InsigniaKatexLocal expresiones={[texto(e.enunciado_katex), texto(e.formula_katex)]} />
-          <Insignia etiqueta="LaTeX y voz (T2)" estado={c.latex} />
+          <Insignia etiqueta="Enunciado y pistas (T2)" estado={c.latex} />
+          <Insignia etiqueta="Pizarra (formula_katex)" estado={c.pizarra} titulo="Pizarra del ejercicio: «falta» si no está; si está, su validación LaTeX (T2)" />
+          <Insignia etiqueta="Locución (locucion_avatar)" estado={c.locucion} titulo="Locución del avatar: «falta» si no está; si está, su validación de narración (T2)" />
           <Insignia etiqueta="Respuesta SymPy (T1)" estado={c.respuesta} />
           <Insignia etiqueta="Combinaciones (T1)" estado={c.combinaciones} />
           <Insignia etiqueta="Contrato (T3)" estado={c.contrato} />
@@ -856,7 +862,7 @@ function DetalleEjercicio({
         <div className="space-y-2">
           <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Hallazgos del validador</div>
           {validado ? (
-            <ListaHallazgos hallazgos={deRuta(hs, ruta)} vacio="El validador no encontró problemas en este ejercicio." />
+            <ListaHallazgos hallazgos={hallazgosEjercicio(hs, e, ruta)} vacio="El validador no encontró problemas en este ejercicio." />
           ) : (
             <p className="text-sm text-muted-foreground">Sin validación vigente para este contenido.</p>
           )}

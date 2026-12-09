@@ -34,6 +34,7 @@ const ESTADOS: Record<EstadoComprobacion, { texto: string; variante: "exito" | "
   ok: { texto: "correcto", variante: "exito" },
   error: { texto: "con errores", variante: "error" },
   advertencia: { texto: "con avisos", variante: "aviso" },
+  falta: { texto: "falta", variante: "aviso" },
   sin_validar: { texto: "sin validar", variante: "contorno" },
   no_aplica: { texto: "no aplica", variante: "neutro" },
 };

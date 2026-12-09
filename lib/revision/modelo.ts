@@ -209,9 +209,58 @@ export const delCapitulo = (hs: readonly Hallazgo[]) => hs.filter((h) => !/^\$\.
  * Estado de UNA comprobación de un elemento según una validación real:
  *   · `sin_validar` — no se ha ejecutado el validador (o el borrador cambió);
  *   · `no_aplica`   — esa comprobación no corresponde a este elemento;
+ *   · `falta`       — el campo no está en el contenido (no es lo mismo que inválido);
  *   · `ok` / `error` / `advertencia` — lo que dijo el validador.
  */
-export type EstadoComprobacion = "sin_validar" | "no_aplica" | "ok" | "error" | "advertencia";
+export type EstadoComprobacion = "sin_validar" | "no_aplica" | "falta" | "ok" | "error" | "advertencia";
+
+// ── Pizarra y voz de los ejercicios (decisión D1) ───────────────────────────
+
+/** Campos de pizarra y voz de un ejercicio: opcionales hoy (D1), el documento IC los pide. */
+export const CAMPOS_VOZ_EJERCICIO = ["formula_katex", "locucion_avatar"] as const;
+export type CampoVozEjercicio = (typeof CAMPOS_VOZ_EJERCICIO)[number];
+
+const NOMBRE_CAMPO_VOZ: Record<CampoVozEjercicio, string> = {
+  formula_katex: "la pizarra del ejercicio (`formula_katex`)",
+  locucion_avatar: "la locución del avatar (`locucion_avatar`)",
+};
+
+/** Código y ruta del aviso AGREGADO del validador (`ingesta/contrato/validar.py`). */
+export const AVISO_VOZ_AGREGADO = { codigo: "voz_ejercicio_ausente", ruta: "$.ejercicios" } as const;
+
+/** Mismo criterio que el validador: un campo está ausente si no tiene la clave o vale `null`. */
+export function camposVozAusentes(ejercicio: Json): CampoVozEjercicio[] {
+  return CAMPOS_VOZ_EJERCICIO.filter((c) => !(c in ejercicio) || ejercicio[c] === null);
+}
+
+/**
+ * Hallazgos de UN ejercicio: los que el validador sitúa dentro de su ruta, más
+ * el DESGLOSE del aviso agregado `voz_ejercicio_ausente` (que el validador da
+ * en `$.ejercicios`, sin decir qué ejercicios). El desglose usa el mismo
+ * criterio que el validador, que cuenta los ejercicios sin `locucion_avatar`:
+ * a cada uno de ésos se le atribuye cada campo de pizarra/voz ausente. Así el
+ * número de ejercicios con desglose es exactamente el N del aviso.
+ *
+ * No se duplica lo que ya tiene ruta propia (en modo estricto el validador
+ * da `campo_requerido_ausente` por campo). Sólo para la vista del ejercicio:
+ * el resumen y los hallazgos del capítulo no cambian.
+ */
+export function hallazgosEjercicio(hs: readonly Hallazgo[], ejercicio: Json, ruta: string): Hallazgo[] {
+  const propios = deRuta(hs, ruta);
+  const agregado = hs.find((h) => h.codigo === AVISO_VOZ_AGREGADO.codigo && h.ruta === AVISO_VOZ_AGREGADO.ruta);
+  const ausentes = camposVozAusentes(ejercicio);
+  if (!agregado || !ausentes.includes("locucion_avatar")) return propios;
+  const desglose = ausentes
+    .filter((c) => !propios.some((h) => dentroDe(h.ruta, `${ruta}.${c}`)))
+    .map<Hallazgo>((c) => ({
+      severidad: agregado.severidad,
+      componente: agregado.componente,
+      codigo: agregado.codigo,
+      ruta: `${ruta}.${c}`,
+      mensaje: `falta ${NOMBRE_CAMPO_VOZ[c]}. Desglose del aviso del capítulo en ${AVISO_VOZ_AGREGADO.ruta} (hoy opcional; decisión D1 pendiente).`,
+    }));
+  return [...propios, ...desglose];
+}
 
 export function estadoComprobacion(
   validado: boolean,
@@ -229,11 +278,19 @@ export function estadoComprobacion(
 
 /** Comprobaciones de un ejercicio, para las insignias de la pestaña «Ejercicios». */
 export function comprobacionesEjercicio(ejercicio: Json, ruta: string, validado: boolean, hs: readonly Hallazgo[]) {
-  const propios = deRuta(hs, ruta);
+  const propios = hallazgosEjercicio(hs, ejercicio, ruta);
   const plantilla = ejercicio.es_plantilla === true;
   const pistas = textos(ejercicio.pistas).length;
+  const ausentes = camposVozAusentes(ejercicio);
+  const enCampoVoz = (h: Hallazgo) => CAMPOS_VOZ_EJERCICIO.some((c) => dentroDe(h.ruta, `${ruta}.${c}`));
+  // Ausente → «falta» (nunca «correcto»); presente → lo que diga T2 sobre ESE campo.
+  const campo = (c: CampoVozEjercicio): EstadoComprobacion =>
+    ausentes.includes(c) ? "falta" : estadoComprobacion(validado, propios, (h) => h.componente === "T2" && dentroDe(h.ruta, `${ruta}.${c}`));
   return {
-    latex: estadoComprobacion(validado, propios, (h) => h.componente === "T2"),
+    /** LaTeX y narración del enunciado y las pistas (T2); la pizarra y la locución van aparte. */
+    latex: estadoComprobacion(validado, propios, (h) => h.componente === "T2" && !enCampoVoz(h)),
+    pizarra: campo("formula_katex"),
+    locucion: campo("locucion_avatar"),
     respuesta: estadoComprobacion(validado, propios, (h) => h.componente === "T1", !plantilla),
     combinaciones: estadoComprobacion(validado, propios, (h) => h.componente === "T1", plantilla),
     contrato: estadoComprobacion(validado, propios, (h) => h.componente === "T3"),

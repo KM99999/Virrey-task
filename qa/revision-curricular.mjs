@@ -20,6 +20,10 @@
 //       respuesta incorrecta, LaTeX, narración con LaTeX, combinaciones,
 //       versión no admitida, «verificado_sympy» ignorado, catálogo ausente o
 //       inválido, Python ausente, y nada del paquete en los registros.
+//   E · pizarra y voz por ejercicio: el aviso agregado `voz_ejercicio_ausente`
+//       ($.ejercicios) se desglosa en cada ejercicio afectado con el mismo
+//       criterio que el validador; «falta» ≠ «inválido»; el aviso del
+//       capítulo y los recuentos no cambian (modelo puro y validador real).
 //   B · capítulos de la base de datos (PGlite, si hay INGESTA_PGLITE_DIR):
 //       sólo catálogo base importado; nunca el banco privado ni el catálogo
 //       de un colegio que cuelguen del mismo tema; sólo lectura.
@@ -366,6 +370,83 @@ console.log("\n · U4. Seguridad de datos (estático)");
   const cargar = ui.slice(ui.indexOf("function CargarPaquete"), ui.indexOf("const VACIO") > 0 ? ui.indexOf("const VACIO") : ui.indexOf("function Selector"));
   check("la carga del archivo en el navegador no usa localStorage ni sessionStorage", cargar.length > 100 && !/localStorage|sessionStorage|indexedDB/.test(cargar));
   check("los paquetes de demostración siguen intactos", JSON.stringify(PAQUETES_DEMOSTRACION.find((p) => p.id === "demo-ecuaciones").paquete) === JSON.stringify(fuentes.paqueteDemostracion("demo:demo-ecuaciones")) && correcto.ejercicios[0].respuesta_correcta === "7");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · E. Pizarra y voz por ejercicio (desglose del aviso agregado)");
+{
+  const AGREGADO = { severidad: "advertencia", componente: "T3", codigo: "voz_ejercicio_ausente", ruta: "$.ejercicios", mensaje: "1 ejercicio(s) sin `formula_katex`/`locucion_avatar`" };
+  const sinNada = { enunciado_katex: "x+1=2", respuesta_correcta: "1", pistas: ["a", "b", "c"] };
+  const completo = { ...sinNada, formula_katex: "x = 1", locucion_avatar: "Equis vale uno." };
+  const r0 = "$.ejercicios[0]";
+
+  const d = modelo.hallazgosEjercicio([AGREGADO], sinNada, r0);
+  check("sin pizarra ni locución + aviso agregado → 2 avisos en el ejercicio (uno por campo)", d.length === 2 && d.map((h) => h.ruta).sort().join() === `${r0}.formula_katex,${r0}.locucion_avatar` && d.every((h) => h.severidad === "advertencia" && h.codigo === "voz_ejercicio_ausente"));
+  check("…cada desglose dice qué campo falta y que viene del aviso del capítulo", d.some((h) => /formula_katex/.test(h.mensaje)) && d.some((h) => /locucion_avatar/.test(h.mensaje)) && d.every((h) => /Desglose del aviso del capítulo/.test(h.mensaje)));
+  const c0 = modelo.comprobacionesEjercicio(sinNada, r0, true, [AGREGADO]);
+  check("…insignias «Pizarra: falta» y «Locución: falta» (nunca «correcto»)", c0.pizarra === "falta" && c0.locucion === "falta");
+  check("…el contrato (T3) del ejercicio ya no es «correcto»: «con avisos»", c0.contrato === "advertencia");
+  check("…y el enunciado/pistas (T2) sigue correcto: lo ausente no se confunde con lo inválido", c0.latex === "ok");
+
+  const c1 = modelo.comprobacionesEjercicio(completo, "$.ejercicios[1]", true, [AGREGADO]);
+  check("ejercicio con pizarra y locución válidas → ambas «correcto», sin desglose", c1.pizarra === "ok" && c1.locucion === "ok" && c1.contrato === "ok" && modelo.hallazgosEjercicio([AGREGADO], completo, "$.ejercicios[1]").length === 0);
+
+  const malLatex = { severidad: "error", componente: "T2", codigo: "latex_mal_formado", ruta: `${r0}.formula_katex`, mensaje: "m" };
+  const cL = modelo.comprobacionesEjercicio({ ...completo, formula_katex: "\\frac{x}{2" }, r0, true, [malLatex]);
+  check("pizarra con LaTeX inválido → «con errores» (distinto de «falta»)", cL.pizarra === "error" && cL.locucion === "ok" && cL.latex === "ok");
+  const malVoz = { severidad: "error", componente: "T2", codigo: "latex_en_locucion", ruta: `${r0}.locucion_avatar`, mensaje: "m" };
+  const cV = modelo.comprobacionesEjercicio({ ...completo, locucion_avatar: "Resuelve $x$" }, r0, true, [malVoz]);
+  check("locución inválida → «con errores» (distinto de «falta»)", cV.locucion === "error" && cV.pizarra === "ok" && cV.latex === "ok");
+  check("campo con null → «falta» (mismo criterio que el validador)", modelo.comprobacionesEjercicio({ ...completo, locucion_avatar: null }, r0, true, []).locucion === "falta");
+
+  const soloPizarra = { ...sinNada, locucion_avatar: "Hola." };
+  check("sin pizarra pero con locución → «Pizarra: falta», sin desglose (el validador no lo cuenta)", modelo.comprobacionesEjercicio(soloPizarra, r0, true, [AGREGADO]).pizarra === "falta" && modelo.hallazgosEjercicio([AGREGADO], soloPizarra, r0).length === 0);
+  check("sin aviso agregado no se inventa ningún hallazgo", modelo.hallazgosEjercicio([], sinNada, r0).length === 0);
+  check("sin validar: la ausencia se ve («falta»), el resto sigue «sin validar»", (() => {
+    const s = modelo.comprobacionesEjercicio(completo, r0, false, []);
+    const f = modelo.comprobacionesEjercicio(sinNada, r0, false, []);
+    return s.pizarra === "sin_validar" && s.locucion === "sin_validar" && f.pizarra === "falta" && f.latex === "sin_validar";
+  })());
+  const estricto = [
+    { severidad: "error", componente: "T3", codigo: "campo_requerido_ausente", ruta: `${r0}.formula_katex`, mensaje: "m" },
+    { severidad: "error", componente: "T3", codigo: "campo_requerido_ausente", ruta: `${r0}.locucion_avatar`, mensaje: "m" },
+  ];
+  const e = modelo.hallazgosEjercicio([...estricto, AGREGADO], sinNada, r0);
+  check("modo estricto (errores con ruta propia) → no se duplican con el desglose", e.length === 2 && e.every((h) => h.codigo === "campo_requerido_ausente"));
+  const capitulo = modelo.delCapitulo([AGREGADO, ...d]);
+  check("el aviso agregado sigue una sola vez entre los del capítulo (el desglose no se cuenta allí)", capitulo.length === 1 && capitulo[0] === AGREGADO);
+
+  // Validador REAL: los cuatro casos en un mismo paquete sintético.
+  const { leerConfiguracion } = await imp("lib/ingesta/configuracion.ts");
+  const { crearValidadorCurricular } = await imp("lib/ingesta/puente.ts");
+  const conf = leerConfiguracion({ INGESTA_CATALOGO_CNEB: "ingesta/demo-catalogo-sintetico.json" }, RAIZ);
+  if (!conf.ok || !existsSync(conf.configuracion.python)) {
+    omitidas.push("E-real (no hay intérprete de Python en este equipo)");
+    console.log("  · OMITIDA (parte real): no hay intérprete de Python (.venv).");
+  } else {
+    const p = structuredClone(correcto);
+    for (const ej of p.ejercicios) {
+      delete ej.formula_katex;
+      delete ej.locucion_avatar;
+    }
+    // [0] sin pizarra ni locución · [1] ambas válidas · [2] pizarra con LaTeX roto · [3] (plantilla) locución con LaTeX
+    Object.assign(p.ejercicios[1], { formula_katex: "2x = 14", locucion_avatar: "Sumamos tres a los dos lados." });
+    Object.assign(p.ejercicios[2], { formula_katex: "\\frac{x}{3 = 5", locucion_avatar: "Multiplicamos por tres." });
+    Object.assign(p.ejercicios[3], { formula_katex: "x = b", locucion_avatar: "Despeja $x$ dividiendo." });
+    const r = await crearValidadorCurricular(conf)({ paquete: JSON.stringify(p) });
+    const hs = modelo.hallazgos(r);
+    const est = (i) => modelo.comprobacionesEjercicio(p.ejercicios[i], `$.ejercicios[${i}]`, true, hs);
+    const agregados = hs.filter((h) => h.codigo === "voz_ejercicio_ausente");
+    check("real: el validador da UN aviso agregado en $.ejercicios (sin cambios)", agregados.length === 1 && agregados[0].ruta === "$.ejercicios", JSON.stringify(agregados));
+    check("real: ejercicio 1 sin ambos campos → «falta» y «falta», con 2 avisos propios", est(0).pizarra === "falta" && est(0).locucion === "falta" && modelo.hallazgosEjercicio(hs, p.ejercicios[0], "$.ejercicios[0]").length === 2);
+    check("real: ejercicio 2 con ambos válidos → «correcto» y «correcto»", est(1).pizarra === "ok" && est(1).locucion === "ok", JSON.stringify(est(1)));
+    check("real: ejercicio 3 con pizarra LaTeX inválida → pizarra «con errores», no «falta»", est(2).pizarra === "error" && est(2).locucion === "ok", JSON.stringify(est(2)));
+    check("real: ejercicio 4 con LaTeX en la locución → locución «con errores», no «falta»", est(3).locucion === "error" && est(3).pizarra === "ok", JSON.stringify(est(3)));
+    const n = Number(/^(\d+) ejercicio/.exec(agregados[0]?.mensaje ?? "")?.[1]);
+    const conDesglose = p.ejercicios.filter((ej, i) => modelo.hallazgosEjercicio(hs, ej, `$.ejercicios[${i}]`).some((h) => h.codigo === "voz_ejercicio_ausente")).length;
+    check("real: nº de ejercicios con desglose = N del aviso agregado", n === 1 && conDesglose === n, `N=${n}, desglose=${conDesglose}`);
+    check("real: el resumen del capítulo no cambia (advertencias = las del validador)", r.resumen.advertencias === r.advertencias.length && hs.length === r.errores.length + r.advertencias.length);
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
