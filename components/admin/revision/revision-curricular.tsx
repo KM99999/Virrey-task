@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import {
+  capituloDePaqueteSubido,
+  comprobarArchivoPaquete,
   comprobacionesEjercicio,
   delCapitulo,
   deRuta,
@@ -22,6 +24,7 @@ import {
   textos,
   type CapituloRevision,
   type Hallazgo,
+  type IdentidadVista,
   type Json,
   type OpcionCapitulo,
   type ResultadoValidacion,
@@ -57,11 +60,38 @@ export function RevisionCurricular({
   pedido: string | null;
 }) {
   const router = useRouter();
+  // Paquete subido: SÓLO en memoria de esta página (ni localStorage, ni sessionStorage, ni servidor).
+  const [subido, setSubido] = useState<PaqueteSubido | null>(null);
+  const [cargas, setCargas] = useState(0);
+  const irA = (id: string) => {
+    setSubido(null);
+    router.push(`/admin/revision?capitulo=${encodeURIComponent(id)}`);
+  };
+  const cargador = (
+    <CargarPaquete
+      subido={subido}
+      onCargar={(p) => {
+        setSubido(p);
+        setCargas((n) => n + 1);
+      }}
+      onDescartar={() => setSubido(null)}
+    />
+  );
+
+  if (subido) {
+    return (
+      <div className="space-y-6">
+        {cargador}
+        <Revision key={`subido-${cargas}`} capitulo={subido.capitulo} textoOriginal={subido.texto} opciones={opciones} onCambiar={irA} />
+      </div>
+    );
+  }
 
   if (!capitulo) {
     return (
       <div className="space-y-4">
-        <Selector opciones={opciones} actual={null} onCambiar={(id) => router.push(`/admin/revision?capitulo=${encodeURIComponent(id)}`)} />
+        {cargador}
+        <Selector opciones={opciones} actual={null} onCambiar={irA} />
         <Alert>
           <AlertTitle>{pedido ? "Ese capítulo no existe o no se puede revisar aquí" : "No hay capítulos para revisar"}</AlertTitle>
           <AlertDescription>
@@ -72,7 +102,90 @@ export function RevisionCurricular({
       </div>
     );
   }
-  return <Revision capitulo={capitulo} opciones={opciones} onCambiar={(id) => router.push(`/admin/revision?capitulo=${encodeURIComponent(id)}`)} />;
+  return (
+    <div className="space-y-6">
+      {cargador}
+      <Revision capitulo={capitulo} opciones={opciones} onCambiar={irA} />
+    </div>
+  );
+}
+
+interface PaqueteSubido {
+  nombre: string;
+  bytes: number;
+  /** El texto EXACTO del archivo: es lo que se valida. */
+  texto: string;
+  capitulo: CapituloRevision;
+}
+
+/** Selección de un paquete JSON del equipo de quien revisa. Nada se guarda. */
+function CargarPaquete({
+  subido,
+  onCargar,
+  onDescartar,
+}: {
+  subido: PaqueteSubido | null;
+  onCargar: (p: PaqueteSubido) => void;
+  onDescartar: () => void;
+}) {
+  const entrada = useRef<HTMLInputElement>(null);
+  const [estado, setEstado] = useState<{ tipo: "libre" } | { tipo: "leyendo" } | { tipo: "error"; mensaje: string }>({ tipo: "libre" });
+
+  async function elegir(archivo: File | undefined) {
+    if (!archivo) return;
+    setEstado({ tipo: "leyendo" });
+    try {
+      // Se comprueba el tamaño ANTES de leerlo entero.
+      const texto = archivo.size > 0 && archivo.size <= 2 * 1024 * 1024 ? await archivo.text() : "";
+      const r = comprobarArchivoPaquete(archivo.name, archivo.size, archivo.size > 2 * 1024 * 1024 ? "x" : texto);
+      if (!r.ok) {
+        setEstado({ tipo: "error", mensaje: r.mensaje });
+        return;
+      }
+      onCargar({ nombre: archivo.name, bytes: archivo.size, texto, capitulo: capituloDePaqueteSubido(archivo.name, r.paquete) });
+      setEstado({ tipo: "libre" });
+    } catch {
+      setEstado({ tipo: "error", mensaje: "No se pudo leer el archivo." });
+    } finally {
+      if (entrada.current) entrada.current.value = "";
+    }
+  }
+
+  return (
+    <Card>
+      <CardContent className="flex flex-wrap items-center gap-3 pt-6">
+        <div className="flex-1 space-y-1">
+          <div className="text-sm font-medium">Revisar un paquete curricular (JSON) de tu equipo</div>
+          <p className="text-xs text-muted-foreground">
+            Vista previa y validación: el paquete NO se importa, no se guarda en la base de datos ni en el navegador, y se
+            descarta al cerrar la página. Máximo 2 MiB.
+          </p>
+          {subido ? (
+            <p className="text-xs">
+              Cargado: <span className="font-mono">{subido.nombre}</span> ({(subido.bytes / 1024).toFixed(1)} KiB)
+            </p>
+          ) : null}
+          {estado.tipo === "error" ? <p className="text-xs text-destructive">{estado.mensaje}</p> : null}
+        </div>
+        <input
+          ref={entrada}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          aria-label="Archivo del paquete curricular"
+          onChange={(e) => void elegir(e.target.files?.[0])}
+        />
+        <Button variant={subido ? "outline" : "default"} onClick={() => entrada.current?.click()} disabled={estado.tipo === "leyendo"}>
+          {estado.tipo === "leyendo" ? "Leyendo…" : subido ? "Elegir otro paquete" : "Elegir paquete JSON"}
+        </Button>
+        {subido ? (
+          <Button variant="ghost" onClick={onDescartar}>
+            Descartar paquete
+          </Button>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
 }
 
 function Selector({ opciones, actual, onCambiar }: { opciones: OpcionCapitulo[]; actual: string | null; onCambiar: (id: string) => void }) {
@@ -86,6 +199,11 @@ function Selector({ opciones, actual, onCambiar }: { opciones: OpcionCapitulo[];
         onChange={(e) => onCambiar(e.target.value)}
       >
         {actual === null ? <option value="">Elige un capítulo…</option> : null}
+        {actual !== null && !opciones.some((o) => o.id === actual) ? (
+          <option value={actual} disabled>
+            [PAQUETE SUBIDO] (elige un capítulo para salir)
+          </option>
+        ) : null}
         {opciones.map((o) => (
           <option key={o.id} value={o.id}>
             {o.fuente === "demostracion" ? "[DEMOSTRACIÓN] " : ""}
@@ -100,10 +218,21 @@ function Selector({ opciones, actual, onCambiar }: { opciones: OpcionCapitulo[];
 type EstadoValidacion =
   | { tipo: "inicial" }
   | { tipo: "validando" }
-  | { tipo: "resultado"; resultado: ResultadoValidacion; huella: string; cuando: string }
+  | { tipo: "resultado"; resultado: ResultadoValidacion; huella: string; cuando: string; identidad: IdentidadVista | null }
   | { tipo: "error_red"; mensaje: string };
 
-function Revision({ capitulo, opciones, onCambiar }: { capitulo: CapituloRevision; opciones: OpcionCapitulo[]; onCambiar: (id: string) => void }) {
+function Revision({
+  capitulo,
+  opciones,
+  onCambiar,
+  textoOriginal,
+}: {
+  capitulo: CapituloRevision;
+  opciones: OpcionCapitulo[];
+  onCambiar: (id: string) => void;
+  /** Sólo paquete subido: los bytes exactos del archivo, que es lo que se valida. */
+  textoOriginal?: string;
+}) {
   const editable = capitulo.edicion.disponible;
   const [guardado, setGuardado] = useState<Json>(capitulo.paquete);
   const [trabajo, setTrabajo] = useState<Json>(capitulo.paquete);
@@ -136,6 +265,8 @@ function Revision({ capitulo, opciones, onCambiar }: { capitulo: CapituloRevisio
   const validado = vigente && resultado?.estado === "validado";
   const hs: Hallazgo[] = vigente ? hallazgosDe(resultado) : [];
   const identificacion = validado && resultado?.estado === "validado" ? resultado.identificacion : null;
+  const identidad = vigente && validacion.tipo === "resultado" ? validacion.identidad : null;
+  const subido = capitulo.fuente === "paquete_subido";
 
   const cambiar = (ruta: (string | number)[], valor: unknown) => (editable ? setTrabajo((t) => conValor(t, ruta, valor)) : undefined);
   const editor = (ruta: (string | number)[]) => (editable ? (v: string) => cambiar(ruta, v) : undefined);
@@ -155,17 +286,30 @@ function Revision({ capitulo, opciones, onCambiar }: { capitulo: CapituloRevisio
     const huella = huellaGuardado;
     setValidacion({ tipo: "validando" });
     try {
-      const r = await fetch("/api/admin/revision/validar", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ capituloId: capitulo.id, paquete: guardado }),
-      });
+      const r = subido
+        ? await fetch("/api/admin/revision/validar-paquete", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: textoOriginal ?? JSON.stringify(guardado),
+          })
+        : await fetch("/api/admin/revision/validar", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ capituloId: capitulo.id, paquete: guardado }),
+          });
       const cuerpo = await r.json().catch(() => null);
-      if (!r.ok || !cuerpo || typeof cuerpo.estado !== "string") {
+      const resultado = subido ? cuerpo?.resultado : cuerpo;
+      if (!r.ok || !resultado || typeof resultado.estado !== "string") {
         setValidacion({ tipo: "error_red", mensaje: (cuerpo && typeof cuerpo.error === "string" && cuerpo.error) || `HTTP ${r.status}` });
         return;
       }
-      setValidacion({ tipo: "resultado", resultado: cuerpo as ResultadoValidacion, huella, cuando: new Date().toLocaleTimeString() });
+      setValidacion({
+        tipo: "resultado",
+        resultado: resultado as ResultadoValidacion,
+        huella,
+        cuando: new Date().toLocaleTimeString(),
+        identidad: subido ? ((cuerpo.identidad ?? null) as IdentidadVista | null) : null,
+      });
     } catch {
       setValidacion({ tipo: "error_red", mensaje: "No se pudo contactar con el servidor." });
     }
@@ -179,12 +323,14 @@ function Revision({ capitulo, opciones, onCambiar }: { capitulo: CapituloRevisio
         <Selector opciones={opciones} actual={capitulo.id} onCambiar={onCambiar} />
         {capitulo.fuente === "demostracion" ? (
           <Badge variant="aviso" className="text-sm">DEMOSTRACIÓN · contenido sintético, no es material del cliente</Badge>
+        ) : subido ? (
+          <Badge variant="aviso" className="text-sm">PAQUETE SUBIDO · temporal, no está en la base de datos</Badge>
         ) : (
           <Badge variant="contorno" className="text-sm">Datos reales · sólo lectura</Badge>
         )}
       </div>
 
-      <Resumen capitulo={capitulo} paquete={trabajo} identificacion={identificacion} recuento={n} validacion={validacion} vigente={vigente} />
+      <Resumen capitulo={capitulo} paquete={trabajo} identificacion={identificacion} identidad={identidad} recuento={n} validacion={validacion} vigente={vigente} />
 
       <Card>
         <CardContent className="flex flex-wrap items-center gap-3 pt-6">
@@ -199,7 +345,7 @@ function Revision({ capitulo, opciones, onCambiar }: { capitulo: CapituloRevisio
             </>
           ) : null}
           <Button variant="secondary" onClick={validar} disabled={!capitulo.validacion.disponible || sinGuardar || validacion.tipo === "validando"}>
-            {validacion.tipo === "validando" ? "Validando…" : "Validar capítulo"}
+            {validacion.tipo === "validando" ? "Validando…" : subido ? "Validar paquete" : "Validar capítulo"}
           </Button>
           <div className="basis-full space-y-1 text-xs text-muted-foreground">
             <p>Edición: {capitulo.edicion.motivo}</p>
@@ -229,7 +375,7 @@ function Revision({ capitulo, opciones, onCambiar }: { capitulo: CapituloRevisio
         </div>
       </div>
 
-      {pestana === "metadatos" ? <PestanaMetadatos paquete={trabajo} identificacion={identificacion} hs={hs} validado={validado} /> : null}
+      {pestana === "metadatos" ? <PestanaMetadatos paquete={trabajo} identificacion={identificacion} identidad={identidad} hs={hs} validado={validado} /> : null}
       {pestana === "metodos" ? <PestanaMetodos paquete={trabajo} hs={hs} validado={validado} editor={editor} /> : null}
       {pestana === "ejercicios" ? (
         <PestanaEjercicios paquete={trabajo} hs={hs} validado={validado} editor={editor} cambiar={editable ? cambiar : undefined} evidencia={capitulo.evidencia} />
@@ -242,6 +388,7 @@ function Resumen({
   capitulo,
   paquete,
   identificacion,
+  identidad,
   recuento,
   validacion,
   vigente,
@@ -249,6 +396,7 @@ function Resumen({
   capitulo: CapituloRevision;
   paquete: Json;
   identificacion: { ciclo: string | null; capitulo: number | null } | null;
+  identidad: IdentidadVista | null;
   recuento: ReturnType<typeof recuentos>;
   validacion: EstadoValidacion;
   vigente: boolean;
@@ -292,6 +440,11 @@ function Resumen({
         <Dato etiqueta="Validación del capítulo">
           <EstadoCapitulo validacion={validacion} vigente={vigente} capitulo={capitulo} />
         </Dato>
+        {capitulo.fuente === "paquete_subido" ? (
+          <Dato etiqueta="Identidad del capítulo (T6.1)">
+            <VistaIdentidad identidad={identidad} />
+          </Dato>
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -315,6 +468,19 @@ function EstadoCapitulo({ validacion, vigente, capitulo }: { validacion: EstadoV
   if (validacion.tipo === "error_red") return <Badge variant="error">no se pudo validar: {validacion.mensaje}</Badge>;
   const r = validacion.resultado;
   if (r.estado === "fallo_ejecucion") {
+    if (r.fallo.tipo === "catalogo_no_configurado" || r.fallo.tipo === "catalogo_invalido") {
+      return (
+        <span className="space-y-1">
+          <Badge variant="aviso">catálogo CNEB no disponible</Badge>
+          <span className="block text-xs text-muted-foreground">
+            {r.fallo.tipo === "catalogo_no_configurado"
+              ? "El servidor no tiene configurado el catálogo CNEB del cliente."
+              : "El catálogo CNEB configurado en el servidor no es válido."}{" "}
+            No se usa un catálogo de sustitución: el paquete NO se ha validado.
+          </span>
+        </span>
+      );
+    }
     return (
       <span className="space-y-1">
         <Badge variant="aviso">validador no disponible</Badge>
@@ -340,11 +506,13 @@ function EstadoCapitulo({ validacion, vigente, capitulo }: { validacion: EstadoV
 function PestanaMetadatos({
   paquete,
   identificacion,
+  identidad,
   hs,
   validado,
 }: {
   paquete: Json;
   identificacion: { ciclo: string | null; capitulo: number | null } | null;
+  identidad: IdentidadVista | null;
   hs: Hallazgo[];
   validado: boolean;
 }) {
@@ -374,6 +542,14 @@ function PestanaMetadatos({
                 </dd>
               </div>
             ))}
+            {identidad ? (
+              <div className="grid gap-1 py-3 sm:grid-cols-[14rem_1fr]">
+                <dt className="text-sm font-medium">Identidad del capítulo (T6.1)</dt>
+                <dd className="text-sm">
+                  <VistaIdentidad identidad={identidad} />
+                </dd>
+              </div>
+            ) : null}
           </dl>
         </CardContent>
       </Card>
@@ -387,6 +563,35 @@ function PestanaMetadatos({
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+/** Identidad resuelta por el servidor tras validar. Una clave DERIVADA no es un id oficial del MINEDU. */
+function VistaIdentidad({ identidad }: { identidad: IdentidadVista | null }) {
+  if (!identidad) return <span className="text-muted-foreground">se conoce al validar</span>;
+  if (!identidad.ok) {
+    return (
+      <span className="space-y-1">
+        <Badge variant="error">sin identidad</Badge>
+        <span className="block text-xs text-muted-foreground">{identidad.mensaje}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="space-y-1">
+      {identidad.origen === "CATALOGO" ? (
+        <Badge variant="exito">del catálogo</Badge>
+      ) : (
+        <Badge variant="aviso">derivada, no oficial</Badge>
+      )}
+      <span className="block font-mono text-xs">{identidad.capituloId}</span>
+      <span className="block text-xs text-muted-foreground">
+        Competencia {identidad.competenciaId}
+        {identidad.origen === "DERIVADA"
+          ? " · El catálogo no trae capítulos: la clave se deriva del paquete y no es un identificador oficial."
+          : ""}
+      </span>
+    </span>
   );
 }
 

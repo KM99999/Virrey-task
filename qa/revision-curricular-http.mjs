@@ -3,6 +3,11 @@
 //
 //   BASE_URL=http://localhost:3000 node qa/revision-curricular-http.mjs
 //
+// El paquete subido se valida con el catálogo que tenga el SERVIDOR
+// (`INGESTA_CATALOGO_CNEB`). Si se arrancó sin él, se espera el estado
+// «catálogo no disponible»; con REVISION_HTTP_CATALOGO=ausente|configurado
+// se exige uno de los dos.
+//
 // Usa las cuentas de la semilla (SEED_*_EMAIL / SEED_*_PASSWORD o sus valores
 // por defecto locales). No escribe nada en la base de datos.
 
@@ -73,6 +78,39 @@ const e = await (await validar(sa, { capituloId: "demo:demo-con-errores", paquet
 if (e.estado === "validado") check("…el capítulo con errores no supera la validación", e.ok === false && e.errores.length >= 4);
 check("un id que no es de demostración → 404", (await validar(sa, { capituloId: "cualquier-tema", paquete })).status === 404);
 check("las respuestas no exponen rutas del sistema", !RUTA_SISTEMA.test(JSON.stringify([vj, e])));
+
+console.log("\n · POST /api/admin/revision/validar-paquete (paquete subido)");
+const subir = (cookie, cuerpo, cab = {}) =>
+  fetch(`${BASE}/api/admin/revision/validar-paquete`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}), ...cab },
+    body: typeof cuerpo === "string" ? cuerpo : JSON.stringify(cuerpo),
+  });
+const texto = JSON.stringify(paquete);
+check("anónimo → 401", (await subir(null, texto)).status === 401);
+check("DOCENTE → 403", (await subir(docente, texto)).status === 403);
+check("DIRECTOR → 403", (await subir(director, texto)).status === 403);
+check("JSON roto → 400", (await subir(sa, "{roto")).status === 400);
+check("cuerpo vacío → 400", (await subir(sa, "")).status === 400);
+check("raíz que no es objeto → 400", (await subir(sa, "[]")).status === 400);
+check("más de 2 MiB → 413", (await subir(sa, JSON.stringify({ unidad: { tema: "a".repeat(2 * 1024 * 1024 + 10) } }))).status === 413);
+check("tipo distinto de JSON → 415", (await subir(sa, texto, { "content-type": "text/plain" })).status === 415);
+const s = await subir(sa, texto);
+const sj = await s.json();
+const espera = process.env.REVISION_HTTP_CATALOGO;
+if (sj.resultado?.estado === "fallo_ejecucion") {
+  check(
+    "SUPERADMIN sin catálogo utilizable en el servidor → fallo explícito, nunca «validado» ni identidad",
+    s.status === 200 && sj.resultado.ok === false && sj.identidad === null && espera !== "configurado",
+    JSON.stringify(sj.resultado.fallo),
+  );
+  console.log(`    (fallo: ${sj.resultado.fallo?.tipo})`);
+} else {
+  check("SUPERADMIN con catálogo en el servidor → validación real con identidad", s.status === 200 && sj.resultado?.estado === "validado" && sj.identidad != null && espera !== "ausente", JSON.stringify(sj).slice(0, 300));
+  const m = await (await subir(sa, JSON.stringify(PAQUETES_DEMOSTRACION[1].paquete))).json();
+  check("…un paquete con errores no supera la validación", m.resultado?.estado === "validado" && m.resultado.ok === false && m.resultado.errores.length >= 4);
+}
+check("las respuestas del paquete subido no exponen rutas del sistema", !RUTA_SISTEMA.test(JSON.stringify(sj)));
 
 console.log(`\nRevisión curricular (HTTP): ${ok} correctas, ${fallos.length} fallidas`);
 process.exit(fallos.length ? 1 : 0);

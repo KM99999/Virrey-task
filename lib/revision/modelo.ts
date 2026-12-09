@@ -24,7 +24,7 @@ import type { ResultadoValidacion } from "@/lib/ingesta/tipos";
 // Los componentes de cliente toman el tipo de aquí, no de `lib/ingesta` (regla del puente T4).
 export type { ResultadoValidacion };
 
-export type FuenteCapitulo = "demostracion" | "base_de_datos";
+export type FuenteCapitulo = "demostracion" | "base_de_datos" | "paquete_subido";
 export type Json = Record<string, unknown>;
 
 /** Lo que el validador dejó en la fila al importar (`informeValidacion`), sin reinterpretarlo. */
@@ -52,6 +52,62 @@ export interface OpcionCapitulo {
   id: string;
   titulo: string;
   fuente: FuenteCapitulo;
+}
+
+/** Identidad de la unidad según T6.1 (la que le daría la importación), sólo para mostrarla. */
+export type IdentidadVista =
+  | { ok: true; origen: "CATALOGO" | "DERIVADA"; capituloId: string; competenciaId: string; clave: string; capituloDeclarado: string | null }
+  | { ok: false; codigo: string; mensaje: string };
+
+/** Mismo tope que el puente (`MAX_ENTRADA_MOTOR`). */
+export const MAX_PAQUETE_BYTES = 2 * 1024 * 1024;
+
+const SECCIONES_PAQUETE = ["metadata_catalogo", "unidad", "metodos", "procedimientos", "ejercicios"];
+
+/**
+ * Comprobación del archivo EN EL NAVEGADOR, antes de enviarlo: extensión,
+ * tamaño, vacío, JSON y forma mínima. No valida el contrato (eso es T3 en el
+ * servidor): sólo evita enviar lo que claramente no es un paquete.
+ */
+export function comprobarArchivoPaquete(
+  nombre: string,
+  bytes: number,
+  texto: string,
+): { ok: true; paquete: Json } | { ok: false; mensaje: string } {
+  if (!/\.json$/i.test(nombre)) return { ok: false, mensaje: "Elige un archivo .json." };
+  if (bytes === 0 || !texto.trim()) return { ok: false, mensaje: "El archivo está vacío." };
+  if (bytes > MAX_PAQUETE_BYTES) return { ok: false, mensaje: "El archivo supera el tamaño máximo (2 MiB)." };
+  let valor: unknown;
+  try {
+    valor = JSON.parse(texto);
+  } catch {
+    return { ok: false, mensaje: "El archivo no es un JSON válido." };
+  }
+  if (!valor || typeof valor !== "object" || Array.isArray(valor)) return { ok: false, mensaje: "El archivo no es un paquete curricular: la raíz debe ser un objeto JSON." };
+  if (!SECCIONES_PAQUETE.some((k) => k in (valor as Json))) {
+    return { ok: false, mensaje: "El archivo no parece un paquete curricular v2.2 (no trae metadata_catalogo, unidad, metodos, procedimientos ni ejercicios)." };
+  }
+  return { ok: true, paquete: valor as Json };
+}
+
+/** Un paquete subido como capítulo de la revisión: temporal, de sólo lectura, nunca en la base. */
+export function capituloDePaqueteSubido(nombreArchivo: string, paquete: Json): CapituloRevision {
+  const u = objeto(paquete.unidad);
+  const m = objeto(paquete.metadata_catalogo);
+  return {
+    id: "paquete-subido",
+    fuente: "paquete_subido",
+    titulo: texto(u.tema) ?? nombreArchivo,
+    paquete,
+    publicacion: {
+      estado: "Paquete subido (temporal)",
+      version: texto(m.version),
+      nota: "No está en la base de datos ni se guarda: desaparece al descartarlo o cerrar la página.",
+    },
+    edicion: { disponible: false, motivo: "Paquete subido: sólo revisión. El archivo original no se modifica." },
+    validacion: { disponible: true, motivo: "Validador real (Python T1–T3) con el catálogo CNEB configurado en el servidor." },
+    evidencia: {},
+  };
 }
 
 /** Virrey: exactamente tres pistas por ejercicio. */

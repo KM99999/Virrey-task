@@ -13,11 +13,19 @@
 //   P · validador REAL (Python T1–T3) sobre los capítulos de demostración,
 //       si hay intérprete: el correcto pasa; el de errores da los errores
 //       esperados. Sin intérprete, se OMITE y lo dice.
+//   U · paquete SUBIDO (vista previa, sin importar): comprobación del archivo
+//       en el navegador, manejador de POST /api/admin/revision/validar-paquete
+//       (roles, 415/413/400, la petición no elige nada), identidad T6.1, y el
+//       validador REAL con un catálogo sintético temporal: paquete correcto,
+//       respuesta incorrecta, LaTeX, narración con LaTeX, combinaciones,
+//       versión no admitida, «verificado_sympy» ignorado, catálogo ausente o
+//       inválido, Python ausente, y nada del paquete en los registros.
 //   B · capítulos de la base de datos (PGlite, si hay INGESTA_PGLITE_DIR):
 //       sólo catálogo base importado; nunca el banco privado ni el catálogo
 //       de un colegio que cuelguen del mismo tema; sólo lectura.
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire, register } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -62,7 +70,7 @@ const base = await prepararBase();
 
 const modelo = await imp("lib/revision/modelo.ts");
 const { PAQUETES_DEMOSTRACION } = await imp("lib/revision/demostracion.ts");
-const { manejarValidacionRevision } = await imp("lib/revision/validar.ts");
+const { manejarValidacionRevision, manejarValidacionPaquete } = await imp("lib/revision/validar.ts");
 const fuentes = await imp("lib/revision/fuentes.ts");
 const correcto = PAQUETES_DEMOSTRACION.find((p) => p.id === "demo-ecuaciones").paquete;
 const conErrores = PAQUETES_DEMOSTRACION.find((p) => p.id === "demo-con-errores").paquete;
@@ -193,6 +201,174 @@ console.log("\n · P. Validador REAL (Python T1–T3) sobre la demostración");
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · U1. Archivo del paquete (comprobación en el navegador)");
+{
+  const c = (nombre, texto, bytes = Buffer.byteLength(texto)) => modelo.comprobarArchivoPaquete(nombre, bytes, texto);
+  const bien = JSON.stringify(correcto);
+  check("un paquete válido se acepta", c("paquete.json", bien).ok === true);
+  check("extensión distinta de .json → rechazado", /\.json/.test(c("paquete.txt", bien).mensaje ?? ""));
+  check("archivo vacío → «vacío»", /vacío/.test(c("p.json", "").mensaje ?? "") && /vacío/.test(c("p.json", "   \n").mensaje ?? ""));
+  check("más de 2 MiB → «tamaño máximo»", /tamaño máximo/.test(c("p.json", bien, 2 * 1024 * 1024 + 1).mensaje ?? ""));
+  check("JSON mal formado → «no es un JSON válido»", /JSON válido/.test(c("p.json", "{no es json").mensaje ?? ""));
+  check("raíz que no es objeto (lista, número) → rechazado", /raíz/.test(c("p.json", "[1,2]").mensaje ?? "") && /raíz/.test(c("p.json", "42").mensaje ?? ""));
+  check("objeto sin ninguna sección de paquete → rechazado", /paquete curricular/.test(c("p.json", '{"hola":1}').mensaje ?? ""));
+  const cap = modelo.capituloDePaqueteSubido("mi-paquete.json", JSON.parse(bien));
+  check("capítulo subido: fuente propia, sin edición, validación con el servidor", cap.fuente === "paquete_subido" && cap.edicion.disponible === false && cap.validacion.disponible === true);
+  check("…título del tema y versión del paquete, sin inventar", cap.titulo === correcto.unidad.tema && cap.publicacion.version === "2.2");
+  check("…sin evidencia de importación (no está en la base)", Object.keys(cap.evidencia).length === 0 && /No está en la base/.test(cap.publicacion.nota));
+}
+
+console.log("\n · U2. POST /api/admin/revision/validar-paquete (manejador)");
+const peticionPaquete = (cuerpo, cabeceras = {}) =>
+  new Request("http://local.invalid/api/admin/revision/validar-paquete", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...cabeceras },
+    body: typeof cuerpo === "string" ? cuerpo : JSON.stringify(cuerpo),
+  });
+const SA = { usuarioId: "sa", rol: "SUPERADMIN" };
+const rp = async (cuerpo, deps, cab) => {
+  const res = await manejarValidacionPaquete(peticionPaquete(cuerpo, cab), deps);
+  return { status: res.status, json: await res.json().catch(() => null) };
+};
+{
+  const llamadas = [];
+  const informe = (extra = {}) => ({
+    estado: "validado", ok: true, errores: [], advertencias: [], resumen: {},
+    identificacion: { ciclo: "Ciclo VI", competenciaId: "C-SINT", capituloId: null, capituloVerificado: false, ...extra.identificacion },
+    catalogoConCapitulos: false, ...extra.raiz,
+  });
+  const deps = (sobre = {}) => ({ usuario: SA, validar: async (s) => (llamadas.push(s), informe()), ...sobre });
+  const texto = JSON.stringify(correcto, null, 2);
+
+  check("sin sesión → 401", (await rp(texto, deps({ usuario: null }))).status === 401);
+  check("DOCENTE → 403", (await rp(texto, deps({ usuario: { usuarioId: "d", rol: "DOCENTE" } }))).status === 403);
+  check("DIRECTOR → 403", (await rp(texto, deps({ usuario: { usuarioId: "x", rol: "DIRECTOR" } }))).status === 403);
+  check("tipo distinto de JSON → 415", (await rp(texto, deps(), { "content-type": "text/plain" })).status === 415);
+  check("Content-Length por encima de 2 MiB → 413", (await rp(texto, deps(), { "content-length": String(3 * 1024 * 1024) })).status === 413);
+  const enorme = await rp(JSON.stringify({ unidad: { tema: "a".repeat(2 * 1024 * 1024 + 10) } }), deps());
+  check("cuerpo real por encima de 2 MiB → 413 «entrada_demasiado_grande»", enorme.status === 413 && enorme.json?.codigo === "entrada_demasiado_grande", JSON.stringify(enorme.json));
+  const vacio = await rp("", deps());
+  check("cuerpo vacío → 400 «cuerpo_vacio»", vacio.status === 400 && vacio.json?.codigo === "cuerpo_vacio", JSON.stringify(vacio.json));
+  const roto = await rp("{no es json", deps());
+  check("JSON roto → 400 «json_invalido»", roto.status === 400 && roto.json?.codigo === "json_invalido");
+  const lista = await rp("[1,2,3]", deps());
+  check("raíz que no es objeto → 400 «estructura_no_admitida»", lista.status === 400 && lista.json?.codigo === "estructura_no_admitida");
+  check("…ninguno de esos rechazos (ni los de rol) ejecutó el validador", llamadas.length === 0);
+
+  const okr = await rp(texto, deps(), { "x-catalogo": "/etc/passwd" });
+  const s = llamadas.at(-1);
+  check("SUPERADMIN + paquete → 200 con {resultado, identidad}", okr.status === 200 && okr.json?.resultado?.estado === "validado" && okr.json?.identidad);
+  check("se valida el archivo EXACTO (mismos bytes) y sólo eso: ni catálogo ni opciones", s && s.paquete === texto && Object.keys(s).sort().join() === "modo,paquete" && s.modo === "predeterminada");
+  const cuerpoConOpciones = await rp({ ...correcto, catalogo: "/etc/passwd", ajustes: { conteosEstrictos: true } }, deps());
+  check("…campos extra en el JSON no cambian el catálogo ni el modo", cuerpoConOpciones.status === 200 && llamadas.at(-1).modo === "predeterminada" && Object.keys(llamadas.at(-1)).length === 2);
+
+  // Identidad T6.1 ────────────────────────────────────────────────────────
+  const id = okr.json.identidad;
+  check("catálogo SIN capítulos → identidad DERIVADA «der.…» (no oficial)", id.ok === true && id.origen === "DERIVADA" && id.capituloId.startsWith("der.") && id.clave === `cneb:${id.capituloId}:C-SINT`, JSON.stringify(id));
+  const paqCat = { ...correcto, metadata_catalogo: { ...correcto.metadata_catalogo, capitulo_id: "CAP-SINT-07" } };
+  const conCat = await rp(paqCat, deps({ validar: async () => informe({ identificacion: { capituloId: "CAP-SINT-07", capituloVerificado: true }, raiz: { catalogoConCapitulos: true } }) }));
+  check("catálogo CON capítulos y capítulo verificado → identidad del CATÁLOGO", conCat.json?.identidad?.origen === "CATALOGO" && conCat.json.identidad.capituloId === "CAP-SINT-07");
+  const noVer = await rp(paqCat, deps({ validar: async () => informe({ identificacion: { capituloId: "CAP-SINT-07", capituloVerificado: false }, raiz: { catalogoConCapitulos: true } }) }));
+  check("…capítulo no verificado contra el catálogo → sin identidad (no se inventa)", noVer.json?.identidad?.ok === false && noVer.json.identidad.codigo === "capitulo_no_verificado");
+  const sinCap = await rp(correcto, deps({ validar: async () => informe({ raiz: { catalogoConCapitulos: true } }) }));
+  check("…catálogo con capítulos y paquete sin capitulo_id → «capitulo_id_ausente»", sinCap.json?.identidad?.ok === false && sinCap.json.identidad.codigo === "capitulo_id_ausente");
+  const falloEj = await rp(texto, deps({ validar: async () => ({ estado: "fallo_ejecucion", ok: false, fallo: { tipo: "catalogo_no_configurado", mensaje: "m", reintentable: false }, ejecucion: {} }) }));
+  check("un fallo del validador se devuelve tal cual y SIN identidad", falloEj.status === 200 && falloEj.json?.resultado?.estado === "fallo_ejecucion" && falloEj.json.identidad === null);
+  const entInv = await rp(texto, deps({ validar: async () => ({ estado: "entrada_invalida", ok: false, errores: [{ severidad: "error", componente: "T3", codigo: "x", ruta: "$", mensaje: "m" }], ejecucion: {} }) }));
+  check("entrada inválida → sin identidad", entInv.json?.resultado?.estado === "entrada_invalida" && entInv.json.identidad === null);
+}
+
+console.log("\n · U3. Validador REAL (Python T1–T3) con el paquete subido");
+{
+  const { leerConfiguracion } = await imp("lib/ingesta/configuracion.ts");
+  const { crearValidadorCurricular } = await imp("lib/ingesta/puente.ts");
+  const tmp = mkdtempSync(path.join(tmpdir(), "revision-subido-"));
+  const catalogo = path.join(tmp, "catalogo.json");
+  const roto = path.join(tmp, "catalogo-roto.json");
+  writeFileSync(catalogo, readFileSync(path.join(RAIZ, "ingesta", "demo-catalogo-sintetico.json")));
+  writeFileSync(roto, '{"esto": "no es un catálogo"');
+  const conf = (env) => leerConfiguracion(env, RAIZ);
+  const python = conf({}).ok ? conf({}).configuracion.python : "";
+  const validadorCon = (env) => crearValidadorCurricular(conf(env));
+  const subir = async (paquete, env = { INGESTA_CATALOGO_CNEB: catalogo }) => (await rp(JSON.stringify(paquete), { usuario: SA, validar: validadorCon(env) })).json;
+
+  // Registro de todo lo que se escribe en consola mientras se valida.
+  const registro = [];
+  const orig = { log: console.log, error: console.error, warn: console.warn, info: console.info, write: process.stderr.write.bind(process.stderr) };
+  const capturar = () => {
+    for (const k of ["error", "warn", "info"]) console[k] = (...a) => registro.push(a.map(String).join(" "));
+    process.stderr.write = (c, ...r) => (registro.push(String(c)), true);
+  };
+  const soltar = () => {
+    Object.assign(console, { error: orig.error, warn: orig.warn, info: orig.info });
+    process.stderr.write = orig.write;
+  };
+  const MARCA = "MARCA-PRIVADA-5c1e9a";
+
+  try {
+    if (!existsSync(python)) {
+      omitidas.push("U3 (no hay intérprete de Python en este equipo)");
+      console.log("  · OMITIDA: no hay intérprete de Python (.venv) en este equipo.");
+    } else {
+      const copia = () => structuredClone(correcto);
+      capturar();
+      const a = await subir(copia());
+      const malResp = copia(); malResp.ejercicios[0].respuesta_correcta = "8"; malResp.ejercicios[0].verificado_sympy = true;
+      const b = await subir(malResp);
+      const malLatex = copia(); malLatex.ejercicios[1].enunciado_katex = "\\frac{x}{2 = 4";
+      const c = await subir(malLatex);
+      const malVoz = copia(); malVoz.ejercicios[0].locucion_avatar = `Resuelve $x^2 = 4$ ${MARCA}`;
+      const d = await subir(malVoz);
+      const malPlantilla = structuredClone(PAQUETES_DEMOSTRACION.find((p) => p.id === "demo-con-errores").paquete);
+      const e = await subir(malPlantilla);
+      const version = copia(); version.metadata_catalogo.version = "2.1";
+      const v = await subir(version);
+      const sinCatalogo = await subir(copia(), {});
+      const catalogoRoto = await subir(copia(), { INGESTA_CATALOGO_CNEB: roto });
+      const catalogoInexistente = await subir(copia(), { INGESTA_CATALOGO_CNEB: path.join(tmp, "no-existe.json") });
+      const sinPython = await subir(copia(), { INGESTA_CATALOGO_CNEB: catalogo, INGESTA_PYTHON: path.join(tmp, "no-hay-python.exe") });
+      soltar();
+
+      const err = (r, codigo, ruta) => r?.resultado?.errores?.some((h) => h.codigo === codigo && (!ruta || h.ruta === ruta));
+      check("paquete correcto: validado, sin errores, con SymPy y combinaciones reales", a?.resultado?.estado === "validado" && a.resultado.ok && a.resultado.resumen.verificacionesMatematicas > 0 && a.resultado.resumen.combinacionesVerificadas > 0, JSON.stringify(a?.resultado?.resumen ?? a?.resultado?.fallo));
+      check("…identidad DERIVADA (el catálogo sintético no trae capítulos)", a?.identidad?.ok === true && a.identidad.origen === "DERIVADA" && a.identidad.capituloId.startsWith("der."), JSON.stringify(a?.identidad));
+      check("respuesta incorrecta → error T1, aunque el paquete diga «verificado_sympy: true»", b?.resultado?.ok === false && err(b, "respuesta_incorrecta", "$.ejercicios[0].respuesta_correcta"));
+      check("LaTeX mal formado → error T2", c?.resultado?.ok === false && err(c, "latex_mal_formado", "$.ejercicios[1].enunciado_katex"));
+      check("narración con LaTeX → error T2 «latex_en_locucion»", d?.resultado?.ok === false && err(d, "latex_en_locucion"), JSON.stringify(d?.resultado?.errores?.map((h) => h.codigo)));
+      check("combinaciones de plantilla fallidas → error T1", e?.resultado?.ok === false && err(e, "combinaciones_fallidas", "$.ejercicios[4].formula_respuesta"));
+      check("versión de contrato no admitida («2.1») → no superado", v?.resultado?.ok === false && (v.resultado.errores ?? []).some((h) => /version/.test(h.ruta)), JSON.stringify(v?.resultado?.errores?.slice(0, 2) ?? v?.resultado?.estado));
+      check("sin catálogo configurado → «catalogo_no_configurado», nunca validado", sinCatalogo?.resultado?.estado === "fallo_ejecucion" && sinCatalogo.resultado.fallo.tipo === "catalogo_no_configurado" && sinCatalogo.identidad === null);
+      check("catálogo inválido → «catalogo_invalido» (no se sustituye por otro)", catalogoRoto?.resultado?.estado === "fallo_ejecucion" && catalogoRoto.resultado.fallo.tipo === "catalogo_invalido", JSON.stringify(catalogoRoto?.resultado?.fallo));
+      check("catálogo inexistente → fallo de catálogo, nunca validado", catalogoInexistente?.resultado?.estado === "fallo_ejecucion" && /catalogo/.test(catalogoInexistente.resultado.fallo.tipo), JSON.stringify(catalogoInexistente?.resultado?.fallo));
+      check("Python no disponible → «interprete_no_encontrado», nunca validado", sinPython?.resultado?.estado === "fallo_ejecucion" && sinPython.resultado.fallo.tipo === "interprete_no_encontrado");
+      const todo = JSON.stringify([a, b, c, d, e, v, sinCatalogo, catalogoRoto, catalogoInexistente, sinPython]);
+      check("las respuestas no traen rutas del sistema, del intérprete ni del catálogo", !/[A-Za-z]:\\|\/Users\/|\.venv|validar_paquete|revision-subido-|catalogo\.json/.test(todo));
+      check("las respuestas no copian el contenido del paquete en los mensajes", !todo.includes(MARCA));
+      check("nada del paquete aparece en los registros (consola / stderr)", !registro.join("\n").includes(MARCA) && !registro.join("\n").includes(correcto.ejercicios[1].enunciado_katex), `${registro.length} línea(s) registradas`);
+    }
+  } finally {
+    soltar();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+console.log("\n · U4. Seguridad de datos (estático)");
+{
+  const fuente = (f) => readFileSync(path.join(RAIZ, f), "utf8");
+  const ruta = fuente("app/api/admin/revision/validar-paquete/route.ts");
+  const manejador = fuente("lib/revision/validar.ts");
+  const prohibido = /@\/lib\/prisma|lib\/ingesta\/(importador|almacen|publica)|INGESTA_IMPORTACION|writeFile|localStorage|sessionStorage|console\.(log|info|warn|error)/;
+  check("la ruta nueva no toca la base, el importador, la publicación ni el disco", !prohibido.test(ruta));
+  check("…ni su manejador", !prohibido.test(manejador));
+  check("la ruta usa el validador del servidor (catálogo del entorno), no el de demostración", /validarPaqueteCurricular/.test(ruta) && !/validarDemostracion|demo-catalogo/.test(ruta));
+  check("la ruta exige SUPERADMIN", /exigirSuperadmin\(\)/.test(ruta));
+  const ui = fuente("components/admin/revision/revision-curricular.tsx");
+  const cargar = ui.slice(ui.indexOf("function CargarPaquete"), ui.indexOf("const VACIO") > 0 ? ui.indexOf("const VACIO") : ui.indexOf("function Selector"));
+  check("la carga del archivo en el navegador no usa localStorage ni sessionStorage", cargar.length > 100 && !/localStorage|sessionStorage|indexedDB/.test(cargar));
+  check("los paquetes de demostración siguen intactos", JSON.stringify(PAQUETES_DEMOSTRACION.find((p) => p.id === "demo-ecuaciones").paquete) === JSON.stringify(fuentes.paqueteDemostracion("demo:demo-ecuaciones")) && correcto.ejercicios[0].respuesta_correcta === "7");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 console.log("\n · B. Capítulos guardados en la base de datos (sólo lectura)");
 if (!base) {
   omitidas.push("B (falta INGESTA_PGLITE_DIR)");
@@ -244,6 +420,27 @@ if (!base) {
     check("…versión: no disponible (no se inventa)", c.publicacion.version === null);
     check("un tema de colegio (aunque su clave empiece por cneb:) no se carga", (await fuentes.cargarCapitulo("t-falso")) === null && (await fuentes.cargarCapitulo("t-cole")) === null);
     check("un id inexistente → null", (await fuentes.cargarCapitulo("no-existe")) === null);
+
+    // Validar un paquete subido NO escribe en la base (recuento de todas las tablas, antes y después).
+    const tablas = async () =>
+      JSON.stringify(
+        (await db.query("SELECT relname, n_tup_ins + n_tup_upd + n_tup_del AS cambios FROM pg_stat_user_tables ORDER BY relname")).rows,
+      );
+    const recuento = async () => {
+      const filas = {};
+      for (const { tablename } of (await db.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename")).rows)
+        filas[tablename] = Number((await db.query(`SELECT count(*)::int AS n FROM "${tablename}"`)).rows[0].n);
+      return JSON.stringify(filas);
+    };
+    const antes = await recuento();
+    const antesStats = await tablas();
+    const sub = await rp(JSON.stringify(correcto), {
+      usuario: SA,
+      validar: async () => ({ estado: "validado", ok: true, errores: [], advertencias: [], resumen: {}, identificacion: { competenciaId: "C-SINT", capituloId: null }, catalogoConCapitulos: false }),
+    });
+    check("validar un paquete subido no escribe en la base (filas de todas las tablas iguales)", sub.status === 200 && antes === (await recuento()), antes);
+    check("…ni registra inserciones, cambios o borrados", antesStats === (await tablas()));
+    check("…y la lista de capítulos reales no cambia (el subido no aparece)", (await fuentes.listarCapitulos()).filter((o) => o.fuente !== "demostracion").map((o) => o.id).join() === "t-imp");
   } catch (e) {
     check("la parte B se ejecuta sin errores", false, e?.message?.split("\n").slice(-3).join(" | "));
   } finally {

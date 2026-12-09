@@ -30,6 +30,7 @@ la página; la ruta de datos usa `exigirSuperadmin`).
 | Fuente | Contenido | Editar | Validar |
 |---|---|---|---|
 | Base de datos | Temas `cneb:` del catálogo base y sólo sus filas MAESTRO sin colegio con marca del importador. Nunca banco privado ni catálogo de colegio. | No | No: se muestra la evidencia guardada al importar |
+| Paquete subido | Un archivo JSON (≤ 2 MiB) que el SUPERADMIN elige en su equipo. Vive sólo en la memoria de la página: ni base, ni disco, ni `localStorage`/`sessionStorage`. «Descartar paquete» lo borra. | No | Sí, validador real con el catálogo **del servidor** |
 | Demostración | Dos paquetes **sintéticos** (`lib/revision/demostracion.ts`), uno con errores a propósito. Rotulados en pantalla. Activos fuera de producción, o con `REVISION_CURRICULAR_DEMO=1`. Nunca se guardan en la base. | Sí, borrador **local** del navegador | Sí, validador real |
 
 Hoy la base no tiene capítulos importados (el importador no está conectado
@@ -44,6 +45,20 @@ intérprete, modo ni archivo. Sin Python, la respuesta es `fallo_ejecucion` y
 la pantalla dice «validador no disponible». La validación queda ligada al
 contenido exacto: si el borrador cambia, el resultado se marca
 «desactualizado».
+
+**Paquete subido** (`POST /api/admin/revision/validar-paquete`, sólo
+SUPERADMIN): el cuerpo es el archivo tal cual. Se rechaza vacío, JSON roto,
+raíz que no sea objeto, > 2 MiB o tipo distinto de JSON (también en el
+navegador, antes de enviarlo). Se valida con `validarPaqueteCurricular`, es
+decir, con el catálogo de `INGESTA_CATALOGO_CNEB`; **nunca** con el
+sintético. Sin catálogo (o con uno inválido) la pantalla dice «catálogo CNEB
+no disponible» y el paquete queda sin validar; sin Python, «validador no
+disponible». La respuesta añade la identidad que le daría la importación
+(T6.1): la del catálogo si trae `capitulos[]`, o una clave derivada `der.…`
+rotulada «derivada, no oficial». No se inventan ids del MINEDU.
+`verificado_sympy` del paquete no cuenta como validación. Cambiar de paquete
+deja el resultado anterior sin efecto. No se guarda, no se importa, no se
+publica y el contenido no se registra.
 
 **Edición**: sólo en demostración, y sólo en el navegador (`localStorage`).
 Guardar no llama al servidor ni publica. No hay ninguna ruta nueva que
@@ -131,6 +146,6 @@ demostración incluidos en el código.
 
 | Comando | Qué cubre |
 |---|---|
-| `npm run qa:revision-curricular` | Modelo, ruta de validación (roles, límites, sin opciones de la petición), validador real sobre la demostración y lectura de la base en PGlite |
-| `npm run qa:revision-curricular-http` | Página y ruta con un servidor local: roles, pestañas, validación real |
+| `npm run qa:revision-curricular` | Modelo, rutas de validación (roles, límites, sin opciones de la petición), paquete subido (archivo, identidad T6.1, validador real con catálogo sintético temporal, catálogo ausente o inválido, sin Python, registros limpios), validador real sobre la demostración y lectura de la base en PGlite (sin escrituras) |
+| `npm run qa:revision-curricular-http` | Página y rutas con un servidor local: roles, pestañas, validación real, paquete subido (con `REVISION_HTTP_CATALOGO=ausente|configurado` exige el estado del catálogo del servidor) |
 | `npm run qa:s1-autorizacion` | F2 y R7 |
