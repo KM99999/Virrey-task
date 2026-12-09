@@ -5,6 +5,10 @@
 -- importado (T5, ingesta/ESQUEMA_BD_T5.md §4) y, desde T6, identidad canónica
 -- (capituloId + competenciaId), versiones inmutables con una sola vigente y
 -- controles de acceso denegados por defecto (ingesta/T6_IMPORTADOR.md §5).
+-- Desde T6.1 (B6), la tabla `paquete_curricular_ejercicios` registra qué
+-- ejercicios forman cada versión, para que un ejercicio sin cambios se
+-- REUTILICE en vez de duplicarse (ingesta/T6_1_INTEGRACION.md §1). No se toca
+-- `ejercicios_maestro_unico`.
 --
 -- ¡NO ESTÁ EN prisma/migrations A PROPÓSITO! `vercel-build` (Vercel y Render)
 -- ejecuta `prisma migrate deploy`: cualquier carpeta en prisma/migrations se
@@ -25,6 +29,9 @@
 
 -- CreateEnum
 CREATE TYPE "EstadoPaquete" AS ENUM ('IMPORTADO', 'RECHAZADO', 'FALLIDO');
+
+-- CreateEnum
+CREATE TYPE "AccionEjercicioPaquete" AS ENUM ('CREADO', 'REUTILIZADO', 'ACTUALIZADO', 'REACTIVADO');
 
 -- AlterTable
 ALTER TABLE "nodos_conocimiento" ADD COLUMN     "paqueteId" TEXT;
@@ -68,6 +75,20 @@ CREATE TABLE "paquetes_curriculares" (
     CONSTRAINT "paquetes_curriculares_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "paquete_curricular_ejercicios" (
+    "id" TEXT NOT NULL,
+    "paqueteId" TEXT NOT NULL,
+    "ejercicioId" TEXT,
+    "ruta" TEXT NOT NULL,
+    "accion" "AccionEjercicioPaquete" NOT NULL,
+    "versionEjercicio" INTEGER NOT NULL,
+    "contenido" JSONB NOT NULL,
+    "creadoEn" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "paquete_curricular_ejercicios_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE INDEX "paquetes_curriculares_codigoPaquete_idx" ON "paquetes_curriculares"("codigoPaquete");
 
@@ -76,6 +97,12 @@ CREATE INDEX "paquetes_curriculares_estado_creadoEn_idx" ON "paquetes_curricular
 
 -- CreateIndex
 CREATE INDEX "paquetes_curriculares_capituloId_competenciaId_idx" ON "paquetes_curriculares"("capituloId", "competenciaId");
+
+-- CreateIndex
+CREATE INDEX "paquete_curricular_ejercicios_ejercicioId_idx" ON "paquete_curricular_ejercicios"("ejercicioId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "paquete_curricular_ejercicios_paqueteId_ruta_key" ON "paquete_curricular_ejercicios"("paqueteId", "ruta");
 
 -- CreateIndex
 CREATE INDEX "nodos_conocimiento_paqueteId_idx" ON "nodos_conocimiento"("paqueteId");
@@ -97,6 +124,12 @@ ALTER TABLE "procedimientos" ADD CONSTRAINT "procedimientos_paqueteId_fkey" FORE
 
 -- AddForeignKey
 ALTER TABLE "paquetes_curriculares" ADD CONSTRAINT "paquetes_curriculares_importadoPorId_fkey" FOREIGN KEY ("importadoPorId") REFERENCES "usuarios"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "paquete_curricular_ejercicios" ADD CONSTRAINT "paquete_curricular_ejercicios_paqueteId_fkey" FOREIGN KEY ("paqueteId") REFERENCES "paquetes_curriculares"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "paquete_curricular_ejercicios" ADD CONSTRAINT "paquete_curricular_ejercicios_ejercicioId_fkey" FOREIGN KEY ("ejercicioId") REFERENCES "ejercicios"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 
 -- ── 7. Restricciones que Prisma no expresa (SQL manual) ────────────────────
@@ -169,11 +202,24 @@ ALTER TABLE "paquetes_curriculares"
   CHECK ("capituloId" IS NULL OR "capituloId" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$');
 
 
+-- ── T6.1 · Pertenencia de ejercicios a versiones (B6) ──────────────────────
+
+-- La versión del ejercicio que quedó tras importar es una versión real.
+ALTER TABLE "paquete_curricular_ejercicios"
+  ADD CONSTRAINT "paquete_curricular_ejercicios_version_positiva"
+  CHECK ("versionEjercicio" >= 1);
+
+-- Un mismo ejercicio no aparece dos veces en la misma versión (NULL, tras un
+-- borrado, no cuenta: PostgreSQL considera distintos dos NULL).
+CREATE UNIQUE INDEX "paquete_curricular_ejercicios_ejercicio_unico"
+  ON "paquete_curricular_ejercicios"("paqueteId", "ejercicioId");
+
+
 -- ── 8. Acceso: denegado por defecto (Supabase Data API) ────────────────────
 --
 -- Ninguna tabla del proyecto tiene RLS: si el esquema `public` está expuesto
 -- por la Data API de Supabase, `anon`/`authenticated` podrían leer o escribir
--- tablas directamente. La tabla NUEVA no hereda ese riesgo:
+-- tablas directamente. Las tablas NUEVAS no heredan ese riesgo:
 --
 --   · RLS activada y SIN políticas: para cualquier rol que no sea el dueño de
 --     la tabla ni tenga BYPASSRLS, no hay filas visibles ni escribibles.
@@ -190,13 +236,16 @@ ALTER TABLE "paquetes_curriculares"
 -- verifique en la base real.
 
 ALTER TABLE "paquetes_curriculares" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "paquete_curricular_ejercicios" ENABLE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
     EXECUTE 'REVOKE ALL ON TABLE "paquetes_curriculares" FROM anon';
+    EXECUTE 'REVOKE ALL ON TABLE "paquete_curricular_ejercicios" FROM anon';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     EXECUTE 'REVOKE ALL ON TABLE "paquetes_curriculares" FROM authenticated';
+    EXECUTE 'REVOKE ALL ON TABLE "paquete_curricular_ejercicios" FROM authenticated';
   END IF;
 END $$;

@@ -21,6 +21,7 @@
 import type { EtapaEducativa, NivelAcademico, Tema } from "@prisma/client";
 
 import { ejercicioSchema, temaSchema } from "../docente/curriculo.ts";
+import { pasosDeterministas } from "../docente/ejercicios.ts";
 import { procedimientoSchema } from "../docente/procedimientos.ts";
 import { validarEjercicio } from "../docente/validador.ts";
 import type {
@@ -31,6 +32,7 @@ import type {
   PreguntaGuardada,
 } from "./importacion-tipos.ts";
 import type { EjercicioLeido, MetodoLeido, PaqueteLeido, ProcedimientoLeido } from "./lectura.ts";
+import { comprobarSvg } from "./svg.ts";
 import type { Identificacion } from "./tipos.ts";
 
 type SinVinculos<T> = Omit<T, "nodoId" | "paqueteId" | "estado" | "autorId">;
@@ -95,10 +97,14 @@ function erroresDeEsquema(
 }
 
 function svgNoSoportado(valor: string | null | undefined, ruta: string): HallazgoImportacion | null {
-  // El almacén de imágenes sólo admite PNG/JPEG/WebP. Hasta decidir cómo servir
-  // SVG (T6_PREPARACION §3.5) no se importa un paquete que lo traiga: perderlo
-  // en silencio dejaría ejercicios sin el gráfico que necesitan.
-  return valor == null ? null : error("svg_no_soportado", ruta, "el gráfico SVG todavía no tiene destino en la app (decisión pendiente)");
+  if (valor == null) return null;
+  // T6.1: primero, ¿es seguro? (lista blanca estricta, < 5 KB, sin nada ejecutable).
+  const r = comprobarSvg(valor);
+  if (!r.ok) return error("svg_inseguro", ruta, `el gráfico SVG no es admisible: ${r.motivo}`);
+  // Aunque sea seguro, el almacén de imágenes sólo admite PNG/JPEG/WebP. Hasta
+  // aprobar un destino (T6_1_INTEGRACION §2) no se importa: perderlo en silencio
+  // dejaría ejercicios sin el gráfico que necesitan.
+  return error("svg_no_soportado", ruta, "el gráfico SVG todavía no tiene destino en la app (decisión pendiente)");
 }
 
 // ── Métodos y procedimientos ────────────────────────────────────────────────
@@ -284,6 +290,8 @@ function mapearEjercicio(
     plantilla: e.es_plantilla,
     parametros,
     respuestaFormula,
+    // Igual que el editor: los pasos del motor sobre la primera muestra.
+    pasos: pasosDeterministas(informe.muestras[0]?.enunciado ?? e.enunciado_katex, motor),
     pistas: [...e.pistas],
     capacidadCneb: e.capacidad_asociada,
     informeValidacion: { ...informe, ingesta: { verificadoPor: ["T1", "T2", "T3"], combinacionesT1: "todas" } },

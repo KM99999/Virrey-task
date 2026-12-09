@@ -11,7 +11,9 @@
  *   · las restricciones del borrador: sha256 único entre IMPORTADO, una vigente
  *     por (capituloId, competenciaId), versión única por unidad, `clave` única
  *     del tema y `ejercicios_maestro_unico (motor, nivel, enunciado) WHERE
- *     ambito = 'MAESTRO'` (con NULL distintos);
+ *     ambito = 'MAESTRO'` (con NULL distintos, y SIN mirar el estado: un
+ *     ejercicio ARCHIVADO sigue ocupando su clave, como en la base real), y
+ *     las del historial (`ejercicio_versiones`) y la pertenencia (T6.1);
  *   · `bloquearUnidad`: un cerrojo por clave que dura hasta el final de la
  *     transacción (como `pg_advisory_xact_lock`); se puede desactivar para
  *     probar que, aun sin él, las restricciones impiden dos vigentes;
@@ -24,7 +26,7 @@
 import { ErrorAlmacen } from "../lib/ingesta/importacion-tipos.ts";
 
 const clonar = (x) => structuredClone(x);
-const TABLAS = ["paquetes", "nodos", "procedimientos", "ejercicios", "auditoria", "materias"];
+const TABLAS = ["paquetes", "nodos", "procedimientos", "ejercicios", "versiones", "miembros", "auditoria", "materias"];
 
 function restriccionesVioladas(estado) {
   const unico = (filas, clave, nombre) => {
@@ -47,7 +49,10 @@ function restriccionesVioladas(estado) {
       [...estado.ejercicios.values()],
       (e) => (e.ambito === "MAESTRO" && e.motor !== null ? `${e.motor}|${e.nivel}|${e.enunciado}` : null),
       "ejercicio_maestro",
-    )
+    ) ??
+    unico([...estado.versiones.values()], (v) => `${v.ejercicioId}|${v.version}`, "otra") ??
+    unico([...estado.miembros.values()], (m) => `${m.paqueteId}|${m.ruta}`, "otra") ??
+    unico([...estado.miembros.values()], (m) => (m.ejercicioId === null ? null : `${m.paqueteId}|${m.ejercicioId}`), "otra")
   );
 }
 
@@ -197,23 +202,53 @@ export function crearAlmacenMemoria({ bloqueo = true, fallos = {} } = {}) {
           quizaFallar("crearEjercicio", d);
           const { ruta: _r, ...resto } = clonar(d);
           const id = nuevoId("eje");
-          escribir("ejercicios", { ...resto, id, institucionId: null, ambito: "MAESTRO", origen: "DETERMINISTA", validado: true });
+          escribir("ejercicios", { ...resto, id, institucionId: null, ambito: "MAESTRO", origen: "DETERMINISTA", validado: true, version: 1, imagenUrl: null });
           return id;
         },
-        async archivarContenidoDePaquete(paqueteId, cuando) {
-          quizaFallar("archivarContenidoDePaquete", paqueteId);
+        async ejerciciosDeUnidad(nodoId, capituloId, competenciaId) {
+          await pausa();
+          return [...trabajo.ejercicios.values()]
+            .filter((e) => {
+              const p = e.paqueteId ? trabajo.paquetes.get(e.paqueteId) : null;
+              return e.nodoId === nodoId && e.institucionId === null && e.ambito === "MAESTRO" && p && p.capituloId === capituloId && p.competenciaId === competenciaId;
+            })
+            .map((e) => clonar(e));
+        },
+        async actualizarEjercicio(ejercicioId, cambio) {
+          await pausa();
+          quizaFallar("actualizarEjercicio", cambio);
+          const actual = trabajo.ejercicios.get(ejercicioId);
+          if (!actual || actual.institucionId !== null || actual.ambito !== "MAESTRO" || actual.paqueteId === null) throw new ErrorAlmacen("otro", null);
+          if (cambio.anterior) {
+            const a = cambio.anterior;
+            escribir("versiones", { id: nuevoId("ver"), ejercicioId, version: a.version, enunciado: a.enunciado, respuestaCorrecta: a.respuestaCorrecta, pasos: clonar(a.pasos), pistas: [...a.pistas], imagenUrl: a.imagenUrl, creadoPorId: cambio.autorId });
+          }
+          const { ruta: _r, ...datos } = clonar(cambio.datos);
+          const version = cambio.anterior ? cambio.anterior.version + 1 : cambio.versionActual;
+          escribir("ejercicios", { ...actual, ...datos, version, validado: true });
+          return version;
+        },
+        async archivarEjercicios(filas, cuando) {
+          quizaFallar("archivarEjercicios", filas);
+          for (const f of filas) {
+            const e = trabajo.ejercicios.get(f.id);
+            escribir("ejercicios", { ...e, estado: "ARCHIVADO", metadatos: { ...e.metadatos, ingestaArchivo: { estadoAntesDeArchivar: f.estado, archivadoEn: cuando.toISOString() } } });
+          }
+          return filas.length;
+        },
+        async registrarMiembro(d) {
+          quizaFallar("registrarMiembro", d);
+          escribir("miembros", { ...clonar(d), id: nuevoId("mie") });
+        },
+        async archivarProcedimientosDePaquete(paqueteId, cuando) {
+          quizaFallar("archivarProcedimientosDePaquete", paqueteId);
           let procedimientos = 0;
-          let ejercicios = 0;
           const delPaquete = (f) => f.paqueteId === paqueteId && f.institucionId === null && f.ambito === "MAESTRO" && f.estado !== "ARCHIVADO";
           for (const f of [...trabajo.procedimientos.values()].filter(delPaquete)) {
             escribir("procedimientos", { ...f, estado: "ARCHIVADO", estadoAntesDeArchivar: f.estado, archivadoEn: cuando });
             procedimientos++;
           }
-          for (const f of [...trabajo.ejercicios.values()].filter(delPaquete)) {
-            escribir("ejercicios", { ...f, estado: "ARCHIVADO", metadatos: { ...f.metadatos, ingestaArchivo: { estadoAntesDeArchivar: f.estado } } });
-            ejercicios++;
-          }
-          return { procedimientos, ejercicios };
+          return procedimientos;
         },
         async retirarVigencia(paqueteId, cuando) {
           await pausa();

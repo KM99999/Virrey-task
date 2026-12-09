@@ -14,6 +14,8 @@
 >
 > **T6 — importador transaccional** (núcleo, sin interfaz ni migración aplicada):
 > `lib/ingesta/importador.ts`; ver [`T6_IMPORTADOR.md`](T6_IMPORTADOR.md).
+> Integración y bloqueos (B6, SVG, motores, Python, verificación con BD real):
+> [`T6_1_INTEGRACION.md`](T6_1_INTEGRACION.md).
 
 Paquete Python independiente que verifica, con SymPy, los ejercicios de los
 paquetes curriculares **sin confiar** en las respuestas que traen ni en su campo

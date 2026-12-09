@@ -13,8 +13,9 @@
  *   6. lectura estructural de esos mismos bytes
  *   7. identidad (capitulo_id verificado + competencia_id) y motor (N1)
  *   8. correspondencia con los modelos de la app (pura, sin BD)
- *   9. UNA transacción: bloqueo de la unidad → versión nueva → contenido →
- *      archivar la versión anterior → marcar vigente → auditoría
+ *   9. UNA transacción: bloqueo de la unidad → versión nueva → contenido
+ *      (ejercicios REconciliados con los de la unidad, T6.1 · B6) → archivar
+ *      lo que la versión anterior tenía y ésta no → marcar vigente → auditoría
  *  10. fuera de la transacción: registro RECHAZADO/FALLIDO si no se importó
  *
  * No depende de Next, Prisma ni `server-only`: recibe sus dependencias
@@ -28,6 +29,7 @@ import { MAX_ENTRADA_MOTOR } from "./configuracion.ts";
 import { resolverIdentidad } from "./identidad.ts";
 import {
   ErrorAlmacen,
+  type CambiosEjercicios,
   type CodigoImportacion,
   type ConteosImportacion,
   type ContextoImportacion,
@@ -41,6 +43,7 @@ import {
 import { leerPaquete } from "./lectura.ts";
 import { mapearPaquete, type PlanImportacion } from "./mapeo.ts";
 import { resolverMotor } from "./motores.ts";
+import { reconciliarEjercicios } from "./reconciliacion.ts";
 import type { ResultadoValidado } from "./tipos.ts";
 import type { Tema } from "@prisma/client";
 
@@ -116,6 +119,7 @@ export async function importarPaqueteCurricular(
     versionAnteriorId: null,
     motor,
     conteos: SIN_CONTEOS,
+    cambiosEjercicios: null,
     errores: [],
     advertencias,
     reintentable: false,
@@ -259,6 +263,7 @@ export async function importarPaqueteCurricular(
         ejercicios: plan.ejercicios.length,
         omitidos: plan.omitidos,
       },
+      cambiosEjercicios: hecho.cambios,
     });
   } catch (e) {
     const { codigo, ruta, mensaje, reintentable } = traducirError(e);
@@ -290,7 +295,7 @@ async function persistir(
   tx: Parameters<Parameters<DependenciasImportador["almacen"]["transaccion"]>[0]>[0],
   plan: PlanImportacion,
   c: Contexto9,
-): Promise<{ paqueteId: string; version: number; versionAnteriorId: string | null }> {
+): Promise<{ paqueteId: string; version: number; versionAnteriorId: string | null; cambios: CambiosEjercicios }> {
   const { capituloId, competenciaId, clave } = c.identidad;
   const autorId = c.contexto.usuarioId;
 
@@ -309,6 +314,13 @@ async function persistir(
   }
   if (Boolean(nodo) !== Boolean(vigente)) {
     throw new AbortoImportacion("estado_inconsistente", "$", "la unidad tiene tema sin versión vigente o al revés");
+  }
+
+  // T6.1: con `omitir_items`, un ítem inválido de una CORRECCIÓN no tiene
+  // contrapartida en el plan y su versión anterior (válida) se archivaría sin
+  // que nadie lo decidiera. Una corrección debe llegar completa.
+  if (vigente && plan.omitidos > 0) {
+    throw new AbortoImportacion("omision_en_correccion", "$", "una versión corregida no puede omitir ítems: corrige o retira los inválidos");
   }
 
   const version = (await tx.ultimaVersion(capituloId, competenciaId)) + 1;
@@ -362,23 +374,51 @@ async function persistir(
   for (const p of [...plan.metodos, ...plan.procedimientos]) {
     await conRuta(p.ruta, () => tx.crearProcedimiento({ ...p, nodoId, paqueteId, estado, autorId }));
   }
-  for (const e of plan.ejercicios) {
-    await conRuta(e.ruta, () =>
-      tx.crearEjercicio({
-        ...e,
-        nodoId,
-        paqueteId,
-        estado,
-        autorId,
-        informeValidacion: { ...e.informeValidacion, ingesta: { ...(e.informeValidacion.ingesta as object), sha256: c.sha256 } },
-      }),
-    );
+  // ── Ejercicios (T6.1 · B6): la MISMA fila en todas las versiones de la unidad ──
+  const existentes = nodo ? await tx.ejerciciosDeUnidad(nodoId, capituloId, competenciaId) : [];
+  const rec = reconciliarEjercicios(plan.ejercicios, existentes);
+  if (!rec.ok) throw new AbortoImportacion(rec.codigo, rec.ruta, rec.mensaje);
+  const cambios: CambiosEjercicios = { creados: 0, reutilizados: 0, actualizados: 0, reactivados: 0, archivados: 0 };
+  for (const d of rec.decisiones) {
+    const e = d.plan;
+    const informeValidacion = { ...e.informeValidacion, ingesta: { ...(e.informeValidacion.ingesta as object), sha256: c.sha256 } };
+    let ejercicioId: string;
+    let versionEjercicio: number;
+    if (d.accion === "CREADO") {
+      ejercicioId = await conRuta(e.ruta, () => tx.crearEjercicio({ ...e, nodoId, paqueteId, estado, autorId, informeValidacion }));
+      versionEjercicio = 1;
+      cambios.creados++;
+    } else {
+      const x = d.existente!;
+      ejercicioId = x.id;
+      if (d.accion === "REUTILIZADO") {
+        versionEjercicio = x.version;
+        cambios.reutilizados++;
+      } else {
+        // Como el editor: la fila conserva su tema, su paquete de origen y, si
+        // sigue activa, su estado; reactivada, toma el de la unidad.
+        versionEjercicio = await conRuta(e.ruta, () =>
+          tx.actualizarEjercicio(x.id, {
+            datos: { ...e, estado: d.accion === "REACTIVADO" ? estado : x.estado, informeValidacion },
+            anterior: d.subeVersion ? x : null,
+            versionActual: x.version,
+            autorId,
+          }),
+        );
+        if (d.accion === "REACTIVADO") cambios.reactivados++;
+        else cambios.actualizados++;
+      }
+    }
+    const { ruta, ...contenido } = e;
+    await tx.registrarMiembro({ paqueteId, ejercicioId, ruta, accion: d.accion, versionEjercicio, contenido });
   }
+  // Lo que la unidad tenía y esta versión ya no trae se ARCHIVA (no se borra).
+  cambios.archivados = await tx.archivarEjercicios(rec.archivar, c.cuando);
 
-  // N2: la versión anterior se conserva entera; sólo deja de ser vigente y su
-  // contenido se ARCHIVA (no se borra ni se reescribe).
+  // N2: la versión anterior se conserva entera; deja de ser vigente y sus
+  // procedimientos se ARCHIVAN (no se borran ni se reescriben).
   if (vigente) {
-    await tx.archivarContenidoDePaquete(vigente.id, c.cuando);
+    await tx.archivarProcedimientosDePaquete(vigente.id, c.cuando);
     await tx.retirarVigencia(vigente.id, c.cuando);
   }
   await tx.marcarVigente(paqueteId);
@@ -386,9 +426,9 @@ async function persistir(
     usuarioId: autorId,
     accion: "importar_paquete",
     paqueteId,
-    datos: { sha256: c.sha256, capituloId, competenciaId, version, versionAnteriorId: vigente?.id ?? null },
+    datos: { sha256: c.sha256, capituloId, competenciaId, version, versionAnteriorId: vigente?.id ?? null, ejercicios: { ...cambios } },
   });
-  return { paqueteId, version, versionAnteriorId: vigente?.id ?? null };
+  return { paqueteId, version, versionAnteriorId: vigente?.id ?? null, cambios };
 }
 
 async function conRuta<T>(ruta: string, fn: () => Promise<T>): Promise<T> {

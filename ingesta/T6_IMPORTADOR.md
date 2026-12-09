@@ -18,6 +18,11 @@
 >    (`motor_sin_correspondencia`). Ver §6.
 >
 > El resto de bloqueos está en §12.
+>
+> **T6.1** ([`T6_1_INTEGRACION.md`](T6_1_INTEGRACION.md)) resolvió B6: los
+> ejercicios se reconcilian entre versiones. También añadió la comprobación
+> estricta de SVG y corrigió dos defectos (`omitir_items` en una corrección y
+> los pasos del motor). Este documento ya refleja esos cambios.
 
 Documentos de partida:
 
@@ -38,6 +43,8 @@ lib/ingesta/
   identidad.ts             D2/D4: (capitulo_id, competencia_id) → clave cneb:…
   motores.ts               N1: motor_id → enum Tema (sólo correspondencias inequívocas)
   mapeo.ts                 paquete → filas de la app (pura), con los esquemas zod de la app
+  reconciliacion.ts        T6.1 · B6: ejercicios de la versión nueva frente a los de la unidad (pura)
+  svg.ts                   T6.1: comprobación estricta de `grafico_svg` (lista blanca, < 5 KB)
   almacen-prisma.ts        adaptador del puerto sobre una transacción interactiva de Prisma
   importador-servidor.ts   cableado de servidor ("server-only"): validador T4 + adaptador
 ```
@@ -81,8 +88,8 @@ Decisiones de diseño:
 | 6 | `importable` y, con `revertir`, `ok` | `validacion_con_errores`, con los hallazgos T1–T3 y sus rutas |
 | 7 | Lectura estructural de los mismos bytes; sólo catálogo maestro | `estructura_invalida`, `institucion_no_admitida` |
 | 8 | Identidad (§4) y motor (§6) | `capitulo_id_ausente`, `capitulo_id_discrepante`, `capitulo_no_verificado`, `competencia_no_identificada`, `motor_sin_correspondencia`, `motor_incoherente` |
-| 9 | Correspondencia pura con los modelos (§3) | `excede_limite_app`, `ejercicio_no_valido_app`, `motor_no_reproduce`, `enunciado_repetido`, `svg_no_soportado`, `etapa_no_admitida`, `grado_no_admitido` |
-| 10 | **Una** transacción (§7) | `colision_clave_tema`, `colision_ejercicio_maestro`, `estado_inconsistente`, `conflicto_concurrente` (reintentable), `error_base_datos` |
+| 9 | Correspondencia pura con los modelos (§3) | `excede_limite_app`, `ejercicio_no_valido_app`, `motor_no_reproduce`, `enunciado_repetido`, `svg_inseguro`, `svg_no_soportado`, `etapa_no_admitida`, `grado_no_admitido` |
+| 10 | **Una** transacción (§7) | `colision_clave_tema`, `colision_ejercicio_maestro`, `ejercicio_archivado_fuera_de_ingesta`, `omision_en_correccion`, `estado_inconsistente`, `conflicto_concurrente` (reintentable), `error_base_datos` |
 | 11 | Fuera de la transacción: registrar el intento RECHAZADO o FALLIDO | Si el registro también falla, se devuelve el motivo original. |
 
 El resultado (`ResultadoImportacion`) lleva:
@@ -107,7 +114,8 @@ Cada fila se comprueba con los **mismos** esquemas zod del editor de la app
 | `unidad` | `NodoConocimiento` | `clave = cneb:<capitulo_id>:<competencia_id>`, `titulo = unidad.tema`, `etapa`, `cursoMin = grado`, `motor`, `materiaId` (`MAT`), `paqueteId`, `institucionId = null` |
 | `metodos[]` | `Procedimiento` `METODO` | Un paso: `escribe = formula_katex`, `explica = locucion_avatar`. `descripcion = explicacion_avatar`, `ejemplo = ejemplo_katex`. |
 | `procedimientos[]` | `Procedimiento` `PROCEDIMIENTO` | Pasos ordenados por `orden`. `ahora_tu` pasa a ser la única pregunta. `capacidadCneb`. Los títulos de los pasos van en `metadatos.ingesta`. |
-| `ejercicios[]` | `Ejercicio` | `nivel` según la dificultad. Las plantillas pasan a **parámetros de lista** (§3.1). `respuestaCorrecta` es la que fija `validarEjercicio` (la de la 1.ª combinación en una plantilla). `capacidadCneb`. `formula_katex` y `locucion_avatar` van en `metadatos` (D1). |
+| `ejercicios[]` | `Ejercicio` | `nivel` según la dificultad. Las plantillas pasan a **parámetros de lista** (§3.1). `respuestaCorrecta` es la que fija `validarEjercicio` (la de la 1.ª combinación en una plantilla). `capacidadCneb`. `formula_katex` y `locucion_avatar` van en `metadatos` (D1). `pasos`: los del motor determinista, igual que el editor (T6.1). En una corrección, la MISMA fila se reutiliza o se actualiza (§5). |
+| pertenencia (T6.1) | `PaqueteEjercicio` (borrador) | Una fila por ejercicio y versión: `accion`, `versionEjercicio` y la copia exacta de lo importado (`contenido`) |
 
 Reglas comunes a todo lo importado:
 
@@ -162,17 +170,27 @@ Cada fila IMPORTADO de `paquetes_curriculares` es una **versión inmutable**.
 1. La versión nueva se crea con `vigente = false` y `version` igual al
    máximo + 1.
 2. Su contenido se crea colgando de **ella**.
-3. El contenido de la versión anterior se **archiva**:
-   - en un procedimiento, `estado = ARCHIVADO`, `estadoAntesDeArchivar` y
-     `archivadoEn`;
-   - en un ejercicio, `estado = ARCHIVADO` y
+3. Los **procedimientos** de la versión anterior se **archivan**
+   (`estado = ARCHIVADO`, `estadoAntesDeArchivar` y `archivadoEn`). Sólo se
+   tocan filas con ese `paqueteId` **y** del catálogo maestro.
+4. Los **ejercicios** se **reconcilian** (T6.1, B6; detalle en
+   `T6_1_INTEGRACION.md` §1). Un ejercicio es la **misma fila** en todas las
+   versiones de su unidad:
+   - si es idéntico, se reutiliza;
+   - si cambia, se edita como en el editor (con `ejercicio_versiones` si cambia
+     la respuesta o las pistas);
+   - si la versión anterior de la ingesta lo había archivado, se reactiva;
+   - si la versión nueva ya no lo trae, se archiva, con
      `metadatos.ingestaArchivo.estadoAntesDeArchivar`.
 
-   Sólo se tocan filas con ese `paqueteId` **y** del catálogo maestro. Nada se
-   borra ni se reescribe.
-4. La anterior pasa a `vigente = false` y recibe `reemplazadoEn`.
-5. La nueva pasa a `vigente = true`, como **último** paso antes de la
+   `paquete_curricular_ejercicios` guarda qué ejercicios forman cada versión y
+   la copia exacta de su contenido. Nada se borra.
+5. La anterior pasa a `vigente = false` y recibe `reemplazadoEn`.
+6. La nueva pasa a `vigente = true`, como **último** paso antes de la
    auditoría.
+7. Una corrección no puede omitir ítems (`omitir_items`): si lo hiciera, su
+   contrapartida válida se archivaría sin que nadie lo decidiera
+   (`omision_en_correccion`).
 
 Todo ocurre en la misma transacción. Si falla cualquier paso, la versión
 vigente sigue siendo la anterior y su contenido queda intacto (probado en §10,
@@ -258,6 +276,7 @@ Reglas:
 | Mismo título, otro capítulo | Otra unidad (el título no identifica) |
 | Dos ejercicios iguales (nivel + enunciado) en un paquete | `enunciado_repetido`, antes de la transacción |
 | Ejercicio con motor igual a otro maestro (semilla u otra unidad) | `colision_ejercicio_maestro`, con su ruta. No se toca el existente. |
+| Ejercicio igual al de la versión anterior de la MISMA unidad | Se reutiliza la misma fila (T6.1). Ya no choca con su copia archivada. |
 | Ejercicio igual a uno de un colegio | Se importa: son ámbitos distintos y el del colegio no se toca. |
 
 ## 9. Controles de seguridad
@@ -284,6 +303,12 @@ Reglas:
 - Sin contenido del paquete en mensajes, registros ni auditoría: sólo códigos,
   rutas, conteos y el sha256.
 - Los errores de base de datos no propagan su mensaje.
+- `grafico_svg` (T6.1): lista blanca estricta y rechazo, menos de 5 KB, sin
+  scripts, eventos, referencias externas, DOCTYPE ni entidades
+  (`svg_inseguro`).
+- Una versión nueva sólo reutiliza, edita o archiva ejercicios importados por
+  **su** unidad (T6.1). Nunca toca los de la semilla, los de un colegio ni los
+  de otra unidad.
 
 **Preparados en el borrador SQL, NO activos** (no hay migración aplicada):
 
@@ -326,7 +351,7 @@ Ninguna necesita una base de datos.
 
 ```bash
 npm run typecheck
-npm run qa:ingesta-importador     # 126 comprobaciones (A–I)
+npm run qa:ingesta-importador     # 188 comprobaciones (A–K)
 npm run qa:ingesta-tipos-prisma   # borrador → prisma generate (URL de marcador) → tsc
 npm run qa:ingesta-puente
 node --experimental-strip-types --no-warnings qa/ingesta-t6-preparacion.mjs
@@ -337,7 +362,8 @@ Qué prueba cada parte de `qa/ingesta-importador.mjs`:
 
 | Parte | Con qué | Qué prueba |
 |---|---|---|
-| A–G | Almacén **en memoria** (`qa/ingesta-almacen-memoria.mjs`) + validador **falso** | Lógica: rechazos, identidad, versiones, atomicidad (fallos inyectados en cada operación), concurrencia con y sin bloqueo, propiedad, motor y colisión B6. **Simula** las restricciones únicas y el aislamiento de PostgreSQL. |
+| A–G, J | Almacén **en memoria** (`qa/ingesta-almacen-memoria.mjs`) + validador **falso** | Lógica: rechazos, identidad, versiones, atomicidad (fallos inyectados en cada operación), concurrencia con y sin bloqueo, propiedad, motor y la reconciliación de ejercicios de B6 (J). **Simula** las restricciones únicas y el aislamiento de PostgreSQL. |
+| K | Funciones puras | Comprobación estricta de SVG (29 rechazos, 2 válidos) y su efecto en el importador |
 | H | Adaptador Prisma con transacción **falsa** | Qué filtros y qué datos se envían: el SQL del bloqueo parametrizado, `MAESTRO` en escrituras y archivo, la traducción de P2002 y que no se filtran mensajes. **No** prueba PostgreSQL. |
 | I | Puente T4 + **Python real** + almacén en memoria | Punta a punta con catálogo y paquetes **sintéticos**: importación válida (sin motor y con `lineales`); competencia desconocida, respuesta incorrecta (T1), LaTeX inválido (T2), combinación de plantilla que falla, capítulo ausente, desconocido o de otra competencia; catálogo sin `capitulos[]` |
 
@@ -361,9 +387,9 @@ importador, hay que verificar en una base desechable o en staging:
 |---|---|---|
 | 1 | **D2:** el catálogo no tiene `capitulos[]` con ids oficiales | Ningún paquete real se importa (`capitulo_no_verificado`). |
 | 2 | **N1:** el `motor_id` del cliente (`algebra_simbolica_v1`) no tiene correspondencia | Los paquetes con ese motor se rechazan. |
-| 3 | **B6:** `ejercicios_maestro_unico` no excluye ARCHIVADO | Una corrección **con motor** que conserve un ejercicio de la versión anterior choca con su propia fila archivada (`colision_ejercicio_maestro`). Sin motor (`NULL`) no ocurre. No se tocó el índice: hace falta una migración aprobada (ESQUEMA_BD_T5 §6.1). |
+| 3 | ~~**B6:** `ejercicios_maestro_unico` no excluye ARCHIVADO~~ | **Resuelto en T6.1** sin tocar el índice: los ejercicios se reutilizan entre versiones. Falta verificarlo en una base real (`T6_1_INTEGRACION.md` §5). |
 | 4 | Aprobación del borrador A ampliado + migración | El adaptador no se puede usar contra la base actual. |
-| 5 | `grafico_svg` sin destino (el almacén de imágenes sólo admite PNG/JPEG/WebP) | Un paquete con SVG se rechaza (`svg_no_soportado`). |
+| 5 | `grafico_svg` sin destino (el almacén de imágenes sólo admite PNG/JPEG/WebP) | Un SVG peligroso se rechaza con `svg_inseguro`; uno seguro, con `svg_no_soportado`. La propuesta de destino está en `T6_1_INTEGRACION.md` §2.3. |
 | 6 | Python en el servidor de despliegue (T4) | Sin él, `validacion_no_disponible`. |
 | 7 | D6 (política de lote) y N3 (estado inicial) | Se usan los valores seguros: `revertir` y `BORRADOR`. |
 
@@ -383,6 +409,8 @@ importador, hay que verificar en una base desechable o en staging:
   - el historial de versiones;
   - publicar lo importado en BORRADOR.
 - Que el editor edite los parámetros de lista.
-- Resolver B6, el destino del SVG y las correspondencias N1 cuando el cliente
-  responda.
+- Resolver el destino del SVG y las correspondencias N1 cuando el cliente
+  responda (B6 quedó resuelto en T6.1).
+- El transporte remoto hacia el servicio de validación en Python
+  (`T6_1_INTEGRACION.md` §4).
 - Pruebas de integración con PostgreSQL real.

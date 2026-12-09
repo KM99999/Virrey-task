@@ -21,12 +21,15 @@ import type { EstadoContenido, Prisma } from "@prisma/client";
 import {
   ErrorAlmacen,
   type AlmacenImportacion,
+  type DatosActualizacionEjercicio,
   type DatosAuditoria,
   type DatosEjercicio,
+  type DatosMiembro,
   type DatosIntento,
   type DatosNodo,
   type DatosPaquete,
   type DatosProcedimiento,
+  type EjercicioExistente,
   type NodoExistente,
   type OperacionesTransaccion,
   type RestriccionUnica,
@@ -44,8 +47,43 @@ export type CrearNodo = DatosNodo & { institucionId: null };
 type ContenidoMaestro = { institucionId: null; ambito: "MAESTRO"; origen: "DETERMINISTA"; metadatos: Json };
 export type CrearProcedimiento = Omit<DatosProcedimiento, "ruta" | "pasos" | "preguntas" | "informeVerificacion" | "metadatos"> &
   ContenidoMaestro & { pasos: Json; preguntas: Json; verificado: true; verificadoEn: Date; informeVerificacion: Json };
-export type CrearEjercicio = Omit<DatosEjercicio, "ruta" | "parametros" | "informeValidacion" | "metadatos"> &
-  ContenidoMaestro & { parametros: Json; validado: true; validadoEn: Date; informeValidacion: Json };
+export type CrearEjercicio = Omit<DatosEjercicio, "ruta" | "parametros" | "pasos" | "informeValidacion" | "metadatos"> &
+  ContenidoMaestro & { parametros: Json; pasos: Json; validado: true; validadoEn: Date; informeValidacion: Json };
+export type ActualizarEjercicio = Omit<DatosActualizacionEjercicio["datos"], "ruta" | "parametros" | "pasos" | "informeValidacion" | "metadatos"> & {
+  parametros: Json;
+  pasos: Json;
+  validado: true;
+  validadoEn: Date;
+  informeValidacion: Json;
+  metadatos: Json;
+  version?: { increment: 1 };
+};
+export type CrearMiembro = Omit<DatosMiembro, "contenido"> & { contenido: Json };
+
+const SELECCION_EXISTENTE = {
+  id: true,
+  paqueteId: true,
+  motor: true,
+  nivel: true,
+  enunciado: true,
+  respuestaCorrecta: true,
+  plantilla: true,
+  parametros: true,
+  respuestaFormula: true,
+  pasos: true,
+  pistas: true,
+  capacidadCneb: true,
+  imagenUrl: true,
+  estado: true,
+  version: true,
+  metadatos: true,
+} as const;
+type FilaExistente = Omit<EjercicioExistente, "paqueteId" | "parametros" | "pasos" | "metadatos"> & {
+  paqueteId: string | null;
+  parametros: Prisma.JsonValue;
+  pasos: Prisma.JsonValue;
+  metadatos: Prisma.JsonValue;
+};
 
 /** Lo que el adaptador usa del cliente de Prisma (con el esquema del borrador). */
 export interface TransaccionPrismaImportacion {
@@ -83,10 +121,37 @@ export interface TransaccionPrismaImportacion {
   ejercicio: {
     create(args: { data: CrearEjercicio; select: { id: true } }): Promesa<{ id: string }>;
     findMany(args: {
-      where: { paqueteId: string; institucionId: null; ambito: "MAESTRO"; estado: { not: "ARCHIVADO" } };
-      select: { id: true; estado: true; metadatos: true };
-    }): Promesa<Array<{ id: string; estado: EstadoContenido; metadatos: Prisma.JsonValue }>>;
+      where: {
+        nodoId: string;
+        institucionId: null;
+        ambito: "MAESTRO";
+        paqueteId: { not: null };
+        paquete: { is: { capituloId: string; competenciaId: string } };
+      };
+      select: typeof SELECCION_EXISTENTE;
+    }): Promesa<FilaExistente[]>;
     update(args: { where: { id: string }; data: { estado: "ARCHIVADO"; metadatos: Json } }): Promesa<unknown>;
+    updateMany(args: {
+      where: { id: string; institucionId: null; ambito: "MAESTRO"; paqueteId: { not: null } };
+      data: ActualizarEjercicio;
+    }): Promesa<{ count: number }>;
+  };
+  ejercicioVersion: {
+    create(args: {
+      data: {
+        ejercicioId: string;
+        version: number;
+        enunciado: string;
+        respuestaCorrecta: string;
+        pasos: Json;
+        pistas: string[];
+        imagenUrl: string | null;
+        creadoPorId: string;
+      };
+    }): Promesa<unknown>;
+  };
+  paqueteEjercicio: {
+    create(args: { data: CrearMiembro; select: { id: true } }): Promesa<{ id: string }>;
   };
   logAuditoria: {
     create(args: { data: { usuarioId: string; accion: string; entidad: string; entidadId: string; datosNuevos: Json } }): Promesa<unknown>;
@@ -108,6 +173,8 @@ export const OPCIONES_TRANSACCION = { maxWait: 10_000, timeout: 30_000 } as cons
 export function restriccionDeP2002(target: unknown): RestriccionUnica {
   const t = (Array.isArray(target) ? target.join(",") : String(target ?? "")).toLowerCase();
   if (t.includes("sha256")) return "sha256_importado";
+  // `ejercicio_versiones (ejercicioId, version)` y la pertenencia no son de la unidad.
+  if (t.includes("ejercicioid") || t.includes("ruta")) return "otra";
   if (t.includes("vigente_unico")) return "vigente_unico";
   if (t.includes("version")) return "version_unica";
   if (t.includes("capituloid")) return "vigente_unico";
@@ -211,7 +278,7 @@ function operaciones(tx: TransaccionPrismaImportacion): OperacionesTransaccion {
       return r.id;
     },
     async crearEjercicio(d: DatosEjercicio) {
-      const { ruta: _ruta, parametros, informeValidacion, metadatos, ...resto } = d;
+      const { ruta: _ruta, parametros, pasos, informeValidacion, metadatos, ...resto } = d;
       const r = await traducido(() =>
         tx.ejercicio.create({
           data: {
@@ -219,6 +286,7 @@ function operaciones(tx: TransaccionPrismaImportacion): OperacionesTransaccion {
             ...MAESTRO,
             origen: "DETERMINISTA",
             parametros: parametros as unknown as Json,
+            pasos: pasos as unknown as Json,
             validado: true, // verificado por T1 (SymPy) al importar (R8)
             validadoEn: new Date(),
             informeValidacion: informeValidacion as Json,
@@ -229,24 +297,61 @@ function operaciones(tx: TransaccionPrismaImportacion): OperacionesTransaccion {
       );
       return r.id;
     },
-    async archivarContenidoDePaquete(paqueteId, cuando) {
-      let procedimientos = 0;
-      for (const estado of ["BORRADOR", "PUBLICADO"] as const) {
-        const r = await traducido(() =>
-          tx.procedimiento.updateMany({
-            where: { paqueteId, ...MAESTRO, estado },
-            data: { estado: "ARCHIVADO", estadoAntesDeArchivar: estado, archivadoEn: cuando },
-          }),
-        );
-        procedimientos += r.count;
-      }
-      // `Ejercicio` no tiene `estadoAntesDeArchivar`: se guarda en `metadatos`.
+    async ejerciciosDeUnidad(nodoId, capituloId, competenciaId): Promise<EjercicioExistente[]> {
+      // Sólo lo IMPORTADO por paquetes de ESTA unidad, en su tema y del catálogo
+      // maestro: nunca la semilla (paqueteId null) ni un colegio.
       const filas = await traducido(() =>
         tx.ejercicio.findMany({
-          where: { paqueteId, ...MAESTRO, estado: { not: "ARCHIVADO" } },
-          select: { id: true, estado: true, metadatos: true },
+          where: { nodoId, ...MAESTRO, paqueteId: { not: null }, paquete: { is: { capituloId, competenciaId } } },
+          select: SELECCION_EXISTENTE,
         }),
       );
+      return filas.map((f) => ({ ...f, paqueteId: f.paqueteId as string }));
+    },
+    async actualizarEjercicio(ejercicioId, cambio: DatosActualizacionEjercicio) {
+      const { ruta: _ruta, parametros, pasos, informeValidacion, metadatos, ...resto } = cambio.datos;
+      if (cambio.anterior) {
+        // Igual que PATCH /api/docente/ejercicios/[id]: la versión reemplazada
+        // queda en el historial antes de editar.
+        const a = cambio.anterior;
+        await traducido(() =>
+          tx.ejercicioVersion.create({
+            data: {
+              ejercicioId,
+              version: a.version,
+              enunciado: a.enunciado,
+              respuestaCorrecta: a.respuestaCorrecta,
+              pasos: (a.pasos ?? []) as Json,
+              pistas: a.pistas,
+              imagenUrl: a.imagenUrl,
+              creadoPorId: cambio.autorId,
+            },
+          }),
+        );
+      }
+      const r = await traducido(() =>
+        tx.ejercicio.updateMany({
+          // Defensa en profundidad: sólo una fila importada del catálogo maestro.
+          where: { id: ejercicioId, ...MAESTRO, paqueteId: { not: null } },
+          data: {
+            ...resto,
+            parametros: parametros as unknown as Json,
+            pasos: pasos as unknown as Json,
+            validado: true,
+            validadoEn: new Date(),
+            informeValidacion: informeValidacion as Json,
+            metadatos: metadatos as Json,
+            ...(cambio.anterior ? { version: { increment: 1 } } : {}),
+          },
+        }),
+      );
+      if (r.count !== 1) throw new ErrorAlmacen("otro", null, "el ejercicio a actualizar ya no es de la unidad");
+      return cambio.anterior ? cambio.anterior.version + 1 : cambio.versionActual;
+    },
+    async archivarEjercicios(filas, cuando) {
+      // Las filas salen de `ejerciciosDeUnidad` en ESTA transacción (ya filtradas
+      // por unidad y catálogo maestro, bajo el bloqueo de la unidad).
+      // `Ejercicio` no tiene `estadoAntesDeArchivar`: se guarda en `metadatos`.
       for (const f of filas) {
         const previos = f.metadatos && typeof f.metadatos === "object" && !Array.isArray(f.metadatos) ? f.metadatos : {};
         await traducido(() =>
@@ -259,7 +364,25 @@ function operaciones(tx: TransaccionPrismaImportacion): OperacionesTransaccion {
           }),
         );
       }
-      return { procedimientos, ejercicios: filas.length };
+      return filas.length;
+    },
+    async registrarMiembro(d: DatosMiembro) {
+      await traducido(() =>
+        tx.paqueteEjercicio.create({ data: { ...d, contenido: d.contenido as Json }, select: { id: true } }),
+      );
+    },
+    async archivarProcedimientosDePaquete(paqueteId, cuando) {
+      let procedimientos = 0;
+      for (const estado of ["BORRADOR", "PUBLICADO"] as const) {
+        const r = await traducido(() =>
+          tx.procedimiento.updateMany({
+            where: { paqueteId, ...MAESTRO, estado },
+            data: { estado: "ARCHIVADO", estadoAntesDeArchivar: estado, archivadoEn: cuando },
+          }),
+        );
+        procedimientos += r.count;
+      }
+      return procedimientos;
     },
     async retirarVigencia(paqueteId, cuando) {
       await traducido(() => tx.paqueteCurricular.update({ where: { id: paqueteId }, data: { vigente: false, reemplazadoEn: cuando } }));

@@ -60,12 +60,15 @@ export type CodigoImportacion =
   | "motor_no_reproduce"
   | "enunciado_repetido"
   | "svg_no_soportado"
+  | "svg_inseguro"
   | "etapa_no_admitida"
   | "grado_no_admitido"
   // Duplicados, versiones y base de datos
   | "paquete_ya_importado"
   | "colision_clave_tema"
   | "colision_ejercicio_maestro"
+  | "ejercicio_archivado_fuera_de_ingesta"
+  | "omision_en_correccion"
   | "estado_inconsistente"
   | "conflicto_concurrente"
   | "error_base_datos";
@@ -94,6 +97,19 @@ export interface ConteosImportacion {
   omitidos: number;
 }
 
+/**
+ * T6.1 (B6): qué pasó con los ejercicios de la unidad. Un ejercicio sin cambios
+ * respecto a la versión anterior se REUTILIZA (la misma fila), no se duplica.
+ */
+export interface CambiosEjercicios {
+  creados: number;
+  reutilizados: number;
+  actualizados: number;
+  reactivados: number;
+  /** De la versión anterior y ausentes en ésta: se ARCHIVAN (no se borran). */
+  archivados: number;
+}
+
 export interface ResultadoImportacion {
   estado: EstadoImportacion;
   /** Código principal cuando no es `importado`. */
@@ -113,6 +129,8 @@ export interface ResultadoImportacion {
   versionAnteriorId: string | null;
   motor: Tema | null;
   conteos: ConteosImportacion;
+  /** `null` salvo en `importado`. */
+  cambiosEjercicios: CambiosEjercicios | null;
   errores: HallazgoImportacion[];
   advertencias: HallazgoImportacion[];
   /** ¿Tiene sentido reintentar el MISMO archivo más tarde? */
@@ -234,12 +252,60 @@ export interface DatosEjercicio {
   plantilla: boolean;
   parametros: Array<{ nombre: string; valores: number[] }>;
   respuestaFormula: string | null;
+  /** Pasos del motor determinista, igual que el editor (`pasosDeterministas`). */
+  pasos: Array<{ explica: string; escribe: string }>;
   pistas: string[];
   capacidadCneb: string;
   estado: EstadoContenido;
   informeValidacion: Record<string, unknown>;
   metadatos: Record<string, unknown>;
   autorId: string;
+}
+
+/** Ejercicio importado que ya existe en la unidad (de cualquier versión). */
+export interface EjercicioExistente {
+  id: string;
+  paqueteId: string;
+  motor: Tema | null;
+  nivel: NivelAcademico;
+  enunciado: string;
+  respuestaCorrecta: string;
+  plantilla: boolean;
+  parametros: unknown;
+  respuestaFormula: string | null;
+  pasos: unknown;
+  pistas: string[];
+  capacidadCneb: string | null;
+  imagenUrl: string | null;
+  estado: EstadoContenido;
+  version: number;
+  metadatos: unknown;
+}
+
+/** Edición de un ejercicio importado por una versión nueva (como el editor). */
+export interface DatosActualizacionEjercicio {
+  /** Contenido nuevo (sin vínculos de nodo/paquete: la fila conserva los suyos). */
+  datos: Omit<DatosEjercicio, "nodoId" | "paqueteId" | "autorId">;
+  /**
+   * Si cambia el contenido (respuesta o pistas, `cambioDeContenido`), la versión
+   * anterior se guarda en `ejercicio_versiones` y `version` sube.
+   */
+  anterior: Pick<EjercicioExistente, "version" | "enunciado" | "respuestaCorrecta" | "pasos" | "pistas" | "imagenUrl"> | null;
+  /** `version` actual de la fila (la que queda si no sube). */
+  versionActual: number;
+  autorId: string;
+}
+
+export type AccionEjercicioPaquete = "CREADO" | "REUTILIZADO" | "ACTUALIZADO" | "REACTIVADO";
+
+export interface DatosMiembro {
+  paqueteId: string;
+  ejercicioId: string;
+  ruta: string;
+  accion: AccionEjercicioPaquete;
+  versionEjercicio: number;
+  /** Copia exacta de lo importado por esta versión (historia inmutable). */
+  contenido: Record<string, unknown>;
 }
 
 export interface DatosAuditoria {
@@ -300,10 +366,24 @@ export interface OperacionesTransaccion {
   crearProcedimiento(datos: DatosProcedimiento): Promise<string>;
   crearEjercicio(datos: DatosEjercicio): Promise<string>;
   /**
-   * Archiva (no borra) el contenido de una versión anterior: sólo filas con ese
-   * `paqueteId`, del catálogo maestro (`institucionId = null`, `ambito = MAESTRO`).
+   * T6.1 (B6): ejercicios IMPORTADOS de la unidad (cualquier versión, también
+   * archivados): del catálogo maestro, en ese tema y creados por un paquete de
+   * esa misma unidad. Nunca devuelve contenido de la semilla ni de un colegio.
    */
-  archivarContenidoDePaquete(paqueteId: string, cuando: Date): Promise<{ procedimientos: number; ejercicios: number }>;
+  ejerciciosDeUnidad(nodoId: string, capituloId: string, competenciaId: string): Promise<EjercicioExistente[]>;
+  /** Edita un ejercicio importado de la unidad; devuelve su `version` resultante. */
+  actualizarEjercicio(ejercicioId: string, cambio: DatosActualizacionEjercicio): Promise<number>;
+  /**
+   * Archiva (no borra) estos ejercicios importados de la unidad (tal como los
+   * devolvió `ejerciciosDeUnidad` en esta transacción), guardando su estado previo.
+   */
+  archivarEjercicios(filas: ReadonlyArray<Pick<EjercicioExistente, "id" | "estado" | "metadatos">>, cuando: Date): Promise<number>;
+  registrarMiembro(datos: DatosMiembro): Promise<void>;
+  /**
+   * Archiva (no borra) los procedimientos de una versión anterior: sólo filas con
+   * ese `paqueteId`, del catálogo maestro (`institucionId = null`, `ambito = MAESTRO`).
+   */
+  archivarProcedimientosDePaquete(paqueteId: string, cuando: Date): Promise<number>;
   retirarVigencia(paqueteId: string, cuando: Date): Promise<void>;
   marcarVigente(paqueteId: string): Promise<void>;
   auditar(datos: DatosAuditoria): Promise<void>;

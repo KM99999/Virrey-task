@@ -300,6 +300,11 @@ Recomendación: **(a)**. Con ella, A no necesita `paqueteId` en `reglas_matemati
 
 ### 6.1 `ejercicios_maestro_unico (motor, nivel, enunciado) WHERE ambito = 'MAESTRO'`
 
+> **T6.1:** el choque de una versión corregida con su propia copia archivada
+> (B6) se resolvió **sin tocar este índice**. Los ejercicios se reutilizan
+> entre versiones y su pertenencia se guarda en una tabla nueva del borrador.
+> Ver [`T6_1_INTEGRACION.md`](T6_1_INTEGRACION.md) §1.
+
 Lo que sigue se demuestra **leyendo la definición del índice**, sin ejecutar
 nada. El índice no incluye `nodoId` (tema o capítulo), ni `etapa`/`cursoMin`
 (grado), ni `institucionId` (colegio), ni un paquete. Por eso, con un motor

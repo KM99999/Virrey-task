@@ -10,6 +10,8 @@
 //        La atomicidad y las restricciones únicas son una SIMULACIÓN.
 //   H    adaptador Prisma con una transacción FALSA que anota las llamadas:
 //        prueba qué filtros y qué datos se envían, NO que PostgreSQL los cumpla.
+//   J    B6 (T6.1): reconciliación de ejercicios entre versiones (memoria).
+//   K    `grafico_svg`: comprobación estricta (pura) y su efecto en el importador.
 //   I    de punta a punta con el puente T4 y el Python REAL (.venv, -I), con un
 //        catálogo y paquetes SINTÉTICOS (con `capitulos[]`), guardando en memoria.
 //
@@ -29,6 +31,8 @@ import { importarPaqueteCurricular, OPCIONES_POR_DEFECTO } from "../lib/ingesta/
 import { MOTORES_EXTERNOS_PENDIENTES, resolverMotor, tablaMotores } from "../lib/ingesta/motores.ts";
 import { leerConfiguracion } from "../lib/ingesta/configuracion.ts";
 import { crearValidadorCurricular } from "../lib/ingesta/puente.ts";
+import { reconciliarEjercicios } from "../lib/ingesta/reconciliacion.ts";
+import { comprobarSvg, MAX_BYTES_SVG } from "../lib/ingesta/svg.ts";
 import { crearAlmacenMemoria } from "./ingesta-almacen-memoria.mjs";
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -338,10 +342,21 @@ console.log("\n · C. Duplicados y versiones (N2)");
   check("mismo capítulo y competencia, otros bytes → versión 2", v2.estado === "importado" && v2.version === 2 && v2.versionAnteriorId === v1.paqueteId, ver(v2));
   check("  …v1 conservada, ya no vigente, con fecha de reemplazo", pv1 && pv1.estado === "IMPORTADO" && pv1.vigente === false && pv1.reemplazadoEn instanceof Date);
   check("  …v2 vigente; exactamente una vigente por unidad", pv2.vigente && s2.paquetes.filter((p) => p.vigente).length === 1);
-  check("  …el contenido de v1 NO se borra: se archiva y guarda su estado previo",
-    s2.procedimientos.length === 4 && s2.ejercicios.length === 4
-    && s2.procedimientos.filter((x) => x.paqueteId === v1.paqueteId).every((x) => x.estado === "ARCHIVADO" && x.estadoAntesDeArchivar === "BORRADOR")
-    && s2.ejercicios.filter((x) => x.paqueteId === v1.paqueteId).every((x) => x.estado === "ARCHIVADO" && x.metadatos.ingestaArchivo.estadoAntesDeArchivar === "BORRADOR"));
+  check("  …los procedimientos de v1 NO se borran: se archivan con su estado previo",
+    s2.procedimientos.length === 4 && s2.procedimientos.filter((x) => x.paqueteId === v1.paqueteId).every((x) => x.estado === "ARCHIVADO" && x.estadoAntesDeArchivar === "BORRADOR"));
+  const plantillaV1 = s1.ejercicios.find((x) => x.plantilla);
+  const fijoV1 = s1.ejercicios.find((x) => !x.plantilla);
+  check("  …B6: el ejercicio sin cambios es la MISMA fila; el que v2 ya no trae se archiva",
+    s2.ejercicios.length === 3 && s2.ejercicios.find((x) => x.id === plantillaV1.id).estado === "BORRADOR"
+    && s2.ejercicios.find((x) => x.id === fijoV1.id).estado === "ARCHIVADO" && s2.ejercicios.find((x) => x.id === fijoV1.id).metadatos.ingestaArchivo.estadoAntesDeArchivar === "BORRADOR"
+    && igual(v2.cambiosEjercicios, { creados: 1, reutilizados: 1, actualizados: 0, reactivados: 0, archivados: 1 }), ver(v2));
+  const miembrosV1 = s2.miembros.filter((m) => m.paqueteId === v1.paqueteId);
+  const miembrosV2 = s2.miembros.filter((m) => m.paqueteId === v2.paqueteId);
+  check("  …pertenencia: cada versión lista SUS ejercicios con la copia exacta de lo importado",
+    miembrosV1.length === 2 && miembrosV2.length === 2 && miembrosV1.every((m) => m.accion === "CREADO")
+    && miembrosV2.some((m) => m.ejercicioId === plantillaV1.id && m.accion === "REUTILIZADO")
+    && miembrosV1.find((m) => m.ejercicioId === fijoV1.id).contenido.enunciado === "x + 5 = 12"
+    && miembrosV2.every((m) => !("ruta" in m.contenido) && m.contenido.enunciado));
   check("  …los datos de v1 no se reescriben (salvo estado de archivo)",
     s1.ejercicios.every((a) => {
       const b = s2.ejercicios.find((x) => x.id === a.id);
@@ -389,7 +404,7 @@ console.log("\n · D. Transacción: todo o nada");
   }
   // Fallo a mitad de una CORRECCIÓN: v1 sigue vigente e intacta.
   const fallar = { activo: false };
-  const almacen = crearAlmacenMemoria({ fallos: { crearEjercicio: () => (fallar.activo ? new Error("fallo inyectado") : null), archivarContenidoDePaquete: () => null } });
+  const almacen = crearAlmacenMemoria({ fallos: { crearEjercicio: () => (fallar.activo ? new Error("fallo inyectado") : null), archivarEjercicios: () => null } });
   const e = entorno({ almacen });
   const v1 = await e.importar(texto(paquete()));
   const antes = e.almacen.instantanea();
@@ -554,15 +569,21 @@ console.log("\n · G. Motor de la app (N1) y colisión con ejercicios_maestro_un
   check("choca con un ejercicio maestro de la semilla → colision_ejercicio_maestro, sin tocarlo y sin filas", rs.estado === "fallido" && rs.codigo === "colision_ejercicio_maestro"
     && rs.errores[0].ruta === "$.ejercicios[0]" && contenido(sem.almacen.instantanea()).paquetes === 0 && sem.almacen.instantanea().ejercicios[0].estado === "PUBLICADO", ver(rs));
 
-  // BLOQUEO CONOCIDO (B6): una corrección CON motor que conserva un ejercicio
-  // choca con su propia versión archivada (el índice no excluye ARCHIVADO).
+  check("  …con motor lineal, los pasos del motor se guardan como en el editor", s.ejercicios.find((x) => !x.plantilla).pasos.length > 0
+    && s.ejercicios.every((x) => Array.isArray(x.pasos)));
+
+  // B6 RESUELTO (T6.1): una corrección CON motor que conserva ejercicios ya no
+  // choca con su copia archivada: es la MISMA fila, reutilizada.
   const bloq = entorno();
-  await bloq.importar(texto(paquete({ motorId: "lineales" })));
+  const b1 = await bloq.importar(texto(paquete({ motorId: "lineales" })));
+  const antesB = bloq.almacen.instantanea();
   const c = paquete({ motorId: "lineales" });
   c.metodos[0].titulo = "Método sintético corregido";
   const rb = await bloq.importar(texto(c));
-  check("BLOQUEO B6: corrección con motor que repite un ejercicio → colision_ejercicio_maestro; v1 intacta",
-    rb.estado === "fallido" && rb.codigo === "colision_ejercicio_maestro" && bloq.almacen.instantanea().paquetes.filter((p) => p.vigente).length === 1, ver(rb));
+  const despuesB = bloq.almacen.instantanea();
+  check("B6: corrección con motor que repite TODOS los ejercicios → importada, mismas filas, nada archivado",
+    rb.estado === "importado" && rb.version === 2 && igual(rb.cambiosEjercicios, { creados: 0, reutilizados: 2, actualizados: 0, reactivados: 0, archivados: 0 })
+    && igual(despuesB.ejercicios, antesB.ejercicios) && b1.estado === "importado", ver(rb));
   const sinMotor = entorno();
   await sinMotor.importar(texto(paquete()));
   const c2 = paquete();
@@ -582,7 +603,7 @@ console.log("\n · H. Adaptador Prisma con transacción FALSA (no es PostgreSQL)
         if (metodo === "create") return { id: `${nombre}-1` };
         if (metodo === "findFirst" || metodo === "findUnique") return null;
         if (metodo === "aggregate") return { _max: { version: 3 } };
-        if (metodo === "updateMany") return { count: 2 };
+        if (metodo === "updateMany") return { count: nombre === "ejercicio" ? 1 : 2 };
         if (metodo === "findMany") return [];
         return {};
       },
@@ -592,6 +613,8 @@ console.log("\n · H. Adaptador Prisma con transacción FALSA (no es PostgreSQL)
     nodoConocimiento: registrarModelo("nodoConocimiento"),
     procedimiento: registrarModelo("procedimiento"),
     ejercicio: registrarModelo("ejercicio"),
+    ejercicioVersion: registrarModelo("ejercicioVersion"),
+    paqueteEjercicio: registrarModelo("paqueteEjercicio"),
     materia: registrarModelo("materia"),
     registroAuditoria: registrarModelo("registroAuditoria"),
     $executeRaw: async (plantilla, ...valores) => {
@@ -606,8 +629,15 @@ console.log("\n · H. Adaptador Prisma con transacción FALSA (no es PostgreSQL)
     await t.bloquearUnidad("cneb:SINT-CAP-07:COMP_SINT_ALG");
     check("ultimaVersion lee el máximo de las IMPORTADAS", (await t.ultimaVersion("SINT-CAP-07", "COMP_SINT_ALG")) === 3);
     await t.crearProcedimiento({ ruta: "$.metodos[0]", nodoId: "n", paqueteId: "p", tipo: "METODO", titulo: "t", descripcion: null, motor: null, ejemplo: "e", pasos: [], preguntas: [], capacidadCneb: null, estado: "BORRADOR", informeVerificacion: {}, metadatos: {}, autorId: "u" });
-    await t.crearEjercicio({ ruta: "$.ejercicios[0]", nodoId: "n", paqueteId: "p", motor: null, nivel: "BASICO", enunciado: "e", respuestaCorrecta: "1", plantilla: false, parametros: [], respuestaFormula: null, pistas: [], capacidadCneb: "c", estado: "BORRADOR", informeValidacion: {}, metadatos: {}, autorId: "u" });
-    await t.archivarContenidoDePaquete("p", AHORA);
+    const ej = { ruta: "$.ejercicios[0]", motor: null, nivel: "BASICO", enunciado: "e", respuestaCorrecta: "1", plantilla: false, parametros: [], respuestaFormula: null, pasos: [], pistas: [], capacidadCneb: "c", estado: "BORRADOR", informeValidacion: {}, metadatos: {} };
+    await t.crearEjercicio({ ...ej, nodoId: "n", paqueteId: "p", autorId: "u" });
+    await t.ejerciciosDeUnidad("n", "SINT-CAP-07", "COMP_SINT_ALG");
+    check("actualizar con cambio de contenido devuelve la versión siguiente",
+      (await t.actualizarEjercicio("ej-1", { datos: ej, anterior: { version: 4, enunciado: "e", respuestaCorrecta: "0", pasos: [], pistas: [], imagenUrl: "/api/imagenes/x" }, versionActual: 4, autorId: "u" })) === 5);
+    check("actualizar sin cambio de contenido conserva la versión", (await t.actualizarEjercicio("ej-1", { datos: ej, anterior: null, versionActual: 4, autorId: "u" })) === 4);
+    await t.archivarEjercicios([{ id: "ej-2", estado: "PUBLICADO", metadatos: { otro: 1 } }], AHORA);
+    await t.registrarMiembro({ paqueteId: "p", ejercicioId: "ej-1", ruta: "$.ejercicios[0]", accion: "ACTUALIZADO", versionEjercicio: 5, contenido: { enunciado: "e" } });
+    await t.archivarProcedimientosDePaquete("p", AHORA);
   });
   const lock = llamadas.find((l) => l.modelo === "$executeRaw");
   check("bloqueo consultivo de transacción con la clave como PARÁMETRO", lock && /pg_advisory_xact_lock\(hashtextextended\(\s*\?\s*,\s*0\s*\)\)/.test(lock.sql) && lock.valores[0] === "cneb:SINT-CAP-07:COMP_SINT_ALG", lock?.sql);
@@ -616,9 +646,28 @@ console.log("\n · H. Adaptador Prisma con transacción FALSA (no es PostgreSQL)
   const crearE = llamadas.find((l) => l.modelo === "ejercicio" && l.metodo === "create");
   check("create fija institucionId null y ámbito MAESTRO, y no envía `ruta`", crearP.args.data.institucionId === null && crearP.args.data.ambito === "MAESTRO" && !("ruta" in crearP.args.data)
     && crearE.args.data.institucionId === null && crearE.args.data.ambito === "MAESTRO" && !("ruta" in crearE.args.data));
-  const archivos = llamadas.filter((l) => l.metodo === "updateMany" || (l.metodo === "findMany" && (l.modelo === "procedimiento" || l.modelo === "ejercicio")));
-  check("archivar filtra por paqueteId Y catálogo maestro", archivos.length > 0 && archivos.every((l) => l.args.where.paqueteId === "p" && l.args.where.institucionId === null && l.args.where.ambito === "MAESTRO"),
+  const archivos = llamadas.filter((l) => l.modelo === "procedimiento" && l.metodo === "updateMany");
+  check("archivar procedimientos filtra por paqueteId Y catálogo maestro", archivos.length === 2 && archivos.every((l) => l.args.where.paqueteId === "p" && l.args.where.institucionId === null && l.args.where.ambito === "MAESTRO"),
     JSON.stringify(archivos.map((l) => l.args.where)));
+  const unidad = llamadas.find((l) => l.modelo === "ejercicio" && l.metodo === "findMany");
+  check("ejerciciosDeUnidad: sólo importados de ESA unidad, en su tema y del catálogo maestro",
+    unidad && unidad.args.where.nodoId === "n" && unidad.args.where.institucionId === null && unidad.args.where.ambito === "MAESTRO"
+    && igual(unidad.args.where.paqueteId, { not: null }) && igual(unidad.args.where.paquete, { is: { capituloId: "SINT-CAP-07", competenciaId: "COMP_SINT_ALG" } }), JSON.stringify(unidad?.args.where));
+  const ediciones = llamadas.filter((l) => l.modelo === "ejercicio" && l.metodo === "updateMany");
+  check("actualizar: updateMany protegido (id + catálogo maestro + importado), sin tocar imagen, tema ni paquete",
+    ediciones.length === 2 && ediciones.every((l) => l.args.where.id === "ej-1" && l.args.where.institucionId === null && l.args.where.ambito === "MAESTRO" && igual(l.args.where.paqueteId, { not: null })
+      && !("imagenUrl" in l.args.data) && !("nodoId" in l.args.data) && !("paqueteId" in l.args.data) && !("ruta" in l.args.data))
+    && igual(ediciones[0].args.data.version, { increment: 1 }) && !("version" in ediciones[1].args.data));
+  const historial = llamadas.filter((l) => l.modelo === "ejercicioVersion");
+  check("…y con cambio de contenido guarda ANTES la versión reemplazada (como el editor)",
+    historial.length === 1 && historial[0].args.data.version === 4 && historial[0].args.data.respuestaCorrecta === "0" && historial[0].args.data.imagenUrl === "/api/imagenes/x"
+    && llamadas.indexOf(historial[0]) < llamadas.indexOf(ediciones[0]));
+  const archivoE = llamadas.find((l) => l.modelo === "ejercicio" && l.metodo === "update");
+  check("archivar ejercicio: guarda el estado previo y conserva los metadatos", archivoE && archivoE.args.where.id === "ej-2" && archivoE.args.data.estado === "ARCHIVADO"
+    && archivoE.args.data.metadatos.otro === 1 && archivoE.args.data.metadatos.ingestaArchivo.estadoAntesDeArchivar === "PUBLICADO");
+  const miembro = llamadas.find((l) => l.modelo === "paqueteEjercicio");
+  check("pertenencia registrada con su copia de contenido", miembro && miembro.args.data.accion === "ACTUALIZADO" && miembro.args.data.contenido.enunciado === "e");
+  check("P2002 de ejercicio_versiones o de la pertenencia → «otra» (no reintentable)", restriccionDeP2002(["ejercicioId", "version"]) === "otra" && restriccionDeP2002(["paqueteId", "ruta"]) === "otra");
 
   const P = (target) => Object.assign(new Error("Unique constraint failed"), { code: "P2002", meta: { target } });
   check("P2002 sha256 → sha256_importado", restriccionDeP2002(["sha256"]) === "sha256_importado");
@@ -628,6 +677,201 @@ console.log("\n · H. Adaptador Prisma con transacción FALSA (no es PostgreSQL)
   const t1 = traducirErrorPrisma(P(["sha256"]));
   const t2 = traducirErrorPrisma(Object.assign(new Error("connection to postgresql://u:secreto@h/db failed"), { code: "P1001" }));
   check("traducir: unicidad tipada; otros errores sin el mensaje original", t1 instanceof ErrorAlmacen && t1.tipo === "unicidad" && t2 instanceof ErrorAlmacen && t2.tipo === "otro" && !t2.message.includes("secreto"));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · J. B6: un ejercicio es la MISMA fila en todas las versiones de su unidad (simulado)");
+{
+  const correccion = (cambiar, opciones = {}) => {
+    const p = paquete({ motorId: "lineales", ...opciones });
+    cambiar(p);
+    return texto(p);
+  };
+
+  // Cambia la respuesta/pistas de un ejercicio con la misma clave → ACTUALIZADO como en el editor.
+  const e = entorno();
+  const v1 = await e.importar(texto(paquete({ motorId: "lineales" })));
+  const s1 = e.almacen.instantanea();
+  const fijo = s1.ejercicios.find((x) => !x.plantilla);
+  const v2 = await e.importar(correccion((p) => { p.ejercicios[0].pistas = [...PISTAS.slice(0, 2), "Pista corregida: resta cinco en ambos lados."]; }));
+  const s2 = e.almacen.instantanea();
+  const fijo2 = s2.ejercicios.find((x) => x.id === fijo.id);
+  check("corrección de pistas → ACTUALIZADO: misma fila, versión 2, pistas nuevas", v2.estado === "importado"
+    && igual(v2.cambiosEjercicios, { creados: 0, reutilizados: 1, actualizados: 1, reactivados: 0, archivados: 0 })
+    && fijo2.version === 2 && fijo2.pistas[2].startsWith("Pista corregida") && s2.ejercicios.length === 2, ver(v2));
+  check("  …la versión reemplazada queda en ejercicio_versiones (como PATCH del editor)", s2.versiones.length === 1
+    && s2.versiones[0].ejercicioId === fijo.id && s2.versiones[0].version === 1 && igual(s2.versiones[0].pistas, PISTAS) && s2.versiones[0].creadoPorId === SUPERADMIN.usuarioId);
+  check("  …y la pertenencia de v1 conserva la copia EXACTA de v1 (historia inmutable)",
+    igual(s2.miembros.find((m) => m.paqueteId === v1.paqueteId && m.ejercicioId === fijo.id).contenido.pistas, PISTAS)
+    && s2.miembros.find((m) => m.paqueteId === v2.paqueteId && m.ejercicioId === fijo.id).accion === "ACTUALIZADO"
+    && s2.miembros.find((m) => m.paqueteId === v2.paqueteId && m.ejercicioId === fijo.id).versionEjercicio === 2);
+  check("  …la fila conserva su tema, su paquete de origen y su estado", fijo2.nodoId === fijo.nodoId && fijo2.paqueteId === v1.paqueteId && fijo2.estado === fijo.estado);
+
+  // Cambio que no toca respuesta ni pistas (fórmula KaTeX en metadatos) → ACTUALIZADO sin subir versión.
+  const v3 = await e.importar(correccion((p) => {
+    p.ejercicios[0].pistas = [...PISTAS.slice(0, 2), "Pista corregida: resta cinco en ambos lados."];
+    p.ejercicios[0].formula_katex = "x = 12 - 5";
+  }));
+  const s3 = e.almacen.instantanea();
+  check("cambio que no es de contenido versionado → ACTUALIZADO sin subir versión ni historial", v3.cambiosEjercicios?.actualizados === 1
+    && s3.ejercicios.find((x) => x.id === fijo.id).version === 2 && s3.versiones.length === 1 && s3.ejercicios.find((x) => x.id === fijo.id).metadatos.formulaKatex === "x = 12 - 5", ver(v3));
+
+  // Quitar y volver a traer un ejercicio → archivado y luego REACTIVADO (misma fila).
+  const q = entorno();
+  await q.importar(texto(paquete({ motorId: "lineales" })));
+  const filaFija = q.almacen.instantanea().ejercicios.find((x) => !x.plantilla);
+  const sin = await q.importar(correccion((p) => { p.ejercicios[0].enunciado_katex = "x + 6 = 13"; p.ejercicios[0].respuesta_correcta = "7"; }));
+  check("un ejercicio que la versión nueva no trae se ARCHIVA (no se borra)", sin.cambiosEjercicios?.archivados === 1
+    && q.almacen.instantanea().ejercicios.find((x) => x.id === filaFija.id).estado === "ARCHIVADO", ver(sin));
+  const vuelve = await q.importar(correccion((p) => { p.metodos[0].titulo = "Método sintético, otra vez"; }));
+  const sq = q.almacen.instantanea();
+  check("…y si otra versión lo vuelve a traer, se REACTIVA la misma fila (no choca con el índice)", vuelve.estado === "importado"
+    && vuelve.cambiosEjercicios?.reactivados === 1 && vuelve.cambiosEjercicios?.archivados === 1
+    && sq.ejercicios.find((x) => x.id === filaFija.id).estado === "BORRADOR" && sq.ejercicios.filter((x) => x.estado !== "ARCHIVADO").length === 2, ver(vuelve));
+
+  // Archivado A MANO desde el editor (sin marca de la ingesta) → no se deshace en silencio.
+  const m = entorno();
+  await m.importar(texto(paquete({ motorId: "lineales" })));
+  const sm = m.almacen.instantanea();
+  const aMano = sm.ejercicios.find((x) => !x.plantilla);
+  m.almacen.sembrar("ejercicios", { ...aMano, estado: "ARCHIVADO" });
+  const antesM = m.almacen.instantanea();
+  const rm = await m.importar(correccion((p) => { p.metodos[0].titulo = "Método sintético corregido"; }));
+  check("ejercicio archivado desde el editor → ejercicio_archivado_fuera_de_ingesta, nada cambia", rm.estado === "fallido"
+    && rm.codigo === "ejercicio_archivado_fuera_de_ingesta" && rm.errores[0].ruta === "$.ejercicios[0]"
+    && igual(m.almacen.instantanea().ejercicios, antesM.ejercicios) && m.almacen.instantanea().paquetes.filter((p) => p.estado === "IMPORTADO").length === 1, ver(rm));
+
+  // Imagen añadida desde el editor a un ejercicio importado: la importación no la toca.
+  const img = entorno();
+  await img.importar(texto(paquete({ motorId: "lineales" })));
+  const conImg = img.almacen.instantanea().ejercicios.find((x) => !x.plantilla);
+  img.almacen.sembrar("ejercicios", { ...conImg, imagenUrl: "/api/imagenes/abc" });
+  await img.importar(correccion((p) => { p.ejercicios[0].pistas = [...PISTAS.slice(0, 2), "Otra pista concreta para el último paso."]; }));
+  const trasImg = img.almacen.instantanea();
+  check("una imagen añadida desde el editor se conserva (fila y historial)", trasImg.ejercicios.find((x) => x.id === conImg.id).imagenUrl === "/api/imagenes/abc"
+    && trasImg.versiones[0].imagenUrl === "/api/imagenes/abc");
+
+  // Un ejercicio de OTRA unidad con la misma clave del índice no se reutiliza ni se toca.
+  const otra = entorno();
+  await otra.importar(texto(paquete({ motorId: "lineales", capitulo: "SINT-CAP-08" })));
+  const antesO = otra.almacen.instantanea();
+  const ro = await otra.importar(texto(paquete({ motorId: "lineales", capitulo: "SINT-CAP-07" })));
+  check("misma clave (motor, nivel, enunciado) en OTRA unidad → colision_ejercicio_maestro; no se adopta", ro.estado === "fallido"
+    && ro.codigo === "colision_ejercicio_maestro" && igual(otra.almacen.instantanea().ejercicios, antesO.ejercicios), ver(ro));
+
+  // Ejercicio maestro de la semilla movido al tema importado (paqueteId null): no es de la unidad.
+  const sem = entorno();
+  await sem.importar(texto(paquete()));
+  const nodo = sem.almacen.instantanea().nodos[0];
+  sem.almacen.sembrar("ejercicios", { id: "ej-manual", ambito: "MAESTRO", institucionId: null, paqueteId: null, nodoId: nodo.id, motor: null, nivel: "AVANZADO", enunciado: "manual", respuestaCorrecta: "1", estado: "PUBLICADO", metadatos: {}, version: 1, pistas: [] });
+  const rsem = await sem.importar(correccion((p) => { p.metodos[0].titulo = "Corregido"; }, { motorId: null }));
+  check("un ejercicio puesto a mano en el tema importado no se archiva ni se reutiliza", rsem.estado === "importado"
+    && sem.almacen.instantanea().ejercicios.find((x) => x.id === "ej-manual").estado === "PUBLICADO" && rsem.cambiosEjercicios?.archivados === 0, ver(rsem));
+
+  // El motor de la unidad cambia (sin motor → lineales): misma fila, motor nuevo.
+  const mot = entorno();
+  await mot.importar(texto(paquete()));
+  const idsAntes = mot.almacen.instantanea().ejercicios.map((x) => x.id).sort();
+  const rmot = await mot.importar(texto(paquete({ motorId: "lineales" })));
+  const sMot = mot.almacen.instantanea();
+  check("cambio de motor de la unidad → mismas filas, ahora con motor", rmot.estado === "importado" && rmot.cambiosEjercicios?.actualizados === 2
+    && igual(sMot.ejercicios.map((x) => x.id).sort(), idsAntes) && sMot.ejercicios.every((x) => x.motor === "ECUACIONES_LINEALES"), ver(rmot));
+
+  // Fallo a mitad de una actualización → nada: ni historial ni pertenencia ni versión.
+  const falla = crearAlmacenMemoria({ fallos: { registrarMiembro: (_d, n) => (n === 4 ? new Error("fallo inyectado") : null) } });
+  const ef = entorno({ almacen: falla });
+  await ef.importar(texto(paquete({ motorId: "lineales" })));
+  const antesF = ef.almacen.instantanea();
+  const rf = await ef.importar(correccion((p) => { p.ejercicios[0].pistas = [...PISTAS.slice(0, 2), "Pista que nunca llegará a guardarse."]; }));
+  const despuesF = ef.almacen.instantanea();
+  check("fallo tras actualizar un ejercicio → se revierte la edición, el historial y la pertenencia", rf.estado === "fallido"
+    && igual(despuesF.ejercicios, antesF.ejercicios) && despuesF.versiones.length === 0 && igual(despuesF.miembros, antesF.miembros), ver(rf));
+
+  // Concurrencia: dos correcciones de la misma unidad, con bloqueo → v2 y v3 coherentes.
+  const cc = entorno();
+  await cc.importar(texto(paquete({ motorId: "lineales" })));
+  const [ra, rb] = await Promise.all([
+    cc.importar(correccion((p) => { p.ejercicios[0].pistas = [...PISTAS.slice(0, 2), "Pista A: comprueba sustituyendo."]; })),
+    cc.importar(correccion((p) => { p.ejercicios[0].pistas = [...PISTAS.slice(0, 2), "Pista B: comprueba sustituyendo."]; })),
+  ]);
+  const scc = cc.almacen.instantanea();
+  const filaC = scc.ejercicios.find((x) => !x.plantilla);
+  check("dos correcciones a la vez (con bloqueo) → v2 y v3; la fila acaba en versión 3 con 2 versiones en el historial",
+    ra.estado === "importado" && rb.estado === "importado" && igual([ra.version, rb.version].sort(), [2, 3]) && filaC.version === 3
+    && scc.versiones.filter((v) => v.ejercicioId === filaC.id).length === 2 && scc.ejercicios.length === 2, `${ver(ra)} ${ver(rb)}`);
+
+  // omitir_items en una CORRECCIÓN: no se archiva en silencio la versión válida anterior.
+  const om = entorno({ validar: validadorFalso((_p, base) => (om.paso++ === 0 ? {} : { ok: false, importable: true, itemsInvalidos: ["$.ejercicios[0]"], errores: [{ codigo: "respuesta_incorrecta", severidad: "error", categoria: "contenido", ruta: "$.ejercicios[0]", mensaje: "m", componente: "T1" }] })) });
+  om.paso = 0;
+  await om.importar(texto(paquete()), { politicaLote: "omitir_items" });
+  const antesOm = om.almacen.instantanea();
+  const rom = await om.importar(correccion((p) => { p.metodos[0].titulo = "Corregido"; }, { motorId: null }), { politicaLote: "omitir_items" });
+  check("omitir_items en una corrección → omision_en_correccion; nada se archiva", rom.estado === "fallido" && rom.codigo === "omision_en_correccion"
+    && igual(om.almacen.instantanea().ejercicios, antesOm.ejercicios), ver(rom));
+
+  // Reconciliación pura: dos filas importadas con la misma clave → no se elige a ciegas.
+  const dup = [{ id: "a", nivel: "BASICO", enunciado: "e", estado: "BORRADOR" }, { id: "b", nivel: "BASICO", enunciado: "e", estado: "ARCHIVADO" }];
+  const rr = reconciliarEjercicios([], dup);
+  check("reconciliación: dos filas de la unidad con la misma clave → estado_inconsistente", !rr.ok && rr.codigo === "estado_inconsistente");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · K. grafico_svg: comprobación estricta (lista blanca, < 5 KB, sin nada ejecutable)");
+{
+  const NS = 'xmlns="http://www.w3.org/2000/svg"';
+  const bueno = `<svg ${NS} viewBox="0 0 100 100" width="100" height="100"><title>Recta</title><defs><linearGradient id="g"><stop offset="0" stop-color="#000"/></linearGradient></defs><g transform="translate(10,10)"><line x1="0" y1="0" x2="80" y2="80" stroke="black" stroke-width="2"/><circle cx="40" cy="40" r="3" fill="url(#g)"/><text x="5" y="95" font-size="8">x &amp; y = 3</text></g></svg>`;
+  const r = comprobarSvg(bueno);
+  check("SVG geométrico con texto, degradado y url(#id) → admitido, con sha256 de sus bytes", r.ok && r.sha256 === createHash("sha256").update(bueno, "utf8").digest("hex"), JSON.stringify(r));
+  check("con declaración XML → admitido", comprobarSvg(`<?xml version="1.0" encoding="UTF-8"?>\n${bueno}`).ok);
+  const malos = [
+    ["<script>", `<svg ${NS}><script>alert(1)</script></svg>`],
+    ["onload", `<svg ${NS} onload="alert(1)"></svg>`],
+    ["onclick en un hijo", `<svg ${NS}><rect onclick="x()" width="1" height="1"/></svg>`],
+    ["foreignObject", `<svg ${NS}><foreignObject><div/></foreignObject></svg>`],
+    ["<use href> externo", `<svg ${NS}><use href="https://x.test/a.svg#b"/></svg>`],
+    ["xlink:href", `<svg ${NS} xmlns:xlink="http://www.w3.org/1999/xlink"><a xlink:href="javascript:alert(1)"><text>x</text></a></svg>`],
+    ["<image>", `<svg ${NS}><image href="data:image/png;base64,AAAA"/></svg>`],
+    ["<style>", `<svg ${NS}><style>@import url(https://x.test/a.css)</style></svg>`],
+    ["atributo style", `<svg ${NS}><rect style="fill:red" width="1" height="1"/></svg>`],
+    ["url() externa", `<svg ${NS}><rect fill="url(https://x.test/a#b)" width="1" height="1"/></svg>`],
+    ["javascript: disfrazado con entidades", `<svg ${NS}><rect fill="&#106;avascript:alert(1)" width="1" height="1"/></svg>`],
+    ["DOCTYPE/ENTITY (XXE)", `<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg ${NS}><text>&x;</text></svg>`],
+    ["CDATA", `<svg ${NS}><text><![CDATA[<script>]]></text></svg>`],
+    ["comentario", `<svg ${NS}><!-- x --></svg>`],
+    ["instrucción de proceso", `<?xml-stylesheet href="a.css"?><svg ${NS}></svg>`],
+    ["entidad con nombre", `<svg ${NS}><text>&nbsp;</text></svg>`],
+    ["<animate>/<set>", `<svg ${NS}><set attributeName="href" to="javascript:alert(1)"/></svg>`],
+    ["sin xmlns", "<svg></svg>"],
+    ["xmlns ajeno", '<svg xmlns="http://www.w3.org/1999/xhtml"></svg>'],
+    ["raíz que no es svg", `<g ${NS}></g>`],
+    ["svg anidado", `<svg ${NS}><svg ${NS}></svg></svg>`],
+    ["mal anidado", `<svg ${NS}><g></svg></g>`],
+    ["sin cerrar", `<svg ${NS}><g>`],
+    ["texto fuera de un elemento de texto", `<svg ${NS}>hola</svg>`],
+    ["contenido tras la raíz", `<svg ${NS}></svg><script>x</script>`],
+    ["atributo sin comillas", `<svg ${NS} width=10></svg>`],
+    ["atributo repetido", `<svg ${NS} width="1" width="2"></svg>`],
+    ["5 KB o más", `<svg ${NS}>${'<rect width="1" height="1"/>'.repeat(200)}</svg>`],
+    ["vacío", "   "],
+  ];
+  for (const [nombre, svg] of malos) {
+    const x = comprobarSvg(svg);
+    check(`rechaza: ${nombre}`, !x.ok, JSON.stringify(x));
+  }
+  check("el motivo nunca copia el contenido del SVG", malos.every(([, svg]) => {
+    const x = comprobarSvg(svg);
+    return !x.ok && !/alert|x\.test|passwd|hola/.test(x.motivo);
+  }));
+  check("límite del cliente: < 5 KB (5 × 1024 bytes UTF-8)", MAX_BYTES_SVG === 5120);
+
+  const inseguro = paquete();
+  inseguro.metodos[0].grafico_svg = `<svg ${NS} onload="alert(1)"></svg>`;
+  const ri = await entorno().importar(texto(inseguro));
+  check("en el importador: SVG peligroso → svg_inseguro con su ruta", ri.estado === "rechazado" && ri.codigo === "svg_inseguro" && ri.errores[0].ruta === "$.metodos[0].grafico_svg", ver(ri));
+  const seguro = paquete();
+  seguro.procedimientos[0].grafico_svg = bueno;
+  const rs = await entorno().importar(texto(seguro));
+  check("…SVG seguro → sigue rechazado con svg_no_soportado (no hay destino aprobado)", rs.estado === "rechazado" && rs.codigo === "svg_no_soportado", ver(rs));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

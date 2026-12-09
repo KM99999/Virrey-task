@@ -1,6 +1,6 @@
 --- a/prisma/schema.prisma
 +++ b/prisma/schema.prisma
-@@ -298,6 +298,9 @@ model Usuario {
+@@ -298,6 +298,9 @@
    actividadContenido ActividadContenido[]
    logsComoAutor      LogAuditoria[]       @relation("AutorDeLog")
  
@@ -10,7 +10,7 @@
    @@index([rol])
    @@index([institucionId])
    @@map("usuarios")
-@@ -924,11 +927,16 @@ model NodoConocimiento {
+@@ -924,11 +927,16 @@
    errores        RegistroError[]
    tareas         Tarea[]
  
@@ -27,7 +27,7 @@
    @@map("nodos_conocimiento")
  }
  
-@@ -1043,6 +1051,12 @@ model Ejercicio {
+@@ -1043,6 +1051,14 @@
  
    sesionesTutoria SesionTutoria[]
  
@@ -36,11 +36,13 @@
 +  paquete       PaqueteCurricular? @relation(fields: [paqueteId], references: [id], onDelete: Restrict)
 +  /// T5 (propuesta A): `capacidad_asociada` del contrato v2.2 (texto exacto CNEB).
 +  capacidadCneb String?
++  /// T6.1 (B6): versiones importadas de las que forma parte este ejercicio.
++  enPaquetes    PaqueteEjercicio[]
 +
    /// UNICIDAD (PMV 3 · HITO 1). Hasta el PMV 2 había aquí un
    /// `@@unique([motor, nivel, enunciado])` global. Con bancos privados esa
    /// restricción FILTRARÍA información entre docentes —"ya existe un ejercicio
-@@ -1069,6 +1083,7 @@ model Ejercicio {
+@@ -1069,6 +1085,7 @@
    @@index([etapa, cursoMin])
    @@index([institucionId])
    @@index([habilidadId])
@@ -48,7 +50,7 @@
    @@map("ejercicios")
  }
  
-@@ -1151,9 +1166,16 @@ model Procedimiento {
+@@ -1151,9 +1168,16 @@
    creadoEn      DateTime @default(now())
    actualizadoEn DateTime @default(now()) @updatedAt
  
@@ -65,7 +67,7 @@
    @@map("procedimientos")
  }
  
-@@ -1742,3 +1764,79 @@ model ImagenContenido {
+@@ -1742,3 +1766,120 @@
  
    @@map("imagenes_contenido")
  }
@@ -139,9 +141,50 @@
 +  temas          NodoConocimiento[]
 +  ejercicios     Ejercicio[]
 +  procedimientos Procedimiento[]
++  /// T6.1 (B6, N2): los ejercicios de ESTA versión (creados o reutilizados).
++  miembros       PaqueteEjercicio[]
 +
 +  @@index([codigoPaquete])
 +  @@index([estado, creadoEn])
 +  @@index([capituloId, competenciaId])
 +  @@map("paquetes_curriculares")
++}
++
++/// T6.1 (B6): qué hizo una versión importada con cada ejercicio de su unidad.
++///   · CREADO:      ejercicio nuevo, creado por esta versión.
++///   · REUTILIZADO: idéntico al de la versión anterior; la MISMA fila sigue.
++///   · ACTUALIZADO: misma clave (nivel + enunciado) con otro contenido; la
++///                  fila se edita como en el editor (sube `Ejercicio.version`
++///                  y la anterior queda en `ejercicio_versiones`).
++///   · REACTIVADO:  la fila la archivó una versión anterior y ésta la recupera.
++enum AccionEjercicioPaquete {
++  CREADO
++  REUTILIZADO
++  ACTUALIZADO
++  REACTIVADO
++}
++
++/// T6.1 (B6, N2): pertenencia de los ejercicios a cada versión importada.
++/// Un ejercicio igual en dos versiones es UNA fila de `ejercicios` (así no
++/// choca con `ejercicios_maestro_unico` y conserva el progreso de los alumnos)
++/// y DOS filas aquí. `contenido` es la copia exacta de lo que importó esta
++/// versión: la historia no depende de ediciones posteriores.
++model PaqueteEjercicio {
++  id               String                 @id @default(cuid())
++  paqueteId        String
++  paquete          PaqueteCurricular      @relation(fields: [paqueteId], references: [id], onDelete: Restrict)
++  /// SetNull: si alguien borra el ejercicio, la copia de `contenido` queda.
++  ejercicioId      String?
++  ejercicio        Ejercicio?             @relation(fields: [ejercicioId], references: [id], onDelete: SetNull)
++  /// JSONPath del ítem en el paquete (`$.ejercicios[3]`).
++  ruta             String
++  accion           AccionEjercicioPaquete
++  /// `Ejercicio.version` que quedó tras importar esta versión.
++  versionEjercicio Int
++  contenido        Json
++  creadoEn         DateTime               @default(now())
++
++  @@unique([paqueteId, ruta])
++  @@index([ejercicioId])
++  @@map("paquete_curricular_ejercicios")
 +}

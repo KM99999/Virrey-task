@@ -6,9 +6,10 @@ Prisma (que `vercel-build` aplica solo con `prisma migrate deploy`).
 
 Desde T6 el borrador incluye controles de acceso para la tabla NUEVA (RLS sin
 políticas y REVOKE a `anon`/`authenticated` en un bloque `DO` que comprueba
-que el rol existe). Se admiten EXACTAMENTE esas sentencias y sólo sobre
-`paquetes_curriculares`; GRANT, POLICY, DISABLE y cualquier otra cosa siguen
-prohibidos (ver `test_controles_de_acceso_solo_sobre_la_tabla_nueva`).
+que el rol existe). Se admiten EXACTAMENTE esas sentencias y sólo sobre las
+tablas NUEVAS (`paquetes_curriculares` y, desde T6.1, la de pertenencia
+`paquete_curricular_ejercicios`); GRANT, POLICY, DISABLE y cualquier otra cosa
+siguen prohibidos (ver `test_controles_de_acceso_solo_sobre_la_tabla_nueva`).
 """
 
 from __future__ import annotations
@@ -21,10 +22,13 @@ BORRADOR = RAIZ / "ingesta" / "bd_t5" / "A_paquetes_curriculares.sql"
 DIFF = RAIZ / "ingesta" / "bd_t5" / "A_schema_prisma.diff"
 ESQUEMA = RAIZ / "prisma" / "schema.prisma"
 MIGRACIONES = RAIZ / "prisma" / "migrations"
+TABLAS_NUEVAS = ("paquetes_curriculares", "paquete_curricular_ejercicios")
 
 
 _BLOQUE_DO = re.compile(r"\bDO \$\$(.*?)\$\$;", re.DOTALL)
-_REVOKE_PERMITIDO = re.compile(r"""^EXECUTE 'REVOKE ALL ON TABLE "paquetes_curriculares" FROM (anon|authenticated)'$""")
+_REVOKE_PERMITIDO = re.compile(
+    r"""^EXECUTE 'REVOKE ALL ON TABLE "(paquetes_curriculares|paquete_curricular_ejercicios)" FROM (anon|authenticated)'$"""
+)
 
 
 def _sin_comentarios(sql: str) -> str:
@@ -52,9 +56,10 @@ def test_el_borrador_no_esta_en_el_historial_ejecutable():
     assert BORRADOR.exists() and DIFF.exists()
     assert MIGRACIONES not in BORRADOR.parents
     for archivo in MIGRACIONES.glob("*/migration.sql"):
-        assert "paquetes_curriculares" not in archivo.read_text(encoding="utf-8"), archivo.parent.name
+        for tabla in TABLAS_NUEVAS:
+            assert tabla not in archivo.read_text(encoding="utf-8"), archivo.parent.name
     esquema = ESQUEMA.read_text(encoding="utf-8")
-    for nombre in ("PaqueteCurricular", "EstadoPaquete", "paqueteId", "capacidadCneb"):
+    for nombre in ("PaqueteCurricular", "EstadoPaquete", "paqueteId", "capacidadCneb", "PaqueteEjercicio", "AccionEjercicioPaquete"):
         assert nombre not in esquema, f"{nombre} ya está en schema.prisma sin su migración"
 
 
@@ -75,7 +80,7 @@ def test_el_borrador_no_tiene_sql_destructivo():
 def test_solo_columnas_nulas_y_fk_nuevas_en_tablas_existentes():
     existentes = tablas_existentes()
     assert {"ejercicios", "procedimientos", "nodos_conocimiento", "usuarios"} <= existentes
-    assert "paquetes_curriculares" not in existentes
+    assert not set(TABLAS_NUEVAS) & existentes
     for s in sentencias(BORRADOR.read_text(encoding="utf-8")):
         m = re.match(r'ALTER TABLE "([a-z_]+)" (.*)', s)
         if not m or m.group(1) not in existentes:
@@ -94,7 +99,7 @@ def test_solo_columnas_nulas_y_fk_nuevas_en_tablas_existentes():
 def test_los_indices_unicos_solo_tocan_la_tabla_nueva():
     for s in sentencias(BORRADOR.read_text(encoding="utf-8")):
         if s.upper().startswith("CREATE UNIQUE INDEX"):
-            assert 'ON "paquetes_curriculares"' in s, s
+            assert any(f'ON "{t}"' in s for t in TABLAS_NUEVAS), s
 
 
 def test_el_diff_del_esquema_solo_anade():
@@ -110,8 +115,8 @@ def test_el_diff_del_esquema_solo_anade():
 def test_sql_y_esquema_describen_las_mismas_columnas():
     sql = BORRADOR.read_text(encoding="utf-8")
     anadido = "\n".join(l[1:] for l in DIFF.read_text(encoding="utf-8").splitlines() if l.startswith("+"))
-    bloque = anadido.split("model PaqueteCurricular", 1)[1]
-    campos = re.findall(r"^\s{2}(\w+)\s+(?!PaqueteCurricular|Usuario|NodoConocimiento|Ejercicio|Procedimiento)[A-Z]\w*",
+    bloque = anadido.split("model PaqueteCurricular", 1)[1].split("\n}", 1)[0]
+    campos = re.findall(r"^\s{2}(\w+)\s+(?!PaqueteCurricular|PaqueteEjercicio|Usuario|NodoConocimiento|Ejercicio|Procedimiento)[A-Z]\w*",
                         bloque, re.MULTILINE)
     assert len(campos) >= 15
     tabla = sql.split('CREATE TABLE "paquetes_curriculares"', 1)[1].split(");", 1)[0]
@@ -123,7 +128,7 @@ def test_controles_de_acceso_solo_sobre_la_tabla_nueva():
     sql = BORRADOR.read_text(encoding="utf-8")
     existentes = tablas_existentes()
     rls = [s for s in sentencias(sql) if "ROW LEVEL SECURITY" in s.upper()]
-    assert rls == ['ALTER TABLE "paquetes_curriculares" ENABLE ROW LEVEL SECURITY'], rls
+    assert rls == [f'ALTER TABLE "{t}" ENABLE ROW LEVEL SECURITY' for t in TABLAS_NUEVAS], rls
     for t in existentes:
         assert f'ALTER TABLE "{t}" ENABLE ROW LEVEL SECURITY' not in sql
     bloques = bloques_do(sql)
@@ -136,8 +141,8 @@ def test_controles_de_acceso_solo_sobre_la_tabla_nueva():
             continue
         m = _REVOKE_PERMITIDO.match(linea.rstrip(";"))
         assert m, f"sentencia no admitida en el bloque DO: {linea}"
-        revocados.append(m.group(1))
-    assert sorted(revocados) == ["anon", "authenticated"]
+        revocados.append((m.group(1), m.group(2)))
+    assert sorted(revocados) == sorted((t, r) for t in TABLAS_NUEVAS for r in ("anon", "authenticated"))
     assert not re.search(r"\b(GRANT|POLICY|DISABLE|BYPASSRLS|SECURITY DEFINER)\b", _sin_comentarios(sql), re.IGNORECASE)
 
 
@@ -149,3 +154,20 @@ def test_versiones_e_identidad_t6():
     completo = next(s for s in sentencias_sql if "importado_completo" in s)
     for campo in ("capituloId", "competenciaId", "version", "tema"):
         assert f'"{campo}" IS NOT NULL' in completo, campo
+
+
+def test_pertenencia_de_ejercicios_t6_1():
+    """B6: la pertenencia es una tabla NUEVA; `ejercicios_maestro_unico` no se toca."""
+    sql = BORRADOR.read_text(encoding="utf-8")
+    sentencias_sql = sentencias(sql)
+    assert "ejercicios_maestro_unico" not in _sin_comentarios(sql)
+    tabla = sql.split('CREATE TABLE "paquete_curricular_ejercicios"', 1)[1].split(");", 1)[0]
+    for campo in ("paqueteId", "ejercicioId", "ruta", "accion", "versionEjercicio", "contenido"):
+        assert f'"{campo}"' in tabla, campo
+    fks = [s for s in sentencias_sql if s.startswith('ALTER TABLE "paquete_curricular_ejercicios" ADD CONSTRAINT') and "FOREIGN KEY" in s]
+    assert any('FOREIGN KEY ("paqueteId")' in s and "ON DELETE RESTRICT" in s for s in fks), fks
+    # Borrar un ejercicio no borra la historia: la copia de `contenido` queda.
+    assert any('FOREIGN KEY ("ejercicioId") REFERENCES "ejercicios"("id") ON DELETE SET NULL' in s for s in fks), fks
+    unicos = [s for s in sentencias_sql if s.upper().startswith("CREATE UNIQUE INDEX") and "paquete_curricular_ejercicios" in s]
+    assert any(s.endswith('("paqueteId", "ruta")') for s in unicos), unicos
+    assert any(s.endswith('("paqueteId", "ejercicioId")') for s in unicos), unicos
