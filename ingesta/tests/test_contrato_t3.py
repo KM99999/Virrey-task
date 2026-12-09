@@ -1115,3 +1115,66 @@ def test_ejemplo_real_del_cliente():
     assert informe.ok, [(h.codigo, h.ruta) for h in informe.errores]
     assert informe.identificacion["ciclo"] == "Ciclo VI" and informe.identificacion["capitulo"] == 1
     assert all(h.decision for h in informe.advertencias)
+
+
+# ── T6.2 · Decisión del cliente: unidades SIN motor (tiene_motor=false) ─────
+#
+# Virrey: un paquete con `tiene_motor: false` y `motor_id: null` se importa con
+# normalidad y pasa la MISMA validación (contenido, LaTeX, SymPy). El motor sólo
+# decide si hay corrector interactivo en tiempo de ejecución. La lista de
+# `motor_id` admitidos es de la app (lib/ingesta/motores.ts); T3 no la conoce.
+
+
+def _sin_motor(p):
+    p["unidad"]["tiene_motor"] = False
+    p["unidad"]["motor_id"] = None
+    return p
+
+
+def test_sin_motor_se_valida_igual_que_con_motor(catalogo):
+    con = validar(paquete(), catalogo)
+    sin = validar(_sin_motor(paquete()), catalogo)
+    assert sin.ok and sin.importable and sin.hallazgos == []
+    # Las verificaciones matemáticas NO se saltan por no tener motor.
+    for clave in ("verificaciones_matematicas", "combinaciones_verificadas", "plantillas"):
+        assert sin.resumen[clave] == con.resumen[clave] > 0, clave
+
+
+def test_sin_motor_sigue_detectando_errores_de_contenido(catalogo):
+    mal = _sin_motor(paquete())
+    mal["ejercicios"][0]["respuesta_correcta"] = "999"
+    assert "respuesta_incorrecta" in codigos(validar(mal, catalogo), ERROR)
+    latex = _sin_motor(paquete())
+    latex["ejercicios"][0]["enunciado_katex"] = r"x + \frac{5 = 12"
+    informe = validar(latex, catalogo)
+    assert not informe.ok and any(h.origen == "T2" for h in informe.errores)
+
+
+@pytest.mark.parametrize("motor_id", ["ecuaciones_lineales", "algebra_simbolica_v1"])
+def test_sin_motor_con_motor_id_es_incoherente(catalogo, motor_id):
+    p = paquete()
+    p["unidad"]["tiene_motor"] = False
+    p["unidad"]["motor_id"] = motor_id
+    # T3 lo informa (advertencia de contrato); el importador lo RECHAZA (`motor_incoherente`).
+    assert hallazgo(validar(p, catalogo), "campo_incompatible", "$.unidad.motor_id").severidad == ADVERTENCIA
+
+
+def test_t3_no_decide_que_motor_admite_la_app(catalogo):
+    # `algebra_simbolica_v1` cumple el formato del contrato; quien lo rechaza es
+    # el importador (`motor_sin_correspondencia`), que conoce los motores de la app.
+    p = paquete()
+    p["unidad"]["motor_id"] = "algebra_simbolica_v1"
+    assert validar(p, catalogo).ok
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("MENTORIA_PAQUETE_EJEMPLO") and os.environ.get("MENTORIA_CATALOGO_CNEB")),
+    reason="rutas locales del ejemplo y del catálogo del cliente no indicadas",
+)
+def test_ejemplo_real_del_cliente_sin_motor():
+    # Copia EN MEMORIA: el archivo del cliente no se modifica.
+    catalogo_real = cargar_catalogo(os.environ["MENTORIA_CATALOGO_CNEB"])
+    p = _sin_motor(json.loads(Path(os.environ["MENTORIA_PAQUETE_EJEMPLO"]).read_text(encoding="utf-8")))
+    informe = validar_paquete(p, catalogo_real, Politica())
+    assert informe.ok and informe.importable, [(h.codigo, h.ruta) for h in informe.errores]
+    assert informe.resumen["verificaciones_matematicas"] > 0

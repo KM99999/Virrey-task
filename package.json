@@ -59,7 +59,8 @@
     "qa:pmv3-h5b-consumo": "node --experimental-strip-types --no-warnings qa/pmv3-h5b-consumo.mjs",
     "qa:ingesta-puente": "node --experimental-strip-types --no-warnings qa/ingesta-puente.mjs",
     "qa:ingesta-importador": "node --experimental-strip-types --no-warnings qa/ingesta-importador.mjs",
-    "qa:ingesta-tipos-prisma": "node --experimental-strip-types --no-warnings qa/ingesta-tipos-prisma.mjs"
+    "qa:ingesta-tipos-prisma": "node --experimental-strip-types --no-warnings qa/ingesta-tipos-prisma.mjs",
+    "qa:ingesta-bd-pglite": "node --experimental-strip-types --no-warnings qa/ingesta-bd-pglite.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.2.1",

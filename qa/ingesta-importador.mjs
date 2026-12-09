@@ -12,14 +12,17 @@
 //        prueba qué filtros y qué datos se envían, NO que PostgreSQL los cumpla.
 //   J    B6 (T6.1): reconciliación de ejercicios entre versiones (memoria).
 //   K    `grafico_svg`: comprobación estricta (pura) y su efecto en el importador.
+//   L    D2 (clave derivada), N2 y lista de motores.
+//   M    motores: tabla de la decisión del cliente (T6.2); M2 con el ejemplo
+//        REAL del cliente si se indican sus rutas (sólo lectura).
 //   I    de punta a punta con el puente T4 y el Python REAL (.venv, -I), con un
 //        catálogo y paquetes SINTÉTICOS (con `capitulos[]`), guardando en memoria.
 //
-// La integración con PostgreSQL real (índices parciales, bloqueo consultivo,
-// RLS, P2002) queda PENDIENTE: ver ingesta/T6_IMPORTADOR.md §9.
+// La verificación contra PostgreSQL (PGlite desechable: índices parciales,
+// P2002, RLS, reversión) está en qa/ingesta-bd-pglite.mjs (T6.2).
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +31,7 @@ import { crearAlmacenPrisma, restriccionDeP2002, traducirErrorPrisma } from "../
 import { claveDerivada, claveDeUnidad, MAX_CLAVE, normalizarParaClave, PATRON_CAPITULO_ID } from "../lib/ingesta/identidad.ts";
 import { ErrorAlmacen } from "../lib/ingesta/importacion-tipos.ts";
 import { importarPaqueteCurricular, OPCIONES_POR_DEFECTO } from "../lib/ingesta/importador.ts";
-import { MOTORES_EXTERNOS_PENDIENTES, resolverMotor, tablaMotores } from "../lib/ingesta/motores.ts";
+import { ALIAS_MOTOR, MOTORES_CANONICOS, MOTORES_EXTERNOS_RECHAZADOS, resolverMotor, tablaMotores } from "../lib/ingesta/motores.ts";
 import { leerConfiguracion } from "../lib/ingesta/configuracion.ts";
 import { crearValidadorCurricular } from "../lib/ingesta/puente.ts";
 import { reconciliarEjercicios } from "../lib/ingesta/reconciliacion.ts";
@@ -257,7 +260,7 @@ console.log("\n · B. Rechazos de validación, identidad (D2/D4) y motor (N1)");
     ["capítulo no verificado contra el catálogo → capitulo_no_verificado", paquete({ capitulo: "SINT-CAP-99" }), () => ({}), "capitulo_no_verificado"],
     ["capítulo del informe ≠ del paquete → capitulo_id_discrepante", paquete(), () => ({ identificacion: { capituloId: "SINT-CAP-08" } }), "capitulo_id_discrepante"],
     ["competencia no resuelta → competencia_no_identificada", paquete(), () => ({ identificacion: { competenciaId: null } }), "competencia_no_identificada"],
-    ["motor_id del cliente sin correspondencia (N1) → motor_sin_correspondencia", paquete({ motorId: MOTORES_EXTERNOS_PENDIENTES[0] }), () => ({}), "motor_sin_correspondencia"],
+    ["motor_id del cliente sin correspondencia (N1) → motor_sin_correspondencia", paquete({ motorId: MOTORES_EXTERNOS_RECHAZADOS[0] }), () => ({}), "motor_sin_correspondencia"],
     ["motor_id inventado → motor_sin_correspondencia", paquete({ motorId: "motor_sintetico_v1" }), () => ({}), "motor_sin_correspondencia"],
   ];
   for (const [nombre, p, sobre, codigo] of casos) {
@@ -278,7 +281,7 @@ console.log("\n · B. Rechazos de validación, identidad (D2/D4) y motor (N1)");
     const r2 = await entorno().importar(texto(p));
     check("tiene_motor=true sin motor_id → motor_incoherente", r2.codigo === "motor_incoherente", ver(r2));
   }
-  check("tabla N1: sólo ids propios de la app, sin ids externos", tablaMotores().every((m) => /^[a-z_]+$/.test(m.motorId)) && !tablaMotores().some((m) => MOTORES_EXTERNOS_PENDIENTES.includes(m.motorId))
+  check("tabla N1: sólo ids propios de la app, sin ids externos", tablaMotores().every((m) => /^[a-z_]+$/.test(m.motorId)) && !tablaMotores().some((m) => MOTORES_EXTERNOS_RECHAZADOS.includes(m.motorId))
     && resolverMotor(true, "lineales").motor === "ECUACIONES_LINEALES" && resolverMotor(true, "ecuaciones_lineales").motor === "ECUACIONES_LINEALES"
     && !resolverMotor(true, "Lineales").ok && !resolverMotor(true, "lineal").ok);
 
@@ -984,8 +987,88 @@ console.log("\n · L. D2 (Virrey): id oficial o clave derivada determinista; ver
   check("motores: ids aceptados = los 5 nombres del enum en minúsculas + alias «lineales»",
     igual(tabla.map((m) => m.motorId).sort(), ["aritmetica", "derivadas", "ecuaciones_lineales", "factorizacion", "fracciones", "lineales"]), ver(tabla.map((m) => m.motorId)));
   check("motores: «lineales» es alias de ECUACIONES_LINEALES, no un sexto motor", resolverMotor(true, "lineales").motor === resolverMotor(true, "ecuaciones_lineales").motor);
-  check("motores: algebra_simbolica_v1 (cliente) sigue SIN correspondencia", !resolverMotor(true, "algebra_simbolica_v1").ok && MOTORES_EXTERNOS_PENDIENTES.includes("algebra_simbolica_v1"));
+  check("motores: algebra_simbolica_v1 (cliente) sigue SIN correspondencia", !resolverMotor(true, "algebra_simbolica_v1").ok && MOTORES_EXTERNOS_RECHAZADOS.includes("algebra_simbolica_v1"));
   check("motores: los nombres del enum en mayúsculas no son ids de paquete", ENUM.every((t) => !resolverMotor(true, t).ok));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · M. Motores: decisión del cliente (T6.2) — tabla completa por el importador");
+{
+  const casos = [
+    [true, "ecuaciones_lineales", "importado", "ECUACIONES_LINEALES"],
+    [true, "lineales", "importado", "ECUACIONES_LINEALES"],
+    // Con el paquete sintético (ecuaciones), los otros motores pueden no reproducir
+    // la respuesta: eso es contenido, no el id. Se comprueba que el id se ADMITE.
+    [true, "derivadas", null, null],
+    [true, "factorizacion", null, null],
+    [true, "fracciones", null, null],
+    [true, "aritmetica", null, null],
+    [true, "algebra_simbolica_v1", "rechazado", "motor_sin_correspondencia"],
+    [true, null, "rechazado", "motor_incoherente"],
+    [false, null, "importado", null],
+    [false, "ecuaciones_lineales", "rechazado", "motor_incoherente"],
+    [false, "algebra_simbolica_v1", "rechazado", "motor_incoherente"],
+  ];
+  for (const [tiene, id, estado, extra] of casos) {
+    const p = paquete();
+    p.unidad.tiene_motor = tiene;
+    p.unidad.motor_id = id;
+    const e = entorno();
+    const r = await e.importar(texto(p));
+    const nombre = `tiene_motor=${tiene}, motor_id=${id}`;
+    if (tiene && id !== null && resolverMotor(true, id).ok) {
+      // Un id admitido NUNCA se rechaza por el motor: o se importa con SU motor,
+      // o lo para la comprobación de contenido (el motor no reproduce la respuesta).
+      check(`${nombre} → id admitido (nunca motor_sin_correspondencia/motor_incoherente)`,
+        (r.estado === "importado" && r.motor === resolverMotor(true, id).motor) || (r.estado === "rechazado" && r.codigo === "motor_no_reproduce"), ver(r));
+      if (estado === "importado") check(`  …se importa con el motor ${extra}`, r.estado === "importado" && r.motor === extra, ver(r));
+      continue;
+    }
+    check(`${nombre} → ${estado}${extra ? ` (${extra})` : ""}`, r.estado === estado && (estado === "importado" ? r.motor === null : r.codigo === extra), ver(r));
+  }
+  check("los 5 canónicos + alias son exactamente la tabla del importador",
+    igual(tablaMotores().map((m) => m.motorId).sort(), [...MOTORES_CANONICOS, ...Object.keys(ALIAS_MOTOR)].sort())
+    && Object.entries(ALIAS_MOTOR).every(([a, c]) => resolverMotor(true, a).motor === resolverMotor(true, c).motor));
+  const msj = resolverMotor(true, "algebra_simbolica_v1");
+  check("el rechazo es accionable: lista los ids admitidos y la forma «sin motor», sin repetir el valor recibido",
+    !msj.ok && MOTORES_CANONICOS.every((m) => msj.mensaje.includes(m)) && msj.mensaje.includes("lineales") && msj.mensaje.includes("motor_id: null") && !msj.mensaje.includes("algebra_simbolica_v1"), msj.mensaje);
+  const sin = resolverMotor(true, null);
+  check("tiene_motor=true sin motor_id: el mensaje dice qué poner", !sin.ok && sin.mensaje.includes("ecuaciones_lineales") && sin.mensaje.includes("tiene_motor: false"));
+
+  // Sin motor: la unidad se importa y se consulta como cualquier otra.
+  const e = entorno();
+  const p = paquete();
+  const r = await e.importar(texto(p));
+  const s = e.almacen.instantanea();
+  check("sin motor: tema, procedimientos y ejercicios en el catálogo maestro con motor = null",
+    r.estado === "importado" && s.nodos.length === 1 && s.nodos[0].motor === null && s.ejercicios.length === 2 && s.ejercicios.every((x) => x.motor === null && x.ambito === "MAESTRO" && x.institucionId === null)
+    && s.procedimientos.length === 2, ver(r));
+  check("  …la versión guarda motor = null y motorId = null", s.paquetes.find((x) => x.estado === "IMPORTADO")?.motor === null && s.paquetes.find((x) => x.estado === "IMPORTADO")?.motorId === null);
+  const corr = paquete();
+  corr.ejercicios[0].pistas = ["Una.", "Dos.", "Tres."];
+  const r2 = await e.importar(texto(corr));
+  check("  …y se versiona igual (corrección → v2, mismas filas de ejercicio)", r2.estado === "importado" && r2.version === 2 && e.almacen.instantanea().ejercicios.length === 2, ver(r2));
+}
+
+// Ejemplo REAL del cliente (sólo lectura): T1–T3 reales con su catálogo real (sin capitulos[] → clave derivada).
+if (process.env.MENTORIA_PAQUETE_EJEMPLO && process.env.MENTORIA_CATALOGO_CNEB) {
+  console.log("\n · M2. Ejemplo REAL del cliente → Python real → importador (memoria); el archivo no se modifica");
+  const crudo = readFileSync(process.env.MENTORIA_PAQUETE_EJEMPLO, "utf8");
+  const validarReal = crearValidadorCurricular(leerConfiguracion({ INGESTA_CATALOGO_CNEB: process.env.MENTORIA_CATALOGO_CNEB, INGESTA_TIEMPO_MAXIMO_MS: "180000" }, RAIZ));
+  const tal = await entorno({ validar: validarReal }).importar(crudo);
+  check("tal cual (motor_id ilustrativo algebra_simbolica_v1) → motor_sin_correspondencia", tal.estado === "rechazado" && tal.codigo === "motor_sin_correspondencia", ver(tal));
+  const obj = JSON.parse(crudo);
+  obj.unidad.tiene_motor = false;
+  obj.unidad.motor_id = null;
+  const sinMotor = await entorno({ validar: validarReal }).importar(JSON.stringify(obj));
+  check("sin motor (copia en memoria) → importado, con clave DERIVADA no oficial", sinMotor.estado === "importado" && sinMotor.motor === null
+    && sinMotor.identidad?.origen === "DERIVADA" && sinMotor.identidad?.capituloId === "der.secundaria-1.algebra.ecuaciones-lineales-de-primer-grado", ver(sinMotor));
+  obj.unidad.tiene_motor = true;
+  obj.unidad.motor_id = "ecuaciones_lineales";
+  const conMotor = await entorno({ validar: validarReal }).importar(JSON.stringify(obj));
+  check("con motor_id canónico ecuaciones_lineales (copia en memoria) → importado con ese motor", conMotor.estado === "importado" && conMotor.motor === "ECUACIONES_LINEALES", ver(conMotor));
+} else {
+  console.log("\n · M2. (omitida) MENTORIA_PAQUETE_EJEMPLO / MENTORIA_CATALOGO_CNEB no indicadas");
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

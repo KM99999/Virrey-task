@@ -67,7 +67,7 @@
    @@map("procedimientos")
  }
  
-@@ -1742,3 +1766,132 @@
+@@ -1742,3 +1766,135 @@
  
    @@map("imagenes_contenido")
  }
@@ -197,6 +197,9 @@
 +  creadoEn         DateTime               @default(now())
 +
 +  @@unique([paqueteId, ruta])
++  /// T6.2: declarado para que Prisma no lo trate como deriva (`migrate diff`
++  /// contra PGlite proponía DROP INDEX). Mismo nombre que en el SQL.
++  @@unique([paqueteId, ejercicioId], map: "paquete_curricular_ejercicios_ejercicio_unico")
 +  @@index([ejercicioId])
 +  @@map("paquete_curricular_ejercicios")
 +}

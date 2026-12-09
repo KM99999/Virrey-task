@@ -225,7 +225,9 @@ ALTER TABLE "paquete_curricular_ejercicios"
   CHECK ("versionEjercicio" >= 1);
 
 -- Un mismo ejercicio no aparece dos veces en la misma versión (NULL, tras un
--- borrado, no cuenta: PostgreSQL considera distintos dos NULL).
+-- borrado, no cuenta: PostgreSQL considera distintos dos NULL). T6.2: el
+-- modelo Prisma lo declara con este mismo nombre (`@@unique(..., map: ...)`);
+-- sin eso, `prisma migrate diff` contra PGlite lo veía como deriva (DROP INDEX).
 CREATE UNIQUE INDEX "paquete_curricular_ejercicios_ejercicio_unico"
   ON "paquete_curricular_ejercicios"("paqueteId", "ejercicioId");
 

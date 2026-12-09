@@ -16,11 +16,11 @@
 > | `omitir_items` en una corrección | ✅ Encontrado en esta revisión y corregido. Archivaba sin aviso la versión válida anterior (§1.6). |
 > | Pasos del motor en los ejercicios importados | ✅ Corregido. Se guardaban vacíos; ahora se calculan igual que en el editor (§1.6). |
 > | SVG | 🟡 Hay comprobación estricta implementada (rechaza lo peligroso). **Sigue sin destino de almacenamiento:** necesita aprobación (§2). |
-> | Correspondencia de `algebra_simbolica_v1` | 🔴 **Sin resolver:** no hay prueba de una correspondencia exacta (§3). |
+> | Correspondencia de `algebra_simbolica_v1` | ✅ **Decidido por el cliente (T6.2):** era ilustrativo, no se asigna a ningún motor. Ver `T6_2_INTEGRACION_BD.md` §2. |
 > | Python en producción | 🔴 Hay diseño, pero no se ha desplegado (§4). |
 > | Identidad del capítulo (D2) | ✅ **Decidido por Virrey e implementado:** id oficial verificado si el catálogo trae `capitulos[]`; si no, clave derivada determinista `der.…`, marcada como no oficial (§10.2) |
 > | Verificación en una base real | 🔴 Autorizada sólo en desarrollo/pruebas, pero **no hay destino identificable**: no se aplicó (§10.8). La lista está en §5. |
-> | Motores | ✅ Auditados (§10.3). `algebra_simbolica_v1` 🔴 pendiente del cliente (mensaje en §10.4) |
+> | Motores | ✅ Auditados (§10.3). El cliente confirmó los cinco ids canónicos y el alias `lineales` (T6.2) |
 
 Documentos relacionados: [`T6_IMPORTADOR.md`](T6_IMPORTADOR.md),
 [`ESQUEMA_BD_T5.md`](ESQUEMA_BD_T5.md) y [`PUENTE_T4.md`](PUENTE_T4.md).

@@ -13,9 +13,10 @@
 > que no tiene `capitulos[]`, la unidad se identifica con una clave **derivada**
 > determinista (`der.…`, no oficial). Ver §4 y `T6_1_INTEGRACION.md` §10.2.
 >
-> **Sigue habiendo un bloqueo de datos del cliente:** el `motor_id` del paquete
-> de ejemplo no tiene correspondencia confirmada (`motor_sin_correspondencia`).
-> Ver §6 y el mensaje para el cliente en `T6_1_INTEGRACION.md` §10.4.
+> **Motores (decisión del cliente, T6.2):** los paquetes usan los cinco ids
+> canónicos (`lineales` como alias). `algebra_simbolica_v1` era ilustrativo y se
+> rechaza. Un paquete con `tiene_motor: false` y `motor_id: null` se importa con
+> normalidad. Ver §6 y `T6_2_INTEGRACION_BD.md` §2.
 >
 > El resto de bloqueos está en §12.
 >
@@ -221,7 +222,8 @@ Otras reglas:
 
 ## 6. Correspondencia de motores (N1) y entradas sin resolver
 
-`lib/ingesta/motores.ts` sólo admite identificadores **propios de la app**:
+`lib/ingesta/motores.ts` admite los cinco ids **canónicos** que confirmó el
+cliente (el enum `Tema` en minúsculas) y el alias `lineales`:
 
 | `motor_id` | Motor (`Tema`) | Fuente |
 |---|---|---|
@@ -236,17 +238,19 @@ Reglas:
 - Sin coincidencias aproximadas: `Lineales` o `lineal` se rechazan.
 - Un id que apuntara a dos motores haría fallar la carga del módulo.
 - `tiene_motor = false` (con `motor_id = null`) importa la unidad **sin**
-  motor (`motor = null`).
+  motor (`motor = null`). La validación T1–T3 es la misma; sólo no habrá
+  corrector interactivo en tiempo de ejecución.
+- `tiene_motor = true` sin `motor_id`, o `tiene_motor = false` con un
+  `motor_id`, es `motor_incoherente`. Un id no admitido es
+  `motor_sin_correspondencia`. Los mensajes listan los ids admitidos y la forma
+  «sin motor», sin repetir el valor recibido.
 - Con motor, cada ejercicio debe quedar `verificado` por el motor de la app
   (`motor_no_reproduce` si no).
 
-**Sin resolver:**
-
-- `algebra_simbolica_v1`, el del paquete de ejemplo del cliente, está en
-  `MOTORES_EXTERNOS_PENDIENTES`. No hay documento que lo relacione con un motor
-  de la app, así que se rechaza.
-- Para autorizarlo, se añade a `CORRESPONDENCIAS_AUTORIZADAS` con su fuente.
-  Hoy esa lista está vacía.
+**Resuelto por el cliente (T6.2):** `algebra_simbolica_v1` era ilustrativo y
+**no** se asigna a ningún motor (`MOTORES_EXTERNOS_RECHAZADOS`).
+`CORRESPONDENCIAS_AUTORIZADAS` sigue vacía. La tabla completa está probada en
+`qa/ingesta-importador.mjs` M, y con el ejemplo real del cliente en M2.
 
 ## 7. Comportamiento transaccional
 
@@ -403,7 +407,7 @@ importador, hay que verificar en una base desechable o en staging:
 | # | Bloqueo | Efecto hoy |
 |---|---|---|
 | 1 | ~~**D2:** el catálogo no tiene `capitulos[]` con ids oficiales~~ | **Decidido por Virrey:** se importa con clave derivada no oficial (`T6_1_INTEGRACION.md` §10.2). Un catálogo con ids oficiales sigue siendo deseable. |
-| 2 | **N1:** el `motor_id` del cliente (`algebra_simbolica_v1`) no tiene correspondencia | Los paquetes con ese motor se rechazan. |
+| 2 | ~~**N1:** el `motor_id` del cliente (`algebra_simbolica_v1`) no tiene correspondencia~~ | **Decidido (T6.2):** era ilustrativo; los paquetes usarán los cinco ids canónicos o `tiene_motor: false`. |
 | 3 | ~~**B6:** `ejercicios_maestro_unico` no excluye ARCHIVADO~~ | **Resuelto en T6.1** sin tocar el índice: los ejercicios se reutilizan entre versiones. Falta verificarlo en una base real (`T6_1_INTEGRACION.md` §5). |
 | 4 | Aprobación del borrador A ampliado + migración | El adaptador no se puede usar contra la base actual. |
 | 5 | `grafico_svg` sin destino (el almacén de imágenes sólo admite PNG/JPEG/WebP) | Un SVG peligroso se rechaza con `svg_inseguro`; uno seguro, con `svg_no_soportado`. La propuesta de destino está en `T6_1_INTEGRACION.md` §2.3. |

@@ -4,19 +4,27 @@
  * REGLA: sólo se admite una correspondencia INEQUÍVOCA y respaldada por el
  * código. Nada se adivina por parecido de nombres.
  *
- * Lo verificado hoy (fuente: `lib/leccion/temas.ts`, `TEMAS_LECCION`, y el enum
- * `Tema` de `prisma/schema.prisma`) son SÓLO los identificadores propios de la
- * app: el nombre del enum en minúsculas (`ecuaciones_lineales`) y la clave de la
- * lección (`lineales`). Ningún documento del cliente relaciona sus `motor_id`
- * (p. ej. el del paquete de ejemplo) con estos cinco motores, así que esos
- * identificadores NO tienen correspondencia y el paquete se rechaza
- * (`motor_sin_correspondencia`). Para añadir una correspondencia autorizada,
- * agrégala a `CORRESPONDENCIAS_AUTORIZADAS` con su fuente.
+ * DECISIÓN DEL CLIENTE (Virrey, T6.2): los paquetes v2.2 usan como `motor_id`
+ * los CINCO ids canónicos `ecuaciones_lineales`, `derivadas`, `factorizacion`,
+ * `fracciones` y `aritmetica` (el nombre del enum `Tema` de
+ * `prisma/schema.prisma` en minúsculas), y `lineales` (clave de la lección en
+ * `lib/leccion/temas.ts`) se admite como ALIAS de `ecuaciones_lineales`.
+ * `algebra_simbolica_v1` era un valor ILUSTRATIVO del ejemplo: no se asigna a
+ * ningún motor. Para añadir otra correspondencia autorizada, agrégala a
+ * `CORRESPONDENCIAS_AUTORIZADAS` con su fuente.
  *
- *   · `tiene_motor = false` (y `motor_id = null`): la unidad se importa SIN motor
- *     (`motor = null`), porque el paquete lo declara así. No llega al diagnóstico
- *     ni a las lecciones, que exigen motor.
- *   · `tiene_motor = true` con un id sin correspondencia: rechazo.
+ *   | tiene_motor | motor_id                   | resultado                    |
+ *   |-------------|----------------------------|------------------------------|
+ *   | true        | canónico o `lineales`      | se importa con ese motor     |
+ *   | true        | cualquier otro             | `motor_sin_correspondencia`  |
+ *   | true        | null                       | `motor_incoherente`          |
+ *   | false       | null                       | se importa SIN motor         |
+ *   | false       | cualquier id               | `motor_incoherente`          |
+ *
+ * SIN motor no es «sin validar»: T1–T3 (contenido, LaTeX, SymPy) se aplican
+ * igual. Sólo cambia el tiempo de ejecución: `motor = null` y la app no invoca
+ * ningún corrector interactivo (el diagnóstico y las lecciones filtran
+ * `motor: { not: null }`, como con los temas sin motor que ya crean los docentes).
  */
 
 import type { Tema } from "@prisma/client";
@@ -35,8 +43,19 @@ export interface Correspondencia {
  */
 export const CORRESPONDENCIAS_AUTORIZADAS: Readonly<Record<string, Correspondencia>> = Object.freeze({});
 
-/** Identificadores externos vistos y sin correspondencia confirmada (documentación). */
-export const MOTORES_EXTERNOS_PENDIENTES: readonly string[] = Object.freeze(["algebra_simbolica_v1"]);
+/**
+ * Identificadores externos vistos que el cliente decidió NO asignar a ningún
+ * motor (`algebra_simbolica_v1` era ilustrativo). Se rechazan como cualquier
+ * otro id desconocido; la lista sólo documenta y lo fija en las pruebas.
+ */
+export const MOTORES_EXTERNOS_RECHAZADOS: readonly string[] = Object.freeze(["algebra_simbolica_v1"]);
+
+/** Los cinco `motor_id` canónicos confirmados por el cliente (uno por motor de la app). */
+export const MOTORES_CANONICOS: readonly string[] = Object.freeze(["aritmetica", "derivadas", "ecuaciones_lineales", "factorizacion", "fracciones"]);
+/** Alias admitidos → id canónico. */
+export const ALIAS_MOTOR: Readonly<Record<string, string>> = Object.freeze({ lineales: "ecuaciones_lineales" });
+
+const ADMITIDOS = `${MOTORES_CANONICOS.join(", ")} (alias: ${Object.keys(ALIAS_MOTOR).join(", ")})`;
 
 function construir(): Map<string, Correspondencia> {
   const mapa = new Map<string, Correspondencia>();
@@ -68,19 +87,28 @@ export type ResolucionMotor =
 export function resolverMotor(tieneMotor: boolean, motorId: string | null): ResolucionMotor {
   if (!tieneMotor) {
     if (motorId !== null) {
-      return { ok: false, codigo: "motor_incoherente", mensaje: "`tiene_motor` es false pero el paquete trae `motor_id`" };
+      return {
+        ok: false,
+        codigo: "motor_incoherente",
+        mensaje: "`tiene_motor` es false pero el paquete trae `motor_id`: para una unidad sin motor usa `motor_id: null`; si tiene motor, pon `tiene_motor: true`",
+      };
     }
     return { ok: true, motor: null, fuente: null };
   }
   if (motorId === null) {
-    return { ok: false, codigo: "motor_incoherente", mensaje: "`tiene_motor` es true pero falta `motor_id`" };
+    return {
+      ok: false,
+      codigo: "motor_incoherente",
+      mensaje: `\`tiene_motor\` es true pero falta \`motor_id\`: indica uno de ${ADMITIDOS}, o declara \`tiene_motor: false\``,
+    };
   }
   const c = CORRESPONDENCIAS.get(motorId);
   if (!c) {
     return {
       ok: false,
       codigo: "motor_sin_correspondencia",
-      mensaje: "el `motor_id` no tiene correspondencia confirmada con ningún motor de la app (N1)",
+      // El valor recibido NO se repite en el mensaje.
+      mensaje: `el \`motor_id\` no es un motor de la app. Admitidos: ${ADMITIDOS}. Para una unidad sin corrector interactivo usa \`tiene_motor: false\` y \`motor_id: null\``,
     };
   }
   return { ok: true, motor: c.tema, fuente: c.fuente };
