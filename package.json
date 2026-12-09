@@ -60,7 +60,8 @@
     "qa:ingesta-puente": "node --experimental-strip-types --no-warnings qa/ingesta-puente.mjs",
     "qa:ingesta-importador": "node --experimental-strip-types --no-warnings qa/ingesta-importador.mjs",
     "qa:ingesta-tipos-prisma": "node --experimental-strip-types --no-warnings qa/ingesta-tipos-prisma.mjs",
-    "qa:ingesta-bd-pglite": "node --experimental-strip-types --no-warnings qa/ingesta-bd-pglite.mjs"
+    "qa:ingesta-bd-pglite": "node --experimental-strip-types --no-warnings qa/ingesta-bd-pglite.mjs",
+    "qa:ingesta-admin": "node --experimental-strip-types --no-warnings qa/ingesta-admin.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.2.1",

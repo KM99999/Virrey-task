@@ -26,6 +26,7 @@ import {
 import { adaptarCatalogo, type ReglaOficial } from "../lib/leccion/reglas.ts";
 import { bancoDeEjercicios } from "../src/lsgPrompt.js";
 import { resolverEjercicio } from "../lib/leccion/correccion.ts";
+import { esClaveImportada, esEjercicioImportado } from "../lib/ingesta/semilla.ts";
 
 const prisma = new PrismaClient();
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -145,6 +146,14 @@ async function main() {
 
   // 2. Árbol de conocimiento
   //
+  // T7: el espacio `cneb:` es de la importación curricular. Si una clave de la
+  // semilla cayera ahí, el `upsert` de abajo reescribiría (y publicaría) un
+  // tema importado. Se corta antes de escribir nada.
+  const clavesSemilla = ARBOL.flatMap((r) => [r.clave, ...r.hijos.map((h) => h.clave)]);
+  if (clavesSemilla.some(esClaveImportada)) {
+    throw new Error("La semilla no puede usar claves del espacio de temas importados (cneb:).");
+  }
+
   // Se anota la raíz de cada motor para poder colgar de ella las reglas del
   // catálogo base: en el MVP 2 las reglas pertenecen a un tema, y sin este
   // vínculo el panel docente mostraría el temario de fábrica sin sus reglas.
@@ -314,6 +323,7 @@ async function main() {
   };
 
   let sembrados = 0;
+  let importadosIntactos = 0;
   const sinVerificar: string[] = [];
   for (const e of bancoDeEjercicios()) {
     const respuesta = resolverEjercicio(e.enunciado, CLAVE_TEMA[e.tema]);
@@ -342,8 +352,16 @@ async function main() {
         enunciado: e.enunciado,
         ambito: "MAESTRO",
       },
-      select: { id: true },
+      select: { id: true, metadatos: true, informeValidacion: true },
     });
+    // T7: si ese ejercicio lo creó la importación curricular, es contenido de
+    // un paquete versionado (borrador o no): la semilla no lo publica, no lo
+    // reescribe, no le cambia tema ni alcance. Tampoco crea un duplicado (el
+    // índice `ejercicios_maestro_unico` lo impediría de todos modos).
+    if (existente && esEjercicioImportado(existente)) {
+      importadosIntactos++;
+      continue;
+    }
     if (existente) {
       await prisma.ejercicio.update({ where: { id: existente.id }, data: datosSemilla });
     } else {
@@ -361,6 +379,9 @@ async function main() {
     sembrados++;
   }
   console.log(`  ✓ Banco de ejercicios: ${sembrados} verificados por el motor`);
+  if (importadosIntactos > 0) {
+    console.log(`    (${importadosIntactos} ya importados desde un paquete curricular: no se tocan)`);
+  }
   if (sinVerificar.length > 0) {
     // Se DECLARA en lugar de guardarlos sin respuesta: un ejercicio que el
     // motor no sabe resolver no puede calificarse, y guardarlo daría por

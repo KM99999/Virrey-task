@@ -149,6 +149,45 @@ export interface ResultadoImportacion {
   reintentable: boolean;
 }
 
+// ── Previsualización (T7) ───────────────────────────────────────────────────
+
+/**
+ * Qué haría la importación con la unidad, leído SIN escribir.
+ *   · `nueva_unidad` / `nueva_version`: crearía la versión `versionSiguiente`.
+ *   · `identico`: el mismo archivo ya está importado (la importación no hará nada).
+ *   · `bloqueado_clave_derivada`: la unidad existe con clave derivada (D2).
+ *   · `desconocido`: no se pudo leer (p. ej. persistencia no disponible).
+ */
+export interface EfectoPrevisualizacion {
+  tipo: "nueva_unidad" | "nueva_version" | "identico" | "bloqueado_clave_derivada" | "desconocido";
+  versionVigente: number | null;
+  versionSiguiente: number | null;
+}
+
+export interface ResultadoPrevisualizacion {
+  /** `importable`: pasa T1–T6 sin escribir; los demás, como en `ResultadoImportacion`. */
+  estado: "importable" | "duplicado" | "rechazado" | "fallido";
+  codigo: CodigoImportacion | null;
+  mensaje: string;
+  sha256: string | null;
+  reintentable: boolean;
+  identidad: IdentidadUnidad | null;
+  unidad: {
+    codigoPaquete: string | null;
+    etapa: string | null;
+    grado: string | null;
+    ciclo: string | null;
+    rama: string | null;
+    tema: string | null;
+  } | null;
+  motor: { tieneMotor: boolean; motorId: string | null; motor: Tema | null } | null;
+  conteos: ConteosImportacion;
+  validacion: { ejecutada: boolean; ok: boolean | null; importable: boolean | null; errores: number; advertencias: number };
+  efecto: EfectoPrevisualizacion;
+  errores: HallazgoImportacion[];
+  advertencias: HallazgoImportacion[];
+}
+
 // ── Contexto ────────────────────────────────────────────────────────────────
 
 /**

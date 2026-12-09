@@ -17,6 +17,10 @@
 //     transacciones, aislamiento). La versión es la de PGlite (PostgreSQL 17+),
 //     no necesariamente la de Supabase. Los roles de Supabase se EMULAN.
 //
+// T7 · Sección S: la semilla REAL (`prisma/seed.ts`, como en `vercel-build`)
+// contra otra base PGlite desechable, para comprobar que no toca el contenido
+// importado (prueba 16 de T7).
+//
 // Sin INGESTA_PGLITE_DIR, la prueba se OMITE (código 0) y lo dice: no instala
 // nada ni añade dependencias al proyecto.
 
@@ -25,7 +29,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { crearAlmacenPrisma, restriccionDeP2002 } from "../lib/ingesta/almacen-prisma.ts";
@@ -488,6 +492,40 @@ try {
     console.log("  · (omitido) no hay .venv con Python para la prueba de punta a punta");
   }
 
+  // T7: el MANEJADOR de las rutas admin con el adaptador Prisma REAL.
+  {
+    const { manejarPrevisualizacion, manejarImportacion, CABECERA_CONFIRMACION } = await import("../lib/ingesta/admin-importacion.ts");
+    const auditoria = [];
+    const deps = {
+      usuario: { usuarioId: "usuario-superadmin-1", rol: "SUPERADMIN" },
+      habilitada: true,
+      validar: validadorFalso(),
+      almacen: crearAlmacenPrisma(prisma),
+      auditar: async (e) => void auditoria.push(e),
+    };
+    const t = texto(paquete({ competencia: 1, motorId: null, tema: "Tema T7 por la ruta", ej: ["x + 8 = 15", "7"] }));
+    const req = (cab = {}) => new Request("http://local/x", { method: "POST", headers: { "content-type": "application/json", ...cab }, body: t });
+    const c0 = await cuenta();
+    const filas0 = await prisma.paqueteCurricular.count();
+    const rp = await manejarPrevisualizacion(req(), deps);
+    const jp = await rp.json();
+    check("T7: previsualizar (manejador + Prisma real) → 200, efecto nueva_unidad", rp.status === 200 && jp.previsualizacion?.estado === "importable" && jp.previsualizacion?.efecto?.tipo === "nueva_unidad", JSON.stringify(jp).slice(0, 300));
+    check("T7: …y no escribe NADA en PostgreSQL (ni contenido ni intento)", igual(await cuenta(), c0) && (await prisma.paqueteCurricular.count()) === filas0);
+    const sinConf = await manejarImportacion(req(), deps);
+    check("T7: importar sin confirmación → 428 y nada escrito", sinConf.status === 428 && igual(await cuenta(), c0) && (await prisma.paqueteCurricular.count()) === filas0);
+    const ri = await manejarImportacion(req({ [CABECERA_CONFIRMACION]: jp.previsualizacion?.sha256 }), deps);
+    const ji = await ri.json();
+    check("T7: importar confirmado (manejador + Prisma real) → 201, versión 1", ri.status === 201 && ji.importacion?.version === 1, JSON.stringify(ji).slice(0, 300));
+    const creados = await prisma.ejercicio.findMany({ where: { paqueteId: ji.importacion?.paqueteId ?? "-" } });
+    check("T7: …contenido en BORRADOR, MAESTRO y sin colegio", creados.length > 0 && creados.every((e) => e.estado === "BORRADOR" && e.ambito === "MAESTRO" && e.institucionId === null));
+    const jp2 = await (await manejarPrevisualizacion(req(), deps)).json();
+    check("T7: previsualizar el mismo archivo ya importado → efecto «identico»", jp2.previsualizacion?.efecto?.tipo === "identico");
+    const c1 = await cuenta();
+    const rd = await manejarImportacion(req({ [CABECERA_CONFIRMACION]: jp.previsualizacion?.sha256 }), deps);
+    check("T7: reimportar → 200 duplicado, PostgreSQL sin cambios", rd.status === 200 && igual(await cuenta(), c1));
+    check("T7: auditoría con sólo metadatos (4 eventos: 2 previsualizaciones, importación, duplicado; el 428 no se audita)", auditoria.length === 4 && auditoria.every((e) => !JSON.stringify(e).includes("x + 8")));
+  }
+
   // Rol SIN ser dueño ni BYPASSRLS: el importador no puede escribir
   await db.exec("RESET ROLE; GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO app_lector; SET ROLE app_lector;");
   const c5 = await cuenta().catch(() => null);
@@ -534,6 +572,76 @@ console.log("\n · P5. Prisma frente a la base migrada (sin deriva de tablas ni 
   check("…y lo demás son sólo índices parciales/CHECK manuales (Prisma no los modela)", resto.every((s) => /^(DROP INDEX|ALTER TABLE "[^"]+" DROP CONSTRAINT)/i.test(s)), resto.join(" | ").slice(0, 400));
   check("…ningún índice de las tablas nuevas que Prisma SÍ modela queda como deriva (antes: paquete_curricular_ejercicios_ejercicio_unico)",
     !resto.some((s) => s.includes("paquete_curricular_ejercicios_ejercicio_unico")), resto.join(" | ").slice(0, 400));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+console.log("\n · S. T7 — la semilla REAL (prisma/seed.ts) no toca el contenido importado");
+{
+  // Base NUEVA con las migraciones + el borrador (el estado tras adoptar el esquema).
+  const db3 = await PGlite.create();
+  await db3.exec("CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;");
+  for (const m of migraciones) await db3.exec(readFileSync(path.join(dirMig, m, "migration.sql"), "utf8"));
+  await db3.exec(BORRADOR);
+  const servidor3 = new PGLiteSocketServer({ db: db3, port: 0, host: "127.0.0.1" });
+  await servidor3.start();
+  // La ÚNICA URL que ve la semilla es la de este servidor local. Entorno mínimo:
+  // nada del entorno real (ni DATABASE_URL ni SEED_*) llega al proceso hijo, y
+  // las variables explícitas tienen prioridad sobre cualquier .env.
+  const url3 = `postgresql://postgres:local@127.0.0.1:${servidor3.server.address().port}/postgres?sslmode=disable&connection_limit=1&pgbouncer=true`;
+  const sembrar = () =>
+    new Promise((resolve) =>
+      execFile(process.execPath, ["--experimental-strip-types", "--no-warnings", path.join(RAIZ, "prisma", "seed.ts")],
+        { cwd: RAIZ, env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT ?? "", DATABASE_URL: url3, DIRECT_URL: url3 }, maxBuffer: 8 << 20, timeout: 600_000 },
+        (error, stdout, stderr) => resolve({ codigo: error ? error.code ?? 1 : 0, salida: String(stdout), error: String(stderr) })));
+  const q = async (sql, params = []) => (await db3.query(sql, params)).rows;
+  const fila = async (tabla, id) => JSON.stringify((await q(`select row_to_json(t)::text j from ${tabla} t where id = $1`, [id]))[0]?.j ?? null);
+  const ids = async (tabla) => (await q(`select id from ${tabla} order by id`)).map((r) => r.id);
+  try {
+    const s1 = await sembrar();
+    check("S. la semilla real se ejecuta en una base vacía (migraciones + borrador)", s1.codigo === 0, s1.error.slice(-300));
+    if (s1.codigo === 0) {
+      const banco = await q(`select id from ejercicios where ambito = 'MAESTRO' and "institucionId" is null and estado = 'PUBLICADO' order by id limit 2`);
+      check("S. la semilla sembró el banco maestro", banco.length === 2);
+      const [imp, control] = banco.map((r) => r.id);
+      const sa = (await q(`select id from usuarios where rol = 'SUPERADMIN' order by id limit 1`))[0]?.id;
+      const mat = (await q(`select id from materias where codigo = 'MAT'`))[0]?.id;
+
+      // Una unidad IMPORTADA (borrador, versión 1) cuyo ejercicio coincide en
+      // (motor, nivel, enunciado) con uno del banco de la semilla: la colisión
+      // que la semilla antes resolvía publicándolo y reescribiéndolo.
+      const shaImp = createHash("sha256").update("archivo-importado-t7").digest("hex");
+      await db3.query(`INSERT INTO paquetes_curriculares ${COLS_PAQ} VALUES ('paq-imp-1',$1,'IMPORTADO','COD','SINT-CAP-07','CATALOGO','COMP_SINT_ALG',1,true,'Tema','2.2','CNEB','SECUNDARIA',1,'Álgebra','Comp',ARRAY['c'],'d','{}','{}',$2)`, [shaImp, sa]);
+      await db3.query(`INSERT INTO nodos_conocimiento (id, clave, titulo, "materiaId", "paqueteId", estado, "actualizadoEn") VALUES ('nodo-imp-1', 'cneb:SINT-CAP-07:COMP_SINT_ALG', 'Tema importado', $1, 'paq-imp-1', 'BORRADOR', now())`, [mat]);
+      await db3.query(`UPDATE ejercicios SET estado = 'BORRADOR', validado = false, "respuestaCorrecta" = 'respuesta-del-paquete', "nodoId" = 'nodo-imp-1', "paqueteId" = 'paq-imp-1',
+        metadatos = '{"ingesta":{"ordenPaquete":1,"ruta":"$.ejercicios[0]"}}', "informeValidacion" = $2 WHERE id = $1`, [imp, JSON.stringify({ ingesta: { sha256: shaImp } })]);
+      // Control: un ejercicio de la semilla alterado SIN marca → la semilla lo restaura
+      // (prueba que el camino de actualización sí se ejecutó en la segunda pasada).
+      await db3.query(`UPDATE ejercicios SET estado = 'BORRADOR', validado = false WHERE id = $1`, [control]);
+
+      const antesEj = await fila("ejercicios", imp);
+      const antesNodo = await fila("nodos_conocimiento", "nodo-imp-1");
+      const antesPaq = await fila("paquetes_curriculares", "paq-imp-1");
+      const antesIds = { ejercicios: await ids("ejercicios"), nodos: await ids("nodos_conocimiento"), paquetes: await ids("paquetes_curriculares") };
+
+      const s2 = await sembrar();
+      check("S. la semilla se vuelve a ejecutar sin error con contenido importado presente", s2.codigo === 0, s2.error.slice(-300));
+      check("16. el ejercicio importado queda IDÉNTICO (ni publicado, ni respuesta, ni tema, ni metadatos, ni alcance)", (await fila("ejercicios", imp)) === antesEj);
+      const tras = (await q(`select estado, validado, "respuestaCorrecta", "nodoId", "paqueteId", ambito, "institucionId" from ejercicios where id = $1`, [imp]))[0];
+      check("16. …sigue en BORRADOR y en su paquete (la semilla no publica borradores importados)", tras?.estado === "BORRADOR" && tras?.validado === false && tras?.paqueteId === "paq-imp-1");
+      check("16. …sigue MAESTRO y sin colegio (no se mueve de ámbito)", tras?.ambito === "MAESTRO" && tras?.institucionId === null);
+      check("16. el tema importado (cneb:) queda idéntico", (await fila("nodos_conocimiento", "nodo-imp-1")) === antesNodo);
+      check("16. la versión importada queda idéntica (vigente, versión 1: no se reinicia)", (await fila("paquetes_curriculares", "paq-imp-1")) === antesPaq);
+      const despuesIds = { ejercicios: await ids("ejercicios"), nodos: await ids("nodos_conocimiento"), paquetes: await ids("paquetes_curriculares") };
+      check("16. no se borra ni se añade ninguna fila (ni un duplicado del ejercicio importado)", igual(antesIds, despuesIds));
+      check("16. la semilla lo declara: «ya importados … no se tocan»", /1 ya importados desde un paquete curricular: no se tocan/.test(s2.salida));
+      const c = (await q(`select estado, validado from ejercicios where id = $1`, [control]))[0];
+      check("S. control: el ejercicio de la semilla alterado SIN marca se restaura (la semilla sí actualizó)", c?.estado === "PUBLICADO" && c?.validado === true);
+      check("S. el índice ejercicios_maestro_unico sigue en su sitio", (await q(`select 1 from pg_indexes where indexname = 'ejercicios_maestro_unico'`)).length === 1);
+    }
+  } finally {
+    await servidor3.stop();
+    await db3.close();
+  }
 }
 
 await db.close();

@@ -38,8 +38,10 @@ import {
   type DependenciasImportador,
   type HallazgoImportacion,
   type IdentidadUnidad,
+  type AlmacenImportacion,
   type OpcionesImportacion,
   type ResultadoImportacion,
+  type ResultadoPrevisualizacion,
 } from "./importacion-tipos.ts";
 import { leerPaquete } from "./lectura.ts";
 import { mapearPaquete, type PlanImportacion } from "./mapeo.ts";
@@ -91,99 +93,130 @@ function hallazgosT3(r: ResultadoValidado, cuales: "errores" | "advertencias"): 
   return r[cuales].map((h) => ({ codigo: h.codigo, ruta: h.ruta, mensaje: h.mensaje, componente: h.componente }));
 }
 
-export async function importarPaqueteCurricular(
-  entrada: string | Uint8Array,
-  contexto: ContextoImportacion,
-  deps: DependenciasImportador,
-  opcionesParciales: Partial<OpcionesImportacion> = {},
-): Promise<ResultadoImportacion> {
-  const ahora = deps.ahora ?? (() => new Date());
-  const opciones: OpcionesImportacion = { ...OPCIONES_POR_DEFECTO, ...opcionesParciales };
-  let sha256: string | null = null;
-  let identidad: IdentidadUnidad | null = null;
-  let motor: Tema | null = null;
-  let advertencias: HallazgoImportacion[] = [];
+/** Lo que deja listo `preparar` (pasos 1–8) para persistir o para previsualizar. */
+interface Preparado {
+  sha256: string;
+  identidad: IdentidadUnidad;
+  motor: Tema | null;
+  motorFuente: string | null;
+  plan: PlanImportacion;
+  informe: ResultadoValidado;
+  codigoPaquete: string;
+  tema: string;
+  tieneMotor: boolean;
+  motorId: string | null;
+}
 
-  const resultado = (
+/** Estado compartido por los pasos y su forma de cerrar con un resultado. */
+interface Ejecucion {
+  sha256: string | null;
+  identidad: IdentidadUnidad | null;
+  motor: Tema | null;
+  advertencias: HallazgoImportacion[];
+  informe: ResultadoValidado | null;
+  resultado: (
     estado: ResultadoImportacion["estado"],
     codigo: CodigoImportacion | null,
     mensaje: string,
-    extra: Partial<ResultadoImportacion> = {},
-  ): ResultadoImportacion => ({
-    estado,
-    codigo,
-    mensaje,
-    paqueteId: null,
-    sha256,
-    identidad,
-    version: null,
-    versionAnteriorId: null,
-    motor,
-    conteos: SIN_CONTEOS,
-    cambiosEjercicios: null,
-    errores: [],
-    advertencias,
-    reintentable: false,
-    ...extra,
-  });
-
-  /** Registra el intento fuera de la transacción; si eso también falla, no se oculta el motivo original. */
-  const registrar = async (
+    extra?: Partial<ResultadoImportacion>,
+  ) => ResultadoImportacion;
+  registrar: (
     estado: DatosIntento["estado"],
     codigo: CodigoImportacion,
     errores: HallazgoImportacion[],
-    extra: { codigoPaquete?: string | null; resumen?: Record<string, unknown> } = {},
-  ): Promise<string | null> => {
-    deps.registrar?.({ evento: estado === "RECHAZADO" ? "importacion_rechazada" : "importacion_fallida", codigo, sha256 });
-    if (sha256 === null) return null;
-    try {
-      return await deps.almacen.registrarIntento({
-        sha256,
-        estado,
-        codigoPaquete: extra.codigoPaquete ?? null,
-        capituloId: identidad?.capituloId ?? null,
-        competenciaId: identidad?.competenciaId ?? null,
-        resumen: { codigo, origenCapitulo: identidad?.origen ?? null, ...(extra.resumen ?? {}) },
-        informe: { errores, advertencias },
-        importadoPorId: contexto.usuarioId,
-      });
-    } catch {
-      deps.registrar?.({ evento: "registro_intento_fallido", codigo, sha256 });
-      return null;
-    }
-  };
+    extra?: { codigoPaquete?: string | null; resumen?: Record<string, unknown> },
+  ) => Promise<string | null>;
+}
 
+/**
+ * Pasos 1–8 (sin transacción). `persistirIntentos = false` (previsualización):
+ * no registra NADA en la base —ni intentos RECHAZADO/FALLIDO— y, sin almacén,
+ * se salta el atajo del duplicado.
+ */
+async function preparar(
+  entrada: string | Uint8Array,
+  contexto: ContextoImportacion,
+  deps: { validar: DependenciasImportador["validar"]; almacen: AlmacenImportacion | null; registrar?: DependenciasImportador["registrar"] },
+  opcionesParciales: Partial<OpcionesImportacion>,
+  persistirIntentos: boolean,
+): Promise<{ ex: Ejecucion; opciones: OpcionesImportacion } & ({ fin: ResultadoImportacion } | { fin: null; listo: Preparado })> {
+  const opciones: OpcionesImportacion = { ...OPCIONES_POR_DEFECTO, ...opcionesParciales };
+  const ex: Ejecucion = {
+    sha256: null,
+    identidad: null,
+    motor: null,
+    advertencias: [],
+    informe: null,
+    resultado: (estado, codigo, mensaje, extra = {}) => ({
+      estado,
+      codigo,
+      mensaje,
+      paqueteId: null,
+      sha256: ex.sha256,
+      identidad: ex.identidad,
+      version: null,
+      versionAnteriorId: null,
+      motor: ex.motor,
+      conteos: SIN_CONTEOS,
+      cambiosEjercicios: null,
+      errores: [],
+      advertencias: ex.advertencias,
+      reintentable: false,
+      ...extra,
+    }),
+    /** Registra el intento fuera de la transacción; si eso también falla, no se oculta el motivo original. */
+    registrar: async (estado, codigo, errores, extra = {}) => {
+      deps.registrar?.({ evento: estado === "RECHAZADO" ? "importacion_rechazada" : "importacion_fallida", codigo, sha256: ex.sha256 });
+      if (ex.sha256 === null || !persistirIntentos || deps.almacen === null) return null;
+      try {
+        return await deps.almacen.registrarIntento({
+          sha256: ex.sha256,
+          estado,
+          codigoPaquete: extra.codigoPaquete ?? null,
+          capituloId: ex.identidad?.capituloId ?? null,
+          competenciaId: ex.identidad?.competenciaId ?? null,
+          resumen: { codigo, origenCapitulo: ex.identidad?.origen ?? null, ...(extra.resumen ?? {}) },
+          informe: { errores, advertencias: ex.advertencias },
+          importadoPorId: contexto.usuarioId,
+        });
+      } catch {
+        deps.registrar?.({ evento: "registro_intento_fallido", codigo, sha256: ex.sha256 });
+        return null;
+      }
+    },
+  };
+  const fin = (r: ResultadoImportacion) => ({ ex, opciones, fin: r });
   const rechazar = async (codigo: CodigoImportacion, errores: HallazgoImportacion[], codigoPaquete: string | null = null) => {
-    const paqueteId = await registrar("RECHAZADO", codigo, errores, { codigoPaquete });
-    return resultado("rechazado", codigo, errores[0]?.mensaje ?? "paquete rechazado", { paqueteId, errores });
+    const paqueteId = await ex.registrar("RECHAZADO", codigo, errores, { codigoPaquete });
+    return fin(ex.resultado("rechazado", codigo, errores[0]?.mensaje ?? "paquete rechazado", { paqueteId, errores }));
   };
 
   // ── 1. Configuración y contexto (sin registrar: no hay a quién atribuirlo) ──
   const opcionMala = validarOpciones(opciones);
-  if (opcionMala) return resultado("rechazado", "configuracion_invalida", `opción de importación no válida: ${opcionMala}`);
+  if (opcionMala) return fin(ex.resultado("rechazado", "configuracion_invalida", `opción de importación no válida: ${opcionMala}`));
   if (!contexto || typeof contexto.usuarioId !== "string" || !PATRON_USUARIO.test(contexto.usuarioId)) {
-    return resultado("rechazado", "contexto_invalido", "falta un usuario válido en el contexto de importación");
+    return fin(ex.resultado("rechazado", "contexto_invalido", "falta un usuario válido en el contexto de importación"));
   }
   if (contexto.rol !== "SUPERADMIN") {
-    return resultado("rechazado", "no_autorizado", "sólo el administrador de la plataforma importa al catálogo maestro");
+    return fin(ex.resultado("rechazado", "no_autorizado", "sólo el administrador de la plataforma importa al catálogo maestro"));
   }
   if (contexto.institucionId !== null) {
     // El catálogo maestro no pertenece a ningún colegio: un contexto con colegio es un error de cableado.
-    return resultado("rechazado", "no_autorizado", "la importación al catálogo maestro no admite un colegio en el contexto");
+    return fin(ex.resultado("rechazado", "no_autorizado", "la importación al catálogo maestro no admite un colegio en el contexto"));
   }
 
   // ── 2. Bytes y hash ──
   const bytes = aBytes(entrada);
-  if (!bytes) return resultado("rechazado", "entrada_invalida", "el paquete debe llegar como texto o bytes del archivo");
+  if (!bytes) return fin(ex.resultado("rechazado", "entrada_invalida", "el paquete debe llegar como texto o bytes del archivo"));
   if (bytes.byteLength > opciones.maxBytes) {
-    return resultado("rechazado", "entrada_demasiado_grande", "el paquete supera el tamaño máximo");
+    return fin(ex.resultado("rechazado", "entrada_demasiado_grande", "el paquete supera el tamaño máximo"));
   }
-  sha256 = createHash("sha256").update(bytes).digest("hex");
+  ex.sha256 = createHash("sha256").update(bytes).digest("hex");
 
   // ── 3. Duplicado exacto (atajo; la garantía es el índice único parcial) ──
-  const previo = await deps.almacen.buscarImportadoPorSha(sha256);
+  const previo = deps.almacen ? await deps.almacen.buscarImportadoPorSha(ex.sha256) : null;
   if (previo) {
-    return resultado("duplicado", "paquete_ya_importado", "este archivo exacto ya está importado", { paqueteId: previo.id });
+    return fin(ex.resultado("duplicado", "paquete_ya_importado", "este archivo exacto ya está importado", { paqueteId: previo.id }));
   }
 
   // ── 4–5. Validación T1–T3 (puente T4), fuera de cualquier transacción ──
@@ -191,17 +224,18 @@ export async function importarPaqueteCurricular(
   if (v.estado === "fallo_ejecucion") {
     const errores = [{ codigo: v.fallo.tipo, ruta: "$", mensaje: v.fallo.mensaje, componente: "T6" as const }];
     // Un fallo reintentable (ocupado, tiempo) no se registra: no dice nada del paquete.
-    const paqueteId = v.fallo.reintentable ? null : await registrar("FALLIDO", "validacion_no_disponible", errores);
-    return resultado("fallido", "validacion_no_disponible", v.fallo.mensaje, { paqueteId, errores, reintentable: v.fallo.reintentable });
+    const paqueteId = v.fallo.reintentable ? null : await ex.registrar("FALLIDO", "validacion_no_disponible", errores);
+    return fin(ex.resultado("fallido", "validacion_no_disponible", v.fallo.mensaje, { paqueteId, errores, reintentable: v.fallo.reintentable }));
   }
   if (v.estado === "entrada_invalida") {
     return rechazar("entrada_invalida", v.errores.map((h) => ({ codigo: h.codigo, ruta: h.ruta, mensaje: h.mensaje, componente: h.componente })));
   }
-  advertencias = hallazgosT3(v, "advertencias");
-  if (v.sha256 !== sha256) {
+  ex.informe = v;
+  ex.advertencias = hallazgosT3(v, "advertencias");
+  if (v.sha256 !== ex.sha256) {
     const errores = [{ codigo: "sha256_discrepante", ruta: "$", mensaje: "el informe no corresponde a estos bytes", componente: "T6" as const }];
-    const paqueteId = await registrar("FALLIDO", "sha256_discrepante", errores);
-    return resultado("fallido", "sha256_discrepante", errores[0].mensaje, { paqueteId, errores });
+    const paqueteId = await ex.registrar("FALLIDO", "sha256_discrepante", errores);
+    return fin(ex.resultado("fallido", "sha256_discrepante", errores[0].mensaje, { paqueteId, errores }));
   }
   if (!v.importable || (opciones.politicaLote === "revertir" && !v.ok)) {
     return rechazar("validacion_con_errores", hallazgosT3(v, "errores"), v.identificacion.codigoPaquete);
@@ -233,46 +267,78 @@ export async function importarPaqueteCurricular(
   if (!ident.ok) {
     return rechazar(ident.codigo, [{ codigo: ident.codigo, ruta: ident.ruta, mensaje: ident.mensaje, componente: "T6" }], codigoPaquete);
   }
-  identidad = ident.identidad;
+  ex.identidad = ident.identidad;
   const resolucion = resolverMotor(paquete.unidad.tiene_motor, paquete.unidad.motor_id);
   if (!resolucion.ok) {
     return rechazar(resolucion.codigo, [{ codigo: resolucion.codigo, ruta: "$.unidad.motor_id", mensaje: resolucion.mensaje, componente: "T6" }], codigoPaquete);
   }
-  motor = resolucion.motor;
+  ex.motor = resolucion.motor;
 
   // ── 8. Correspondencia con los modelos (pura) ──
   const omitidos = opciones.politicaLote === "omitir_items" ? new Set(v.itemsInvalidos) : new Set<string>();
-  const mapeo = mapearPaquete({ paquete, identificacion: v.identificacion, motor, omitidos });
+  const mapeo = mapearPaquete({ paquete, identificacion: v.identificacion, motor: ex.motor, omitidos });
   if (!mapeo.ok) {
     return rechazar(mapeo.errores[0].codigo as CodigoImportacion, mapeo.errores, codigoPaquete);
   }
-  const plan = mapeo.plan;
+
+  return {
+    ex,
+    opciones,
+    fin: null,
+    listo: {
+      sha256: ex.sha256,
+      identidad: ex.identidad,
+      motor: ex.motor,
+      motorFuente: resolucion.fuente,
+      plan: mapeo.plan,
+      informe: v,
+      codigoPaquete,
+      tema: paquete.unidad.tema,
+      tieneMotor: paquete.unidad.tiene_motor,
+      motorId: paquete.unidad.motor_id,
+    },
+  };
+}
+
+const conteosDe = (plan: PlanImportacion): ConteosImportacion => ({
+  metodos: plan.metodos.length,
+  procedimientos: plan.procedimientos.length,
+  ejercicios: plan.ejercicios.length,
+  omitidos: plan.omitidos,
+});
+
+export async function importarPaqueteCurricular(
+  entrada: string | Uint8Array,
+  contexto: ContextoImportacion,
+  deps: DependenciasImportador,
+  opcionesParciales: Partial<OpcionesImportacion> = {},
+): Promise<ResultadoImportacion> {
+  const ahora = deps.ahora ?? (() => new Date());
+  const p = await preparar(entrada, contexto, deps, opcionesParciales, true);
+  if (p.fin) return p.fin;
+  const { ex, opciones } = p;
+  const { sha256, plan } = p.listo;
 
   // ── 9. Transacción ──
   try {
     const hecho = await deps.almacen.transaccion((tx) =>
       persistir(tx, plan, {
-        sha256: sha256 as string,
-        identidad: identidad as IdentidadUnidad,
-        motor,
-        motorFuente: resolucion.fuente,
+        sha256,
+        identidad: p.listo.identidad,
+        motor: p.listo.motor,
+        motorFuente: p.listo.motorFuente,
         contexto,
         opciones,
         cuando: ahora(),
-        informe: v,
+        informe: p.listo.informe,
       }),
     );
     deps.registrar?.({ evento: "importacion_confirmada", codigo: "importado", sha256 });
-    return resultado("importado", null, "paquete importado", {
+    return ex.resultado("importado", null, "paquete importado", {
       paqueteId: hecho.paqueteId,
       version: hecho.version,
       versionAnteriorId: hecho.versionAnteriorId,
-      conteos: {
-        metodos: plan.metodos.length,
-        procedimientos: plan.procedimientos.length,
-        ejercicios: plan.ejercicios.length,
-        omitidos: plan.omitidos,
-      },
+      conteos: conteosDe(plan),
       cambiosEjercicios: hecho.cambios,
     });
   } catch (e) {
@@ -280,11 +346,78 @@ export async function importarPaqueteCurricular(
     if (codigo === "paquete_ya_importado") {
       // Otra importación del MISMO archivo ganó la carrera: no es un fallo.
       const ganador = await deps.almacen.buscarImportadoPorSha(sha256);
-      return resultado("duplicado", codigo, "este archivo exacto ya está importado", { paqueteId: ganador?.id ?? null });
+      return ex.resultado("duplicado", codigo, "este archivo exacto ya está importado", { paqueteId: ganador?.id ?? null });
     }
     const errores = [{ codigo, ruta, mensaje, componente: "T6" as const }];
-    const paqueteId = await registrar("FALLIDO", codigo, errores, { codigoPaquete });
-    return resultado("fallido", codigo, mensaje, { paqueteId, errores, reintentable });
+    const paqueteId = await ex.registrar("FALLIDO", codigo, errores, { codigoPaquete: p.listo.codigoPaquete });
+    return ex.resultado("fallido", codigo, mensaje, { paqueteId, errores, reintentable });
+  }
+}
+
+// ── Previsualización (T7) ───────────────────────────────────────────────────
+
+/**
+ * T7 · Los pasos 1–8 del importador SIN escribir nada: ni contenido, ni
+ * versión, ni intento RECHAZADO/FALLIDO, ni auditoría. Con almacén, además,
+ * lee (sin bloquear ni escribir) qué haría la importación con la unidad.
+ * Sin almacén (persistencia aún no disponible), el efecto es «desconocido».
+ *
+ * Es una vista previa: la importación vuelve a validar los bytes de cero.
+ */
+export async function previsualizarPaqueteCurricular(
+  entrada: string | Uint8Array,
+  contexto: ContextoImportacion,
+  deps: { validar: DependenciasImportador["validar"]; almacen: AlmacenImportacion | null; registrar?: DependenciasImportador["registrar"] },
+  opcionesParciales: Partial<OpcionesImportacion> = {},
+): Promise<ResultadoPrevisualizacion> {
+  const p = await preparar(entrada, contexto, deps, opcionesParciales, false);
+  const v = p.ex.informe;
+  const base = (r: ResultadoImportacion): ResultadoPrevisualizacion => ({
+    estado: r.estado === "importado" ? "importable" : r.estado,
+    codigo: r.codigo,
+    mensaje: r.mensaje,
+    sha256: r.sha256,
+    reintentable: r.reintentable,
+    identidad: r.identidad,
+    unidad: v
+      ? {
+          codigoPaquete: v.identificacion.codigoPaquete,
+          etapa: v.identificacion.etapa,
+          grado: v.identificacion.grado,
+          ciclo: v.identificacion.ciclo,
+          rama: v.identificacion.rama,
+          tema: p.fin ? null : p.listo.tema,
+        }
+      : null,
+    motor: p.fin ? null : { tieneMotor: p.listo.tieneMotor, motorId: p.listo.motorId, motor: p.listo.motor },
+    conteos: p.fin ? SIN_CONTEOS : conteosDe(p.listo.plan),
+    validacion: v
+      ? { ejecutada: true, ok: v.ok, importable: v.importable, errores: v.errores.length, advertencias: v.advertencias.length }
+      : { ejecutada: false, ok: null, importable: null, errores: 0, advertencias: 0 },
+    efecto: r.estado === "duplicado" ? { tipo: "identico", versionVigente: null, versionSiguiente: null } : { tipo: "desconocido", versionVigente: null, versionSiguiente: null },
+    errores: r.errores,
+    advertencias: r.advertencias,
+  });
+  if (p.fin) return base(p.fin);
+
+  const previa = base(p.ex.resultado("importado", null, "el paquete se puede importar"));
+  if (deps.almacen === null) return previa;
+  const { capituloId, competenciaId, origen, claveDerivada } = p.listo.identidad;
+  try {
+    // Sólo lecturas: ni bloqueo de la unidad ni escrituras.
+    const efecto = await deps.almacen.transaccion(async (tx) => {
+      if (origen === "CATALOGO" && claveDerivada !== null && (await tx.ultimaVersion(claveDerivada, competenciaId)) > 0) {
+        return { tipo: "bloqueado_clave_derivada" as const, versionVigente: null, versionSiguiente: null };
+      }
+      const vigente = await tx.paqueteVigente(capituloId, competenciaId);
+      const siguiente = (await tx.ultimaVersion(capituloId, competenciaId)) + 1;
+      return vigente
+        ? { tipo: "nueva_version" as const, versionVigente: vigente.version, versionSiguiente: siguiente }
+        : { tipo: "nueva_unidad" as const, versionVigente: null, versionSiguiente: siguiente };
+    });
+    return { ...previa, efecto };
+  } catch {
+    return previa; // sin lectura del estado, el efecto queda «desconocido»
   }
 }
 

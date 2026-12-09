@@ -647,6 +647,7 @@ aprobar el servicio, el plan y los secretos.
 4. La semilla debe excluir los ejercicios importados (`paqueteId IS NOT NULL`)
    antes de activar la importación en un entorno donde corra `vercel-build`
    (§7.2.7). Es un cambio pequeño, pero toca `prisma/seed.ts` y queda para T7.
+   **Hecho en T7** (por la marca `ingesta`; ver `T7_IMPORTACION_ADMIN.md` §6).
 5. Publicación sin cascada (§7.2.4): hasta que exista la operación «publicar
    versión», el estado inicial de lo importado debe seguir siendo `BORRADOR`
    (N3) y **no** se deben publicar filas sueltas de una unidad importada.

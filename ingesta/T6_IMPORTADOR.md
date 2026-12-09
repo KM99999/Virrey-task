@@ -416,6 +416,11 @@ importador, hay que verificar en una base desechable o en staging:
 
 ## 13. Pendiente para T7
 
+> **T7:** las rutas protegidas de previsualizar/importar, la bandera, la
+> auditoría y la protección de la semilla están en `T7_IMPORTACION_ADMIN.md`.
+> Siguen pendientes la adopción del esquema, el servicio de Python, la interfaz
+> y el resto de esta lista.
+
 - Adoptar el borrador A con aprobación:
   1. `git apply` del diff;
   2. migración en `prisma/migrations/`;
