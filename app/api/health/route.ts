@@ -59,13 +59,15 @@ export async function GET() {
       if (preguntasActivas === 0) {
         estado = "sin_sembrar";
         detalle = "No hay preguntas de diagnóstico. Ejecuta: npm run db:seed";
-      } else if (reglasEnBase < reglasEsperadas) {
-        // El código trae reglas que la base aún no tiene: la fase de "Reglas y
-        // propiedades" mostraría una tarjeta que no es la que se está narrando.
-        estado = "sin_sembrar";
-        detalle = `El catálogo de reglas está desfasado: ${reglasEnBase} en la base y ${reglasEsperadas} en el código. Ejecuta: npm run db:seed`;
       } else {
         estado = "ok";
+        // Menos reglas en la base que en el catálogo del código se INFORMA,
+        // pero ya no es un fallo (503): el administrador puede borrar temas del
+        // temario base, y con ellos se van sus reglas; el despliegue no las
+        // vuelve a crear (prisma/seed.ts --despliegue).
+        if (reglasEnBase < reglasEsperadas) {
+          detalle = `Catálogo de reglas: ${reglasEnBase} en la base y ${reglasEsperadas} en el código. Es lo esperado si se borraron temas del temario base desde la administración; si no, ejecuta: npm run db:seed`;
+        }
       }
     } catch (e) {
       const infra = explicarFalloDeBaseDeDatos(e);

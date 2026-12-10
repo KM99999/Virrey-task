@@ -24,17 +24,17 @@ import { TEMAS_LECCION, type TemaLeccion } from "./temas.ts";
 export interface TemasDisponibles {
   /** Los temas que se le pueden ofrecer, en el orden del temario. */
   temas: TemaLeccion[];
-  /** ¿Se pudo consultar el currículo? Si no, no se restringe nada. */
+  /** ¿Se pudo consultar el currículo? Si no, no se ofrece ningún tema. */
   consultado: boolean;
 }
 
 /**
  * Los motores que el currículo publica para este alumno.
  *
- * Devuelve `consultado: false` cuando la base no responde. En ese caso quien
- * llama NO restringe: dejar a un alumno sin lección por un fallo de
- * infraestructura es peor que enseñarle una tarjeta de más, y el resto de la
- * pantalla ya está preparada para funcionar sin base de datos.
+ * Devuelve `consultado: false` cuando la base no responde, y en ese caso SIN
+ * temas (10/12/2026): antes se ofrecían los cinco de `TEMAS_LECCION` como
+ * respaldo, pero el alumno sólo debe ver temas realmente activos en la base,
+ * nunca una lista escrita en el código. La pantalla avisa del fallo.
  */
 export async function temasDisponiblesPara(alumno: CursoDelAlumno): Promise<TemasDisponibles> {
   try {
@@ -57,7 +57,7 @@ export async function temasDisponiblesPara(alumno: CursoDelAlumno): Promise<Tema
     };
   } catch (e) {
     console.error("[leccion] no se pudo leer el currículo para filtrar los temas:", e);
-    return { temas: [...TEMAS_LECCION], consultado: false };
+    return { temas: [], consultado: false };
   }
 }
 
@@ -69,7 +69,6 @@ export async function temasDisponiblesPara(alumno: CursoDelAlumno): Promise<Tema
  * no es una comprobación: basta con repetir la petición a mano para saltarla.
  */
 export async function puedeAbrirTema(alumno: CursoDelAlumno, motor: Tema): Promise<boolean> {
-  const { temas, consultado } = await temasDisponiblesPara(alumno);
-  if (!consultado) return true;
+  const { temas } = await temasDisponiblesPara(alumno);
   return temas.some((t) => t.tema === motor);
 }

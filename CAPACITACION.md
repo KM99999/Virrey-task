@@ -1,6 +1,6 @@
 # Capacitación: videotutoriales y manual de usuario
 
-La capacitación está **incrustada en la plataforma**, en **/ayuda** (enlace «Ayuda» en la cabecera de todos los roles y «Mira los tutoriales» en el inicio de sesión). Cada rol ve sólo los videos que le corresponden, siempre en orden (siguen un mismo caso práctico), y los de su propio rol van destacados con un borde azul y la etiqueta «Recomendado para tu rol»:
+La capacitación está **incrustada en la plataforma**, en **/ayuda** (enlace «Ayuda» en la cabecera de todos los roles; desde el 10/12/2026 el inicio de sesión ya no enlaza aquí, porque el registro público está cerrado). Cada rol ve sólo los videos que le corresponden, siempre en orden (siguen un mismo caso práctico), y los de su propio rol van destacados con un borde azul y la etiqueta «Recomendado para tu rol»:
 
 | Quién | Ve los videos | Destacados |
 |---|---|---|
@@ -9,7 +9,7 @@ La capacitación está **incrustada en la plataforma**, en **/ayuda** (enlace «
 | Docente | 2 a 6 | 3 y 4 |
 | Gestor académico | 2 a 6 | 2 (no tiene video propio; el del director es el más cercano a su trabajo) |
 | Estudiante | 5 y 6 (sólo los de alumnos) | 5 y 6 |
-| Sin sesión (enlace del inicio de sesión) | 5 y 6 | — |
+| Sin sesión (sólo por URL directa) | 5 y 6 | — |
 
 La regla está en `tutorialesPara` y `recomendadoPara`, en `lib/ayuda/tutoriales.ts`. Ocultar una tarjeta no protege el archivo: los videos están en `public/` y el manual (que se descarga desde /ayuda) cubre los cuatro roles.
 
@@ -44,7 +44,7 @@ Todo el recorrido sigue un mismo caso práctico de **Geometría Analítica** (pe
 - Los subtítulos empiezan apagados (se activan con CC).
 - Los MP4 se sirven por rangos, para poder saltar dentro del video.
 - El manual se descarga.
-- Los enlaces «Ayuda» y «Mira los tutoriales» están en su sitio, y en la cabecera «Ayuda» va a la altura del nombre del usuario.
+- El enlace «Ayuda» está en la cabecera, a la altura del nombre del usuario, y el inicio de sesión ya no enlaza a los tutoriales.
 
 ## Mejora incluida: ortografía en los borradores de IA
 

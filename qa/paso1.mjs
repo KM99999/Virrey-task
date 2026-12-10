@@ -287,8 +287,10 @@ console.log("\n · La base de datos se actualiza en cada despliegue");
     /reglas_en_base:/.test(salud) && /reglas_esperadas:/.test(salud),
   );
   check(
-    "un catálogo desfasado se declara sin sembrar, no ok",
-    /reglasEnBase < reglasEsperadas/.test(salud) && /estado = "sin_sembrar"/.test(salud),
+    // Desde el 10/12/2026 se informa en `detalle` sin dar 503: el administrador
+    // puede borrar temas del temario base (y con ellos sus reglas).
+    "un catálogo de reglas incompleto se informa en el detalle, sin tumbar la salud",
+    /if \(reglasEnBase < reglasEsperadas\) \{\s*detalle = /.test(salud) && !/reglasEnBase < reglasEsperadas\) \{\s*\/\/[^\n]*\n\s*estado = "sin_sembrar"/.test(salud),
   );
 }
 
