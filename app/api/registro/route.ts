@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { explicarFalloDeBaseDeDatos } from "@/lib/errores-bd";
+import { MENSAJE_REGISTRO_CERRADO, registroPublicoAbierto } from "@/lib/registro";
 
 export const runtime = "nodejs";
 
@@ -29,6 +30,11 @@ const registroSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  // Registro público cerrado salvo REGISTRO_PUBLICO="true" (lib/registro.ts).
+  if (!registroPublicoAbierto()) {
+    return NextResponse.json({ error: MENSAJE_REGISTRO_CERRADO }, { status: 403 });
+  }
+
   let cuerpo: unknown;
   try {
     cuerpo = await req.json();

@@ -196,7 +196,7 @@ export default async function PaginaLeccion({
     redirect("/estudiante/nivel-educativo");
   }
 
-  const { temas } = await temasDisponiblesPara(alumno);
+  const { temas, consultado } = await temasDisponiblesPara(alumno);
   const motoresPermitidos = temas.map((t) => t.tema);
 
   // El catálogo de reglas se carga entero (son unas pocas decenas) y la
@@ -280,15 +280,18 @@ export default async function PaginaLeccion({
     }
   }
 
+  // Sólo se ofrecen los temas activos (publicados) en la base: si no hay
+  // ninguno para su curso, o no se pudo consultar, se dice tal cual.
   if (temas.length === 0) {
     return (
-      <div className="space-y-3">
-        <h1 className="text-2xl font-bold">Todavía no hay temas para tu curso</h1>
+      <div className="space-y-3" data-testid="leccion-sin-temas">
+        <h1 className="text-2xl font-bold">
+          {consultado ? "Todavía no hay temas para tu curso" : "No se pudieron cargar los temas"}
+        </h1>
         <p className="text-muted-foreground">
-          No hay ningún tema publicado para {describirCurso(alumno.etapa, alumno.curso)}. Tu
-          profesorado puede publicarlos desde el panel docente; si acabas de instalar la
-          aplicación, ejecuta la semilla:{" "}
-          <code className="rounded bg-muted px-1 py-0.5">npm run db:seed</code>
+          {consultado
+            ? `Aún no hay temas publicados para ${describirCurso(alumno.etapa, alumno.curso)}. Cuando tu profesor publique uno, aparecerá aquí.`
+            : "Hubo un problema al consultar los temas de tu curso. Vuelve a cargar la página en unos minutos."}
         </p>
       </div>
     );

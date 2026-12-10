@@ -11,7 +11,7 @@
     "dev": "next dev",
     "build": "prisma generate && next build",
     "postinstall": "node scripts/despliegue.mjs",
-    "vercel-build": "prisma generate && prisma migrate deploy && node --experimental-strip-types prisma/seed.ts && next build",
+    "vercel-build": "prisma generate && prisma migrate deploy && node --experimental-strip-types prisma/seed.ts --despliegue && next build",
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",

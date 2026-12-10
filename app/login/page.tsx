@@ -1,5 +1,4 @@
 import { Suspense } from "react";
-import Link from "next/link";
 import type { Metadata } from "next";
 
 import { FormularioLogin } from "@/components/formulario-login";
@@ -7,7 +6,6 @@ import {
   Card,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -30,20 +28,9 @@ export default function PaginaLogin() {
             <FormularioLogin />
           </Suspense>
         </CardContent>
-        <CardFooter className="flex-col items-start gap-1">
-          <p className="text-sm text-muted-foreground">
-            ¿No tienes cuenta?{" "}
-            <Link href="/registro" className="font-medium text-primary hover:underline">
-              Regístrate como estudiante
-            </Link>
-          </p>
-          <p className="text-sm text-muted-foreground">
-            ¿Primera vez?{" "}
-            <Link href="/ayuda" className="font-medium text-primary hover:underline">
-              Mira los tutoriales
-            </Link>
-          </p>
-        </CardFooter>
+        {/* Sin enlaces a «Regístrate como estudiante» ni a los tutoriales
+            (10/12/2026): el registro público está cerrado y las cuentas las
+            crea la administración. /ayuda sigue en la cabecera, ya con sesión. */}
       </Card>
     </main>
   );

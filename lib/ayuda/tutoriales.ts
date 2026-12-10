@@ -98,8 +98,8 @@ export const rutaPoster = (t: Tutorial) => `/tutoriales/${t.clave}.jpg?v=${VERSI
  *  - Director, docente y gestor académico: los de director, docente y alumnos
  *    (no el del administrador).
  *  - Alumnos: sólo los de alumnos.
- * Sin sesión (el enlace «Mira los tutoriales» del inicio de sesión, que usan
- * sobre todo los alumnos nuevos) se ven también sólo los de alumnos.
+ * Sin sesión (sólo por URL directa: desde el 10/12/2026 el inicio de sesión
+ * ya no enlaza aquí) se ven también sólo los de alumnos.
  */
 const DIRECCION_Y_AULA: readonly Rol[] = ["DIRECTOR", "DOCENTE", "ESTUDIANTE"];
 const VIDEOS_QUE_VE: Record<Rol, readonly Rol[]> = {

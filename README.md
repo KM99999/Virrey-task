@@ -142,7 +142,9 @@ comprobarlos.
 
 #### A. Flujo funcional: registro → diagnóstico → nivel → persistencia
 
-1. Entra en `/registro` y crea una cuenta de estudiante.
+1. Entra en `/registro` y crea una cuenta de estudiante (en local, con
+   `REGISTRO_PUBLICO="true"` en `.env`: el registro público está cerrado por
+   defecto y las cuentas las crea la administración).
 2. Al terminar entras directamente en la **evaluación diagnóstica** (5 preguntas).
 3. Responde y pulsa *Terminar evaluación*: el servidor corrige, aplica la regla
    de corte (0-2 Básico · 3-4 Intermedio · 5 Avanzado) y muestra el **nivel**.
@@ -229,9 +231,12 @@ No hay que ejecutar nada a mano. El `package.json` define un script
 prisma generate && prisma migrate deploy && seed && next build
 ```
 
-Es decir: cada despliegue aplica las migraciones pendientes y siembra los datos
-base antes de compilar. La semilla es idempotente, así que repetirla en cada
-despliegue no duplica nada.
+Es decir: cada despliegue aplica las migraciones pendientes y corre la semilla
+antes de compilar. En el despliegue va con `--despliegue`: en una base **nueva**
+(sin usuarios) siembra todo; en una base **en uso** sólo sincroniza el banco del
+diagnóstico, y no vuelve a crear ni a publicar temas, reglas, ejercicios,
+colegios ni cuentas de demostración que el administrador haya borrado o
+archivado. `npm run db:seed` (sin la opción) sigue sembrando todo.
 
 > Por eso **`DIRECT_URL` es obligatoria**, no opcional: `prisma migrate deploy`
 > no puede migrar a través del pooler y usa la conexión directa. Si falta, el
@@ -476,7 +481,10 @@ Esa combinación no utiliza las tablas `Account`/`Session`/`VerificationToken`
 del adaptador de base de datos, así que no están en el esquema: no son tablas
 muertas, sencillamente no intervienen.
 
-El registro público crea **siempre** usuarios `ESTUDIANTE`. El rol nunca se
+El registro público está **cerrado** salvo `REGISTRO_PUBLICO="true"`
+(`/registro` muestra un aviso y `POST /api/registro` responde 403): las cuentas
+las crea el administrador o el gestor académico. Abierto, crea **siempre**
+usuarios `ESTUDIANTE`. El rol nunca se
 acepta desde el cuerpo de la petición: un registro abierto que permita elegir
 `ADMIN` es una escalada de privilegios servida en bandeja. Los perfiles docente
 y administrador los crea la semilla o un administrador.

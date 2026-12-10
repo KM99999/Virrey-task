@@ -57,7 +57,7 @@ const numeros = (ts) => ts.map((t) => t.numero).join(",");
 const destacados = (ts) => ts.filter((t) => t.recomendado).map((t) => t.numero).join(",");
 const propios = (ts) => ts.every((t) => [t.insignia, t.mp4, t.vtt, t.jpg].join() === [t.numero, `video-${t.numero}`, `video-${t.numero}`, `video-${t.numero}`].join());
 
-console.log("\n · La página /ayuda sin sesión (enlace «Mira los tutoriales» del inicio de sesión)");
+console.log("\n · La página /ayuda sin sesión (URL directa)");
 const anonima = await pagina(null);
 const tsAnon = tarjetas(anonima);
 const mAnon = medios(anonima);
@@ -125,7 +125,9 @@ for (const [rol, sesion, inicio, ve, suyos] of ROLES) {
   );
 }
 check("ningún rol fuera del administrador ve el video del administrador", ROLES.filter(([r]) => r !== "SUPERADMIN").every(([, , , ve]) => !ve.split(",").includes("1")));
-check("el inicio de sesión enlaza a los tutoriales", (await (await fetch(`${BASE}/login`)).text()).includes('href="/ayuda"'));
+// 10/12/2026: el inicio de sesión ya no enlaza a los tutoriales (ni al registro);
+// /ayuda se abre desde la cabecera, con la sesión iniciada.
+check("el inicio de sesión ya no enlaza a los tutoriales", !(await (await fetch(`${BASE}/login`)).text()).includes('href="/ayuda"'));
 await prisma.usuario.deleteMany({ where: { email: { in: [emailGestor, `qa.ayuda.${sufijo}@mentoriamath.local`] } } });
 await prisma.$disconnect();
 
