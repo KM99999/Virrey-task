@@ -157,6 +157,20 @@ export interface TareaActiva {
   intentosPrevios: number;
 }
 
+/**
+ * Un tema SIN MOTOR (ronda 7, p. ej. «Conjuntos»): no tiene lección con
+ * corrección automática; su tarjeta lleva a las explicaciones que el profesor
+ * publique para él en la pizarra.
+ */
+export interface TemaSinMotorVista {
+  id: string;
+  titulo: string;
+  descripcion: string | null;
+  subtemas: string[];
+  /** Explicaciones publicadas (del tema y sus subtemas) que el alumno puede abrir. */
+  explicaciones: number;
+}
+
 /** Un ejercicio ya resuelto de la tarea, para la miga de pan y su revisión. */
 interface DetalleEjercicio {
   enunciado: string;
@@ -168,6 +182,7 @@ interface DetalleEjercicio {
 
 export function Aula({
   temas = TEMAS_LECCION,
+  temasSinMotor = [],
   reglas = [],
   progreso = [],
   curso = null,
@@ -183,6 +198,8 @@ export function Aula({
    * de QA lo monta sin servidor).
    */
   temas?: readonly TemaLeccion[];
+  /** Los temas sin motor que le corresponden (ronda 7). */
+  temasSinMotor?: readonly TemaSinMotorVista[];
   reglas?: ReglaVista[];
   progreso?: ProgresoTema[];
   /** Curso del alumno, para poder decírselo en pantalla. */
@@ -1899,6 +1916,34 @@ export function Aula({
               </Card>
             );
           })}
+          {temasSinMotor.map((t) => (
+            <Card key={t.id} className="flex flex-col" data-testid="tema-sin-motor">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-lg">{t.titulo}</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col gap-3">
+                {t.descripcion && <p className="text-sm text-muted-foreground">{t.descripcion}</p>}
+                {t.subtemas.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {t.subtemas.length === 1 ? "Subtema" : "Subtemas"}: {t.subtemas.join(" · ")}
+                  </p>
+                )}
+                <div className="mt-auto pt-1">
+                  {t.explicaciones > 0 ? (
+                    <Button size="sm" asChild>
+                      <Link href={`/estudiante/pizarra?tema=${t.id}`}>
+                        Ver explicaciones ({t.explicaciones})
+                      </Link>
+                    </Button>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Tu profesor todavía no ha publicado explicaciones de este tema.
+                    </p>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
         </div>
       </div>
     );

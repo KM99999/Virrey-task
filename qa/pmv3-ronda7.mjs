@@ -7,6 +7,12 @@
 //      corre con `--despliegue`: en una instalación en uso sólo sincroniza el
 //      banco del diagnóstico. Además la lección ya no tiene lista de respaldo
 //      escrita en el código: sin base, ningún tema.
+//      Segunda vuelta (el cliente: «sigue igual»): la migración
+//      20261210100000 re-archiva lo que la semilla antigua republicó (tema
+//      PUBLICADO con fecha de archivado); las tarjetas llevan el título del tema
+//      en la base; los temas sin motor («Conjuntos») salen con sus subtemas y
+//      llevan a sus explicaciones; y sólo cuenta el temario base o el del
+//      colegio del alumno.
 //   2. INICIO DE SESIÓN sin «¿No tienes cuenta? Regístrate como estudiante» ni
 //      «¿Primera vez? Mira los tutoriales», y el registro público cerrado salvo
 //      REGISTRO_PUBLICO="true".
@@ -20,6 +26,7 @@
 //       que el registro está cerrado de verdad: portada, /registro y la API.
 
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { PrismaClient } from "@prisma/client";
@@ -129,24 +136,20 @@ if (CERRADO) {
   check("(preparación) alumno de Secundaria · 1.er año", al.ok && Boolean(alumnoId), `HTTP ${al.estado}`);
   await prisma.perfilEstudiante.update({ where: { usuarioId: alumnoId }, data: { etapa: "SECUNDARIA", curso: 1, nivelActual: "BASICO" } });
   const alumno = await iniciarSesion(BASE, emailAlumno, "Alumno-2026");
-  const TARJETA = {
-    aritmetica: "Las cuatro operaciones y su jerarquía.",
-    fracciones: "Operar y simplificar.",
-    "ecuaciones-lineales": "Despejar la incógnita.",
-    factorizacion: "Diferencia de cuadrados y factor común.",
-    derivadas: "Regla de la potencia.",
-  };
-  const tarjetas = (texto) => Object.entries(TARJETA).filter(([, d]) => texto.includes(d)).map(([c]) => c).join(",");
+  // Las tarjetas llevan el título del tema en la base (ronda 7).
+  const BASE_CURSO = ["Aritmética básica", "Fracciones", "Ecuaciones lineales"];
+  const tarjetas = (texto) => ["Aritmética básica", "Fracciones", "Ecuaciones lineales", "Factorización", "Derivadas"].filter((t) => texto.includes(`>${t}</`)).join(",");
 
   let p = await html(alumno, "/estudiante/leccion");
-  check("con el temario base publicado ve Aritmética, Fracciones y Ecuaciones lineales (lo de su curso)", tarjetas(p.texto) === "aritmetica,fracciones,ecuaciones-lineales", tarjetas(p.texto));
+  check("con el temario base publicado ve sus tres temas, con el título que tienen en la base («Aritmética básica»…)", tarjetas(p.texto) === BASE_CURSO.join(","), tarjetas(p.texto));
+  check("…y la descripción del tema en la base", p.texto.includes("Las cuatro operaciones y la jerarquía entre ellas."));
 
   const raices = await prisma.nodoConocimiento.findMany({ where: { clave: { in: ["aritmetica", "fracciones", "ecuaciones-lineales"] } }, select: { id: true, clave: true } });
   try {
     const aritmetica = raices.find((r) => r.clave === "aritmetica");
     await json(admin, "/api/docente/archivo", "POST", { tipo: "tema", id: aritmetica?.id, accion: "archivar" });
     p = await html(alumno, "/estudiante/leccion");
-    check("archivado «Aritmética básica» (con sus subtemas), su tarjeta desaparece", tarjetas(p.texto) === "fracciones,ecuaciones-lineales", tarjetas(p.texto));
+    check("archivado «Aritmética básica» (con sus subtemas), su tarjeta desaparece", tarjetas(p.texto) === "Fracciones,Ecuaciones lineales", tarjetas(p.texto));
 
     for (const r of raices) if (r.clave !== "aritmetica") await json(admin, "/api/docente/archivo", "POST", { tipo: "tema", id: r.id, accion: "archivar" });
     p = await html(alumno, "/estudiante/leccion");
@@ -156,7 +159,77 @@ if (CERRADO) {
     for (const r of raices) await json(admin, "/api/docente/archivo", "POST", { tipo: "tema", id: r.id, accion: "restaurar" });
   }
   p = await html(alumno, "/estudiante/leccion");
-  check("restaurados, vuelven las tres tarjetas", tarjetas(p.texto) === "aritmetica,fracciones,ecuaciones-lineales", tarjetas(p.texto));
+  check("restaurados, vuelven las tres tarjetas", tarjetas(p.texto) === BASE_CURSO.join(","), tarjetas(p.texto));
+
+  // ── Reparación de lo que la semilla antigua republicó ──────────────────────
+  console.log("\n · Migración 20261210100000: temas archivados que la semilla antigua republicó");
+  const fracciones = raices.find((r) => r.clave === "fracciones");
+  const clavesFracciones = ["fracciones", "fracciones.suma", "fracciones.comun", "fracciones.producto"];
+  try {
+    await json(admin, "/api/docente/archivo", "POST", { tipo: "tema", id: fracciones?.id, accion: "archivar" });
+    // Lo que hacía la semilla antigua en cada despliegue: estado a PUBLICADO,
+    // sin tocar la fecha de archivado.
+    await prisma.nodoConocimiento.updateMany({ where: { clave: { in: clavesFracciones } }, data: { estado: "PUBLICADO" } });
+    p = await html(alumno, "/estudiante/leccion");
+    check("(reproducción) archivado y republicado por la semilla antigua, «Fracciones» reaparece", tarjetas(p.texto) === BASE_CURSO.join(","), tarjetas(p.texto));
+    const sql = readFileSync(new URL("../prisma/migrations/20261210100000_reparar_temas_republicados/migration.sql", import.meta.url), "utf8");
+    await prisma.$executeRawUnsafe(sql);
+    const estados = await prisma.nodoConocimiento.findMany({ where: { clave: { in: clavesFracciones } }, select: { estado: true } });
+    check("la migración los devuelve a ARCHIVADO (tema y subtemas)", estados.length === 4 && estados.every((e) => e.estado === "ARCHIVADO"), estados.map((e) => e.estado).join(","));
+    check("…con sus reglas", (await prisma.reglaMatematica.count({ where: { nodoId: fracciones?.id, estado: { not: "ARCHIVADO" } } })) === 0);
+    p = await html(alumno, "/estudiante/leccion");
+    check("…y la tarjeta desaparece", tarjetas(p.texto) === "Aritmética básica,Ecuaciones lineales", tarjetas(p.texto));
+    check("no toca los temas publicados de verdad (sin fecha de archivado)", (await prisma.nodoConocimiento.count({ where: { clave: { in: ["aritmetica", "ecuaciones-lineales"] }, estado: "PUBLICADO" } })) === 2);
+  } finally {
+    await json(admin, "/api/docente/archivo", "POST", { tipo: "tema", id: fracciones?.id, accion: "restaurar" });
+  }
+  const trasRestaurar = await prisma.nodoConocimiento.findMany({ where: { clave: { in: clavesFracciones } }, select: { estado: true, archivadoEn: true } });
+  check("restaurar después funciona como siempre", trasRestaurar.every((e) => e.estado === "PUBLICADO" && e.archivadoEn === null), JSON.stringify(trasRestaurar));
+
+  // ── Temas sin motor (p. ej. «Conjuntos») y temas de otro colegio ───────────
+  console.log("\n · Temas sin motor y temas de otro colegio");
+  const creadosNodos = [];
+  let procId = null;
+  try {
+    let x = await json(admin, "/api/docente/temas", "POST", { titulo: `QA Conjuntos ${sufijo}`, descripcion: "Pertenencia, inclusión y operaciones.", estado: "PUBLICADO" });
+    const conjuntos = x.cuerpo.tema;
+    if (conjuntos?.id) creadosNodos.push(conjuntos.id);
+    check("(preparación) el administrador crea «Conjuntos», sin motor", x.status === 201 && conjuntos?.motor == null, `HTTP ${x.status} ${JSON.stringify(x.cuerpo).slice(0, 200)}`);
+    const subtemas = [];
+    for (const t of ["Determinación de conjuntos", "Operaciones con conjuntos"]) {
+      x = await json(admin, "/api/docente/temas", "POST", { titulo: `${t} ${sufijo}`, padreId: conjuntos?.id, estado: "PUBLICADO" });
+      if (x.cuerpo.tema?.id) {
+        creadosNodos.push(x.cuerpo.tema.id);
+        subtemas.push(x.cuerpo.tema);
+      }
+    }
+    check("(preparación) …con dos subtemas", subtemas.length === 2);
+    const colegio = await prisma.institucion.findFirst({ where: { codigoModular: "DEMO-001" }, select: { id: true } });
+    const ajeno = await prisma.nodoConocimiento.create({ data: { clave: `qa-r7-ajeno-${sufijo}`, titulo: `QA Tema de otro colegio ${sufijo}`, estado: "PUBLICADO", institucionId: colegio?.id } });
+    creadosNodos.push(ajeno.id);
+
+    p = await html(alumno, "/estudiante/leccion");
+    check("«Conjuntos» sale en la lección, con su título y su descripción", p.texto.includes(`>QA Conjuntos ${sufijo}</`) && p.texto.includes("Pertenencia, inclusión y operaciones."));
+    check("…con sus dos subtemas", p.texto.includes(`Determinación de conjuntos ${sufijo}`) && p.texto.includes(`Operaciones con conjuntos ${sufijo}`));
+    check("…y, sin explicaciones publicadas, lo dice", p.texto.includes("todavía no ha publicado explicaciones de este tema"));
+    check("los subtemas no salen como tarjetas aparte", (p.texto.match(/data-testid="tema-sin-motor"/g) ?? []).length === 1);
+    check("el tema publicado de OTRO colegio (en el que no está) no le sale", !p.texto.includes(`QA Tema de otro colegio ${sufijo}`));
+
+    const procBase = { nodoId: subtemas[1]?.id, titulo: `QA Explicación de conjuntos ${sufijo}`, ejemplo: "2x + 3 = 7", pasos: [{ explica: "Restamos 3", escribe: "2x = 4", tipo: "transformacion" }, { explica: "Dividimos entre 2", escribe: "x = 2", tipo: "transformacion" }] };
+    x = await json(admin, "/api/docente/procedimientos", "POST", procBase);
+    procId = x.cuerpo.procedimiento?.id ?? null;
+    if (procId) await prisma.procedimiento.update({ where: { id: procId }, data: { estado: "PUBLICADO" } });
+    p = await html(alumno, "/estudiante/leccion");
+    check("con una explicación publicada en un subtema, la tarjeta ofrece «Ver explicaciones (1)»", Boolean(procId) && p.texto.includes(`/estudiante/pizarra?tema=${conjuntos?.id}`) && /Ver explicaciones \((?:<!-- -->)?1(?:<!-- -->)?\)/.test(p.texto), `HTTP ${x.status}`);
+    const filtrada = await html(alumno, `/estudiante/pizarra?tema=${conjuntos?.id}`);
+    const todas = await html(alumno, "/estudiante/pizarra");
+    const otras = (await prisma.procedimiento.count({ where: { estado: "PUBLICADO", ambito: "MAESTRO", institucionId: null, NOT: { id: procId ?? "" } } })) > 0;
+    check("…que lleva a las explicaciones de ese tema", filtrada.status === 200 && filtrada.texto.includes(`Explicaciones: QA Conjuntos ${sufijo}`) && filtrada.texto.includes(`QA Explicación de conjuntos ${sufijo}`));
+    check("…sólo las de ese tema (las demás siguen en «Ver todas»)", !otras || ((filtrada.texto.match(/href="\/estudiante\/pizarra\/[^"]+"/g) ?? []).length === 1 && (todas.texto.match(/href="\/estudiante\/pizarra\/[^"]+"/g) ?? []).length > 1));
+  } finally {
+    if (procId) await prisma.procedimiento.deleteMany({ where: { id: procId } });
+    for (const id of [...creadosNodos].reverse()) await prisma.nodoConocimiento.deleteMany({ where: { id } });
+  }
   await prisma.usuario.deleteMany({ where: { email: emailAlumno } });
 }
 
