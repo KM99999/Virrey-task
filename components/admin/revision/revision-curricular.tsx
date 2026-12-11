@@ -14,6 +14,7 @@ import {
   comprobacionesEjercicio,
   hallazgosEjercicio,
   delCapitulo,
+  dentroDe,
   deRuta,
   estadoComprobacion,
   hallazgos as hallazgosDe,
@@ -816,6 +817,7 @@ function DetalleEjercicio({
   const plantilla = e.es_plantilla === true;
   const pistas = textos(e.pistas);
   const variables = e.variables && typeof e.variables === "object" ? (e.variables as Json) : null;
+  const incisos = lista(e.subitems);
   return (
     <Card>
       <CardHeader>
@@ -871,6 +873,32 @@ function DetalleEjercicio({
         ) : (
           <Campo etiqueta="Respuesta correcta" valor={texto(e.respuesta_correcta)} onChange={editor(["ejercicios", i, "respuesta_correcta"])} latex />
         )}
+        {!plantilla && incisos.length ? (
+          <div className="space-y-2" data-testid="incisos">
+            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Incisos ({incisos.length}): cada uno se verifica por separado
+            </div>
+            {incisos.map((s, k) => {
+              const rutaInciso = `${ruta}.subitems[${k}]`;
+              return (
+                <div key={k} className="space-y-3 rounded-md border p-3" data-inciso={texto(s.inciso) ?? ""}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{texto(s.inciso) ? `${texto(s.inciso)})` : `Inciso ${k + 1}`}</span>
+                    <InsigniaKatexLocal expresiones={[texto(s.expresion_latex), texto(s.respuesta_latex)]} />
+                    <Insignia
+                      etiqueta="Inciso (T1/T2)"
+                      estado={estadoComprobacion(validado, hs, (h) => dentroDe(h.ruta, rutaInciso))}
+                    />
+                  </div>
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <Campo etiqueta="Enunciado del inciso (LaTeX)" valor={texto(s.expresion_latex)} onChange={editor(["ejercicios", i, "subitems", k, "expresion_latex"])} latex />
+                    <Campo etiqueta="Respuesta del inciso" valor={texto(s.respuesta_latex)} onChange={editor(["ejercicios", i, "subitems", k, "respuesta_latex"])} latex />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
         <Campo etiqueta="Pizarra del ejercicio (LaTeX, opcional)" valor={texto(e.formula_katex)} onChange={editor(["ejercicios", i, "formula_katex"])} latex />
         <Campo etiqueta="Locución del avatar (opcional)" valor={texto(e.locucion_avatar)} onChange={editor(["ejercicios", i, "locucion_avatar"])} multilinea />
 

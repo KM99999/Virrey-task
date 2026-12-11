@@ -631,8 +631,22 @@ class _Validador:
                 if formula is not None:
                     self._latex(formula, ruta_clave(ruta, "formula_katex"))
 
+            subitems = _lista(ej, "subitems")
             if es_plantilla is True:
+                if subitems:
+                    self.rec.error("campo_incompatible", CONTRATO, ruta_clave(ruta, "subitems"),
+                                   "los incisos sólo se admiten en ejercicios que no son plantilla")
                 self._plantilla(ej, ruta)
+            elif es_plantilla is False and subitems:
+                # Con incisos, el enunciado y la respuesta globales («a) …; b) …»)
+                # sólo se muestran: lo que se verifica es cada inciso.
+                if "respuesta_correcta" not in ej:
+                    self.rec.error("campo_requerido_ausente", CONTRATO, ruta_clave(ruta, "respuesta_correcta"),
+                                   "un ejercicio que no es plantilla necesita respuesta")
+                enunciado = _texto(ej, "enunciado_katex")
+                if enunciado is not None:
+                    self._latex(enunciado, ruta_clave(ruta, "enunciado_katex"))
+                self._subitems(subitems, ruta_clave(ruta, "subitems"), ej.get("verificado_sympy"))
             elif es_plantilla is False:
                 for clave in ("variables", "formula_respuesta"):
                     if ej.get(clave) is not None:
@@ -653,14 +667,36 @@ class _Validador:
                            f"{sin_voz} ejercicio(s) sin `formula_katex`/`locucion_avatar`: el documento IC los "
                            "pide, el contrato A2 no", decision="PENDING_CLIENT_DECISION:D1")
 
-    def _ejercicio_simple(self, objeto: dict[str, Any], ruta: str, declarado: Any) -> None:
-        """Ejercicio no parametrizado o «Ahora tú»: LaTeX, formato de respuesta y T1."""
-        enunciado = _texto(objeto, "enunciado_katex")
-        respuesta = _texto(objeto, "respuesta_correcta")
+    def _subitems(self, subitems: list[Any], ruta: str, declarado: Any) -> None:
+        """Incisos a), b)…: letras únicas y cada inciso verificado como un ejercicio."""
+        vistos: set[str] = set()
+        for k, sub in enumerate(subitems):
+            ruta_sub = ruta_indice(ruta, k)
+            if not isinstance(sub, dict):
+                continue
+            inciso = sub.get("inciso")
+            if isinstance(inciso, str):
+                if inciso in vistos:
+                    self.rec.error("elemento_duplicado", CONTRATO, ruta_clave(ruta_sub, "inciso"),
+                                   "inciso repetido en el ejercicio", encontrado=inciso)
+                vistos.add(inciso)
+            self._ejercicio_simple(sub, ruta_sub, declarado, "expresion_latex", "respuesta_latex")
+
+    def _ejercicio_simple(
+        self,
+        objeto: dict[str, Any],
+        ruta: str,
+        declarado: Any,
+        clave_enunciado: str = "enunciado_katex",
+        clave_respuesta: str = "respuesta_correcta",
+    ) -> None:
+        """Ejercicio no parametrizado, inciso o «Ahora tú»: LaTeX, formato de respuesta y T1."""
+        enunciado = _texto(objeto, clave_enunciado)
+        respuesta = _texto(objeto, clave_respuesta)
         if enunciado is None or respuesta is None:
             return
-        ruta_enunciado = ruta_clave(ruta, "enunciado_katex")
-        ruta_respuesta = ruta_clave(ruta, "respuesta_correcta")
+        ruta_enunciado = ruta_clave(ruta, clave_enunciado)
+        ruta_respuesta = ruta_clave(ruta, clave_respuesta)
         if self._ya_fallo(ruta_respuesta) or not self._latex(enunciado, ruta_enunciado):
             return
         try:

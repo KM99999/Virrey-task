@@ -149,10 +149,24 @@ def huecos_sueltos(texto: str) -> list[str]:
     return [h.nombre for h in ubicar_huecos(texto) if not h.es_argumento]
 
 
+def _tras_circunflejo(texto: str, inicio: int) -> bool:
+    """¿La llave en `texto[inicio]` sigue a `^` (con espacios opcionales)?"""
+    j = inicio - 1
+    while j >= 0 and texto[j] == " ":
+        j -= 1
+    return j >= 0 and texto[j] == "^"
+
+
 def comprobar_sin_huecos(texto: str) -> None:
-    pendientes = huecos_sueltos(texto)
+    """Falla si queda un hueco `{nombre}` sin sustituir.
+
+    `^{x}` es siempre un EXPONENTE, también en notación plana (`2^{x} = 8`):
+    cuando se llega aquí, los huecos declarados de una plantilla ya se
+    sustituyeron y los no declarados ya se rechazaron (`hueco_no_declarado`).
+    """
+    pendientes = [h for h in ubicar_huecos(texto) if not h.es_argumento and not _tras_circunflejo(texto, h.inicio)]
     if pendientes:
-        primero = next(h for h in ubicar_huecos(texto) if not h.es_argumento)
+        primero = pendientes[0]
         raise ErrorHuecoSinResolver(
             "queda un hueco de plantilla sin sustituir: {" + primero.nombre + "}",
             posicion=primero.inicio,
@@ -252,6 +266,27 @@ def comprobar_estructura(texto: str) -> None:
 
 
 # ── Conversión a notación plana ─────────────────────────────────────────────
+
+
+def exponentes_a_parentesis(texto: str) -> str:
+    """En notación PLANA, `^{…}` es un exponente agrupado: `x^{2a}` → `x^(2a)`.
+
+    Tras `^` una llave nunca abre un conjunto, así que la conversión no es
+    ambigua. El resto de llaves no se toca (`{1, 2}` sigue siendo un conjunto).
+    Unas llaves desequilibradas se dejan tal cual: el analizador las rechaza.
+    """
+    if "^" not in texto or "{" not in texto:
+        return texto
+    caracteres = list(texto)
+    pila: list[tuple[int, bool]] = []  # (posición de la llave, ¿es de exponente?)
+    for i, c in enumerate(caracteres):
+        if c == "{":
+            pila.append((i, _tras_circunflejo(texto, i)))
+        elif c == "}" and pila:
+            abre, es_exponente = pila.pop()
+            if es_exponente:
+                caracteres[abre], caracteres[i] = "(", ")"
+    return "".join(caracteres)
 
 
 def latex_a_plano(texto: str, limites: Limites | None = None) -> str:

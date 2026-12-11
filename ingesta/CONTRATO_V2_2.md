@@ -112,6 +112,34 @@ requeridos.
 | `pistas` | lista de texto | sí | no | Locuciones; ≤ 10; 3 escalonadas recomendado (IC, advertencia). En plantillas admiten los huecos declarados. |
 | `formula_katex` | texto ≤ 500 | **no** (D1) | sí | Sólo en IC/esquema, no en A2. Si llega, se valida como KaTeX (con huecos declarados). |
 | `locucion_avatar` | texto ≤ 2000 | **no** (D1) | sí | Ídem, como locución. Su ausencia produce una única advertencia `voz_ejercicio_ausente`; con `exigir_voz_en_ejercicios` es error. |
+| `subitems` | lista ≤ 26 | **no** (acordado con el cliente, 2026-12-11) | sí | Incisos a), b)… del ejercicio. Sólo si `es_plantilla` es `false` (en una plantilla: `campo_incompatible`). Con incisos, **se verifica cada inciso** con T1 y el enunciado/respuesta globales (`a) …; b) …`) sólo se validan como KaTeX y se muestran. |
+
+`subitems[]` — cada inciso:
+
+| Campo | Tipo | Req. | Null | Reglas |
+|---|---|---|---|---|
+| `inciso` | texto | sí | no | Una letra minúscula (`a`, `b`…); repetida → `elemento_duplicado`. |
+| `expresion_latex` | texto ≤ 500 | sí | no | KaTeX; enunciado del inciso, verificado con T1 como un ejercicio. |
+| `respuesta_latex` | texto ≤ 500 | sí | no | Formato de respuesta (abajo); verificada con T1. |
+| `validacion_sympy` | texto ≤ 500 | no | sí | Informativo: **no se evalúa** ni se confía en él (T1 recalcula). |
+
+### Leyes de exponentes (T1/T2, 2026-12-11)
+
+- `^{…}` es siempre un exponente agrupado, también sin LaTeX: `x^{8}`,
+  `x^{-2}`, `x^{2a}`, `(2^{3})^{2}`, `2^{x} = 8`. En una plantilla, un hueco
+  en el exponente se sigue escribiendo `x^{n}` si `n` está declarada.
+- Letras pegadas: en LaTeX (`abc \cdot abc`) y dentro de un exponente
+  (`x^{mn}`) son un producto. En notación plana fuera de un exponente se
+  siguen rechazando (`xy` → escriba `x y`).
+- En los **enunciados** en LaTeX, `[ ]` y `\{ \}` son signos de agrupación,
+  como en los libros (`\{(7^3)^4\}^5`, `[13^5]^6`); deben cerrar con su
+  pareja. En las respuestas siguen siendo intervalos y conjuntos.
+- Con exponentes que contienen letras (`(x^a)^b = x^{ab}`, `(xy)^n = x^n y^n`)
+  se asume, como en el tema, que las **bases son positivas**. Sin exponentes
+  literales no se asume nada: `\sqrt{x^2}` no es `x`. Una respuesta distinta se
+  detecta con un contraejemplo exacto (`respuesta_incorrecta`).
+- No se admiten series con puntos suspensivos (`\dots`, `\cdots`): no se
+  pueden verificar exactamente (`comando_no_admitido`).
 
 ### Variables de plantilla
 

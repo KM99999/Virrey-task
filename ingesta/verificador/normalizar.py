@@ -43,7 +43,7 @@ from sympy.sets.conditionset import ConditionSet
 from sympy.sets.fancysets import ImageSet
 
 from .base import ErrorLimite, ErrorMatematico, ErrorNoSoportado, ErrorSintaxis, Limites
-from .latex import comprobar_sin_huecos, latex_a_plano
+from .latex import comprobar_sin_huecos, exponentes_a_parentesis, latex_a_plano
 
 # ── Léxico ───────────────────────────────────────────────────────────────────
 
@@ -114,23 +114,40 @@ class Ficha:
     pegada: bool = False
 
 
-def _preparar(texto: object, lim: Limites) -> str:
+def _preparar(texto: object, lim: Limites) -> tuple[str, bool]:
+    """Texto plano listo para el léxico y si venía en LaTeX."""
     if not isinstance(texto, str):
         raise ErrorSintaxis("se esperaba un texto")
     if len(texto) > lim.max_longitud:
         raise ErrorLimite(f"la entrada supera {lim.max_longitud} caracteres")
     # T2: un hueco `{nombre}` que llega hasta aquí no se sustituyó.
     comprobar_sin_huecos(texto)
-    if "\\" in texto or "$" in texto:
+    es_latex = "\\" in texto or "$" in texto
+    if es_latex:
         texto = latex_a_plano(texto, lim)
+    else:
+        # Leyes de exponentes en notación plana: `x^{8}`, `x^{-2}`, `(2^{3})^{2}`.
+        texto = exponentes_a_parentesis(texto)
     for original, plano in _EQUIVALENCIAS_UNICODE.items():
         texto = texto.replace(original, plano)
-    return texto.strip().rstrip(".").strip()
+    return texto.strip().rstrip(".").strip(), es_latex
 
 
-def tokenizar(texto: str, lim: Limites) -> list[Ficha]:
-    """Convierte `texto` (ya preparado) en fichas de la lista blanca."""
+def _fichas(texto: object, lim: Limites) -> list[Ficha]:
+    plano, es_latex = _preparar(texto, lim)
+    return tokenizar(plano, lim, letras_pegadas=es_latex)
+
+
+def tokenizar(texto: str, lim: Limites, letras_pegadas: bool = False) -> list[Ficha]:
+    """Convierte `texto` (ya preparado) en fichas de la lista blanca.
+
+    `letras_pegadas`: el texto venía en LaTeX, donde letras seguidas (`abc`)
+    son siempre un producto (una palabra iría en `\\text{}`). En notación plana
+    sólo se admiten dentro de un exponente (`x^{mn}`).
+    """
     fichas: list[Ficha] = []
+    # Paréntesis abiertos: ¿cada uno es un grupo de exponente (`^(…)`)?
+    grupos: list[bool] = []
     i, n = 0, len(texto)
     while i < n:
         c = texto[i]
@@ -155,6 +172,12 @@ def tokenizar(texto: str, lim: Limites) -> list[Ficha]:
                 fichas.append(Ficha(tipo, valor))
             elif len(palabra) == 1 and palabra in LETRAS_VARIABLE:
                 fichas.append(Ficha("VAR", palabra))
+            elif (letras_pegadas or (any(grupos) and len(palabra) <= 4)) and all(
+                letra in LETRAS_VARIABLE for letra in palabra
+            ):
+                # LaTeX (`abc`) o dentro de un exponente (`x^{mn}`): las letras
+                # pegadas sólo pueden ser un producto.
+                fichas.extend(Ficha("VAR", letra) for letra in palabra)
             else:
                 raise ErrorSintaxis("identificador no admitido (sólo variables de una letra, sqrt, pi)")
             i = m.end()
@@ -167,6 +190,10 @@ def tokenizar(texto: str, lim: Limites) -> list[Ficha]:
             continue
         if c in _SIGNOS:
             tipo, valor = _SIGNOS[c]
+            if tipo == "LPAR":
+                grupos.append(bool(fichas) and fichas[-1].tipo == "OP" and fichas[-1].valor == "^")
+            elif tipo == "RPAR" and grupos:
+                grupos.pop()
             pegada = (
                 tipo == "COMA"
                 and i > 0
@@ -376,14 +403,38 @@ def _analizar_fichas(fichas: list[Ficha], lim: Limites) -> sp.Expr | Relacion:
     return _comprobar_finito(resultado)
 
 
+_PAREJAS = {"LPAR": "RPAR", "LCOR": "RCOR", "LLLAVE": "RLLAVE"}
+_NO_ENUNCIADO = {"COMA", "PYC", "UNION", "VACIO", "REALES", "INF", "SEP"}
+
+
+def _fichas_de_enunciado(texto: object, lim: Limites) -> list[Ficha]:
+    """Fichas de un enunciado. En LaTeX, `[ ]` y `\\{ \\}` son signos de
+    AGRUPACIÓN, como en los libros (`\\{(7^3)^4\\}^5`, `[13^5]^6`): un
+    enunciado nunca es un conjunto ni un intervalo. Se tratan como paréntesis,
+    siempre que cada uno cierre con su pareja. En notación plana se siguen
+    rechazando (`a[0]` no es matemática escolar)."""
+    plano, es_latex = _preparar(texto, lim)
+    fichas = tokenizar(plano, lim, letras_pegadas=es_latex)
+    pila: list[str] = []
+    salida: list[Ficha] = []
+    for ficha in fichas:
+        if ficha.tipo in _NO_ENUNCIADO or (not es_latex and ficha.tipo in {"LCOR", "RCOR", "LLLAVE", "RLLAVE"}):
+            raise ErrorSintaxis("el enunciado contiene símbolos de conjunto o lista")
+        if ficha.tipo in _PAREJAS:
+            pila.append(_PAREJAS[ficha.tipo])
+            ficha = Ficha("LPAR", "(")
+        elif ficha.tipo in _CIERRAN:
+            if not pila or pila.pop() != ficha.tipo:
+                raise ErrorSintaxis("signos de agrupación cruzados o sin pareja")
+            ficha = Ficha("RPAR", ")")
+        salida.append(ficha)
+    return salida
+
+
 def analizar_enunciado(texto: object, limites: Limites | None = None) -> sp.Expr | Relacion:
     """Analiza un enunciado: una expresión o una única relación (= < > <= >=)."""
     lim = limites or Limites()
-    fichas = tokenizar(_preparar(texto, lim), lim)
-    for ficha in fichas:
-        if ficha.tipo in {"LCOR", "RCOR", "LLLAVE", "RLLAVE", "COMA", "PYC", "UNION", "VACIO", "REALES", "INF", "SEP"}:
-            raise ErrorSintaxis("el enunciado contiene símbolos de conjunto o lista")
-    return _analizar_fichas(fichas, lim)
+    return _analizar_fichas(_fichas_de_enunciado(texto, lim), lim)
 
 
 @dataclass(frozen=True)
@@ -401,10 +452,7 @@ def analizar_proposicion(texto: object, limites: Limites | None = None) -> Propo
     Más de una relación sólo se admite si todas son `=`.
     """
     lim = limites or Limites()
-    fichas = tokenizar(_preparar(texto, lim), lim)
-    for ficha in fichas:
-        if ficha.tipo in {"LCOR", "RCOR", "LLLAVE", "RLLAVE", "COMA", "PYC", "UNION", "VACIO", "REALES", "INF", "SEP"}:
-            raise ErrorSintaxis("el enunciado contiene símbolos de conjunto o lista")
+    fichas = _fichas_de_enunciado(texto, lim)
     trozos: list[list[Ficha]] = [[]]
     operadores: list[str] = []
     nivel = 0
@@ -572,7 +620,7 @@ def analizar_respuesta(
         raise ErrorSintaxis("respuesta booleana no admitida")
     if isinstance(texto, int):
         texto = str(texto)
-    fichas = tokenizar(_preparar(texto, lim), lim)
+    fichas = _fichas(texto, lim)
     if not fichas:
         raise ErrorSintaxis("respuesta vacía")
 
@@ -652,14 +700,48 @@ def conjuntos_iguales(a: sp.Set, b: sp.Set) -> bool:
     return True
 
 
+def _exponente_con_letras(expresion: sp.Expr) -> bool:
+    return any(not potencia.exp.is_number for potencia in expresion.atoms(sp.Pow))
+
+
+def _iguales_con_bases_positivas(a: sp.Expr, b: sp.Expr) -> bool | None:
+    """Leyes de exponentes con exponentes literales (`(x^a)^b = x^{ab}`,
+    `(xy)^n = x^n y^n`): sólo valen en general para bases positivas, que es la
+    convención del tema. Se comprueba con todas las letras positivas."""
+    positivas = {s: sp.Symbol(s.name, positive=True) for s in (a - b).free_symbols}
+    diferencia = (a - b).xreplace(positivas)
+    diferencia = sp.simplify(sp.powsimp(sp.expand_power_base(sp.powdenest(diferencia, force=True), force=True), force=True))
+    if diferencia == 0:
+        return True
+    decidido = diferencia.equals(0)
+    if decidido is None:
+        # Contraejemplo EXACTO con valores positivos distintos (2, 3, 5…): si
+        # la diferencia no se anula en un punto, las expresiones no son iguales.
+        libres = sorted(diferencia.free_symbols, key=lambda s: s.name)
+        valores = dict(zip(libres, (2, 3, 5, 7, 11, 13, 17, 19, 23, 29)))
+        if len(valores) == len(libres):
+            valor = sp.nsimplify(diferencia.subs(valores))
+            if valor.is_number and valor.is_zero is False:
+                return False
+    return decidido
+
+
 def expresiones_iguales(a: sp.Expr, b: sp.Expr) -> bool:
-    """Equivalencia simbólica exacta; si SymPy no puede decidir, falla cerrada."""
+    """Equivalencia simbólica exacta; si SymPy no puede decidir, falla cerrada.
+
+    Con exponentes que contienen letras (leyes de exponentes) se asume, como
+    en el tema, que las bases son positivas. Sin exponentes literales no se
+    asume nada: `sqrt(x^2)` sigue sin ser `x`.
+    """
     diferencia = sp.simplify(sp.expand(a - b))
     if diferencia == 0:
         return True
     if diferencia.is_number:
         return False
-    decidido = diferencia.equals(0)
+    if _exponente_con_letras(a) or _exponente_con_letras(b):
+        decidido = _iguales_con_bases_positivas(a, b)
+    else:
+        decidido = diferencia.equals(0)
     if decidido is None:
         raise ErrorNoSoportado("no se puede decidir la equivalencia de las expresiones")
     return bool(decidido)

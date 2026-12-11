@@ -197,6 +197,18 @@ PROCEDIMIENTO = Campo(
 
 _VALOR_PLANTILLA = Campo("entero", citable=True)
 
+#: Incisos a), b)… de un ejercicio (acordado con el cliente el 2026-12-11).
+SUBITEM = Campo(
+    "objeto",
+    hijos={
+        "inciso": Campo("texto", patron=r"^[a-z]$", citable=True, fuente="cliente", descripcion="Letra del inciso (`a`, `b`…), única en el ejercicio."),
+        "expresion_latex": _katex("Enunciado del inciso; se verifica con T1.", fuente="cliente"),
+        "respuesta_latex": Campo("texto", max_longitud=_KATEX, fuente="cliente", descripcion="Respuesta exacta del inciso (formatos de T1); verificada con SymPy."),
+        "validacion_sympy": Campo("texto", requerido=False, nulable=True, max_longitud=_KATEX, fuente="cliente",
+                                  descripcion="Informativo: NO se evalúa ni se confía en él; T1 recalcula."),
+    },
+)
+
 EJERCICIO = Campo(
     "objeto",
     hijos={
@@ -213,6 +225,9 @@ EJERCICIO = Campo(
         "pistas": Campo("lista", max_elementos=10, elemento=_voz("Pista escalonada (texto plano)."), descripcion="Pistas escalonadas (3 recomendadas, IC)."),
         "formula_katex": _katex("Pizarra del ejercicio (sólo en el documento IC/esquema; decisión D1).", requerido=False, fuente="IC"),
         "locucion_avatar": _voz("Guion del ejercicio (sólo en el documento IC/esquema; decisión D1).", requerido=False, fuente="IC"),
+        "subitems": Campo("lista", requerido=False, nulable=True, max_elementos=26, elemento=SUBITEM, fuente="cliente",
+                          condicion="sólo si `es_plantilla` es false; con incisos, se verifica cada inciso y no el enunciado global",
+                          descripcion="Incisos a), b)… del ejercicio; cada uno se verifica por separado."),
     },
 )
 
