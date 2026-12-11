@@ -231,9 +231,12 @@ No hay que ejecutar nada a mano. El `package.json` define un script
 prisma generate && prisma migrate deploy && seed && next build
 ```
 
-Es decir: cada despliegue aplica las migraciones pendientes y siembra los datos
-base antes de compilar. La semilla es idempotente, así que repetirla en cada
-despliegue no duplica nada.
+Es decir: cada despliegue aplica las migraciones pendientes y corre la semilla
+antes de compilar. En el despliegue va con `--despliegue`: en una base **nueva**
+(sin usuarios) siembra todo; en una base **en uso** sólo sincroniza el banco del
+diagnóstico, y no vuelve a crear ni a publicar temas, reglas, ejercicios,
+colegios ni cuentas de demostración que el administrador haya borrado o
+archivado. `npm run db:seed` (sin la opción) sigue sembrando todo.
 
 > Por eso **`DIRECT_URL` es obligatoria**, no opcional: `prisma migrate deploy`
 > no puede migrar a través del pooler y usa la conexión directa. Si falta, el
@@ -478,10 +481,11 @@ Esa combinación no utiliza las tablas `Account`/`Session`/`VerificationToken`
 del adaptador de base de datos, así que no están en el esquema: no son tablas
 muertas, sencillamente no intervienen.
 
-El registro público crea **siempre** usuarios `ESTUDIANTE`. El rol nunca se
-acepta desde el cuerpo de la petición: un registro abierto que permita elegir
-`ADMIN` es una escalada de privilegios servida en bandeja. Los perfiles docente
-y administrador los crea la semilla o un administrador.
+El registro público está **cerrado** sin excepción (T10): `/registro` lleva a
+`/login?aviso=registro-cerrado` y `/api/registro` responde 410 sin leer el
+cuerpo ni tocar la base. No hay variable, cabecera ni modo que lo reabra. Las
+cuentas las crea el administrador (`/admin/usuarios`) o el gestor académico del
+colegio; el rol nunca se acepta de quien no está autorizado a asignarlo.
 
 ---
 

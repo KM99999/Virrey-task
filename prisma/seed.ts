@@ -10,6 +10,14 @@
  *
  * Es idempotente: se puede ejecutar las veces que haga falta.
  *   npm run db:seed
+ *
+ * EN CADA DESPLIEGUE (`--despliegue`, lo usa `npm run vercel-build`) sólo
+ * siembra el contenido de demostración —temario base, reglas, banco maestro,
+ * colegio y cuentas de demostración— si la instalación es NUEVA (sin ningún
+ * usuario). En una instalación en uso sólo sincroniza el banco del
+ * diagnóstico: lo que el administrador borró o archivó (temas, ejercicios,
+ * colegios, cuentas) no puede volver a aparecer, ni volver a «publicado», por
+ * el mero hecho de desplegar una versión nueva.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -133,8 +141,80 @@ const DEMO = {
   },
 };
 
+/**
+ * Banco de preguntas del diagnóstico (formato oficial del cliente). Se
+ * sincroniza SIEMPRE, también en cada despliegue: es configuración de la
+ * plataforma (viene del JSON del repositorio y no se edita desde ninguna
+ * pantalla), no contenido que el administrador gestione.
+ */
+async function sembrarDiagnostico() {
+  const ruta = join(aqui, "seed-data", "preguntas-diagnostico.json");
+  const oficial = JSON.parse(readFileSync(ruta, "utf8")) as PreguntaOficial[];
+
+  // adaptarBanco valida además lo que sólo se ve mirando el conjunto: claves
+  // repetidas y dos preguntas activas para el mismo tema. Si algo no cuadra,
+  // lanza y la semilla se detiene antes de escribir nada.
+  const preguntas = adaptarBanco(oficial);
+
+  for (const p of preguntas) {
+    await prisma.preguntaDiagnostico.upsert({
+      where: { clave: p.clave },
+      update: {
+        orden: p.orden,
+        tema: p.tema,
+        nivel: p.nivel,
+        etapa: p.etapa,
+        cursoMin: p.cursoMin,
+        enunciado: p.enunciado,
+        opciones: p.opciones,
+        respuestaCorrecta: p.respuestaCorrecta,
+        activa: true,
+      },
+      create: {
+        clave: p.clave,
+        orden: p.orden,
+        tema: p.tema,
+        nivel: p.nivel,
+        etapa: p.etapa,
+        cursoMin: p.cursoMin,
+        enunciado: p.enunciado,
+        opciones: p.opciones,
+        respuestaCorrecta: p.respuestaCorrecta,
+      },
+    });
+  }
+
+  // Lo que ya no está en el fichero deja de estar vigente. Se DESACTIVA en vez
+  // de borrarse: eliminar una pregunta se llevaría por delante, en cascada, las
+  // respuestas de los alumnos que ya la contestaron.
+  const retiradas = await prisma.preguntaDiagnostico.updateMany({
+    where: { clave: { notIn: preguntas.map((p) => p.clave) }, activa: true },
+    data: { activa: false },
+  });
+
+  const porNivel = new Map<string, number>();
+  for (const p of preguntas) {
+    const clave = p.nivel ?? "sin nivel";
+    porNivel.set(clave, (porNivel.get(clave) ?? 0) + 1);
+  }
+  const reparto = [...porNivel].map(([n, c]) => `${c} ${n.toLowerCase()}`).join(" · ");
+  console.log(`  ✓ Diagnóstico: ${preguntas.length} preguntas activas (${reparto})`);
+  if (retiradas.count > 0) {
+    console.log(`    (${retiradas.count} pregunta(s) anterior(es) desactivada(s), historial intacto)`);
+  }
+}
+
 async function main() {
   console.log("→ Sembrando la base de datos…");
+
+  await sembrarDiagnostico();
+
+  if (process.argv.includes("--despliegue") && (await prisma.usuario.count()) > 0) {
+    console.log("  · Instalación en uso: no se recrea el contenido de demostración (temas, reglas,");
+    console.log("    banco maestro, colegio y cuentas). Lo gestiona el administrador desde la plataforma.");
+    console.log("\n  Semilla completada.");
+    return;
+  }
 
   // 1. Materia
   const matematicas = await prisma.materia.upsert({
@@ -211,62 +291,6 @@ async function main() {
     }
   }
   console.log(`  ✓ Árbol de conocimiento: ${nodos} nodos`);
-
-  // 3. Banco de preguntas del diagnóstico (formato oficial del cliente)
-  const ruta = join(aqui, "seed-data", "preguntas-diagnostico.json");
-  const oficial = JSON.parse(readFileSync(ruta, "utf8")) as PreguntaOficial[];
-
-  // adaptarBanco valida además lo que sólo se ve mirando el conjunto: claves
-  // repetidas y dos preguntas activas para el mismo tema. Si algo no cuadra,
-  // lanza y la semilla se detiene antes de escribir nada.
-  const preguntas = adaptarBanco(oficial);
-
-  for (const p of preguntas) {
-    await prisma.preguntaDiagnostico.upsert({
-      where: { clave: p.clave },
-      update: {
-        orden: p.orden,
-        tema: p.tema,
-        nivel: p.nivel,
-        etapa: p.etapa,
-        cursoMin: p.cursoMin,
-        enunciado: p.enunciado,
-        opciones: p.opciones,
-        respuestaCorrecta: p.respuestaCorrecta,
-        activa: true,
-      },
-      create: {
-        clave: p.clave,
-        orden: p.orden,
-        tema: p.tema,
-        nivel: p.nivel,
-        etapa: p.etapa,
-        cursoMin: p.cursoMin,
-        enunciado: p.enunciado,
-        opciones: p.opciones,
-        respuestaCorrecta: p.respuestaCorrecta,
-      },
-    });
-  }
-
-  // Lo que ya no está en el fichero deja de estar vigente. Se DESACTIVA en vez
-  // de borrarse: eliminar una pregunta se llevaría por delante, en cascada, las
-  // respuestas de los alumnos que ya la contestaron.
-  const retiradas = await prisma.preguntaDiagnostico.updateMany({
-    where: { clave: { notIn: preguntas.map((p) => p.clave) }, activa: true },
-    data: { activa: false },
-  });
-
-  const porNivel = new Map<string, number>();
-  for (const p of preguntas) {
-    const clave = p.nivel ?? "sin nivel";
-    porNivel.set(clave, (porNivel.get(clave) ?? 0) + 1);
-  }
-  const reparto = [...porNivel].map(([n, c]) => `${c} ${n.toLowerCase()}`).join(" · ");
-  console.log(`  ✓ Diagnóstico: ${preguntas.length} preguntas activas (${reparto})`);
-  if (retiradas.count > 0) {
-    console.log(`    (${retiradas.count} pregunta(s) anterior(es) desactivada(s), historial intacto)`);
-  }
 
   // 3.5. Catálogo formal de reglas y propiedades
   const rutaReglas = join(aqui, "seed-data", "reglas-matematicas.json");

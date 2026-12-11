@@ -253,7 +253,7 @@ check("el login enseña el aviso de registro cerrado", htmlAviso.includes('data-
 const htmlLogin = await (await fetch(`${BASE}/login`)).text();
 const htmlPortada = await (await fetch(`${BASE}/`)).text();
 check("el login sin aviso no lo enseña", !htmlLogin.includes('data-aviso="registro-cerrado"'));
-check("el login indica a quién pedir acceso", htmlLogin.includes('data-aviso="sin-cuenta"') && /docente o coordinador/.test(htmlLogin));
+check("el login sin aviso no ofrece «¿No tienes cuenta?» ni tutoriales (ronda 7)", !htmlLogin.includes("¿No tienes cuenta?") && !/href="\/ayuda"/.test(htmlLogin));
 for (const [nombre, html] of [["login", htmlLogin], ["portada", htmlPortada]]) {
   check(`${nombre}: ningún enlace a /registro`, !/href="\/registro/.test(html));
   check(`${nombre}: sin «Regístrate» ni «Crear cuenta»`, !/Reg[ií]strate|Crear cuenta/i.test(html));
@@ -356,8 +356,10 @@ console.log("\n · La base de datos se actualiza en cada despliegue");
     /reglas_en_base:/.test(salud) && /reglas_esperadas:/.test(salud),
   );
   check(
-    "un catálogo desfasado se declara sin sembrar, no ok",
-    /reglasEnBase < reglasEsperadas/.test(salud) && /estado = "sin_sembrar"/.test(salud),
+    // Desde el 10/12/2026 se informa en `detalle` sin dar 503: el administrador
+    // puede borrar temas del temario base (y con ellos sus reglas).
+    "un catálogo de reglas incompleto se informa en el detalle, sin tumbar la salud",
+    /if \(reglasEnBase < reglasEsperadas\) \{\s*detalle = /.test(salud) && !/reglasEnBase < reglasEsperadas\) \{\s*\/\/[^\n]*\n\s*estado = "sin_sembrar"/.test(salud),
   );
 }
 

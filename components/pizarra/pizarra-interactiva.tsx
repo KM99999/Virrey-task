@@ -66,6 +66,13 @@ interface Props {
 /** Hueco, en px, entre el borde inferior de lo señalado y la punta del puntero. */
 const SEPARACION_LASER = 3;
 
+/**
+ * Qué versión del código pinta esta pizarra (como en la lección): con una sola
+ * captura se sabe si lo que se prueba es la corrección recién subida o una
+ * pestaña o un despliegue anterior.
+ */
+const VERSION = (process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA ?? "local").slice(0, 7);
+
 interface Laser {
   left: number;
   /** Donde está la PUNTA del puntero: justo debajo de lo señalado. */
@@ -465,6 +472,9 @@ export function PizarraInteractiva({ procedimiento, modo, onResponder, onPista }
           <Button variant="ghost" size="sm" onClick={cambiarModoProfesor} data-testid="modo-profesor" aria-pressed={modoProfesor === "2d"}>
             {modoProfesor === "2d" ? "Ver profesor en 3D" : "Ver profesor en 2D"}
           </Button>
+          <p className="text-center text-[10px] leading-tight text-muted-foreground/60" data-testid="build">
+            build {VERSION}
+          </p>
           {/* PMV 3 · H3B: el RAYO va de la mano del profesor al término activo. */}
           <svg className="pointer-events-none fixed inset-0 z-40 h-full w-full" aria-hidden>
             <line ref={rayo} data-testid="rayo" data-rayo="off" x1="0" y1="0" x2="0" y2="0" stroke="rgb(239 68 68)" strokeWidth="2.5" strokeLinecap="round" opacity="0" />

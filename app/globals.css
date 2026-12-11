@@ -1511,6 +1511,11 @@
   border-left: 8px solid transparent;
   border-right: 8px solid transparent;
   border-bottom: 12px solid #ff2a2a;
+  /* Nada del punto redondo de antes (por si una pestaña vieja carga también
+     la hoja de estilos anterior): sin fondo, sin esquinas redondas, sin halo. */
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
   /* `left`/`top` marcan la PUNTA: centrada en horizontal, y hacia abajo desde ahí.
      Con transform (no con márgenes): ningún estilo heredado puede desplazarla. */
   transform: translate(-50%, 0);

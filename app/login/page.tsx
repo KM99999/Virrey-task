@@ -1,5 +1,4 @@
 import { Suspense } from "react";
-import Link from "next/link";
 import type { Metadata } from "next";
 
 import { Info } from "lucide-react";
@@ -10,7 +9,6 @@ import {
   Card,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -51,18 +49,9 @@ export default async function PaginaLogin({
             <FormularioLogin />
           </Suspense>
         </CardContent>
-        <CardFooter className="flex-col items-start gap-1">
-          <p className="text-sm text-muted-foreground" data-aviso="sin-cuenta">
-            ¿No tienes cuenta? Pide acceso a tu docente o coordinador: las
-            cuentas las crea tu colegio.
-          </p>
-          <p className="text-sm text-muted-foreground">
-            ¿Primera vez?{" "}
-            <Link href="/ayuda" className="font-medium text-primary hover:underline">
-              Mira los tutoriales
-            </Link>
-          </p>
-        </CardFooter>
+        {/* Sin «¿No tienes cuenta?» ni «Mira los tutoriales» (ronda 7,
+            10/12/2026): el registro está cerrado (T10) y /ayuda se abre desde
+            la cabecera, ya con sesión. */}
       </Card>
     </main>
   );
