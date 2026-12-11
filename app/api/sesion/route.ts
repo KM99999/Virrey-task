@@ -61,7 +61,7 @@ export async function POST(req: Request) {
     where: { id: perfilId },
     select: { etapa: true, curso: true, ciclo: true, grado: true },
   });
-  if (!(await puedeAbrirTema(cursoDelPerfil(perfil ?? {}), temaEnum))) {
+  if (!(await puedeAbrirTema(cursoDelPerfil(perfil ?? {}), temaEnum, sesion.user.id))) {
     return NextResponse.json(
       {
         error:

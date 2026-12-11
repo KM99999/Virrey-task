@@ -300,7 +300,9 @@ await pag.goto(`${BASE}/estudiante/leccion?tareaId=${tarea.id}`, { waitUntil: "n
 const campo = pag.locator('input[aria-label="Tu respuesta"]').first();
 const enviar = async (valor) => {
   await campo.fill(valor);
-  await pag.getByRole("button", { name: "Responder", exact: true }).click();
+  // El del formulario del ejercicio: con el repaso abierto, su pizarra puede
+  // traer su propio «Responder» (desactivado), según qué clase se abra.
+  await pag.locator("form").getByRole("button", { name: "Responder", exact: true }).first().click();
 };
 check("la tarea abre con el ejercicio principal", (await pag.locator("text=Ejercicio 1 de 1").count()) > 0, `URL: ${pag.url()} · texto: ${(await pag.locator("body").innerText()).replace(/s+/g, " ").slice(0, 200)}`);
 

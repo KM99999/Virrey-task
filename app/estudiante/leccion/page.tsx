@@ -10,7 +10,8 @@ import { ResultadoTarea } from "@/components/estudiante/resultado-tarea";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cursoDelPerfil, describirCurso } from "@/lib/curriculo/etapas";
-import { temasDisponiblesPara } from "@/lib/leccion/disponibles";
+import { idsDelSubarbol, temasDisponiblesPara } from "@/lib/leccion/disponibles";
+import { dondeProcedimientosDelAlumno } from "@/lib/docente/procedimientos-servidor";
 import { puedeEntregar, type DetalleEjercicio } from "@/lib/docente/aulas";
 import { temaPorMotor } from "@/lib/leccion/temas";
 
@@ -196,7 +197,21 @@ export default async function PaginaLeccion({
     redirect("/estudiante/nivel-educativo");
   }
 
-  const { temas, consultado } = await temasDisponiblesPara(alumno);
+  // Al alumno, sólo el temario base y el de su colegio; quien abre la lección
+  // para verla (docente, administrador) ve todo lo publicado.
+  const esAlumno = sesion.user.rol === "ESTUDIANTE";
+  const { temas, sinMotor, consultado } = await temasDisponiblesPara(alumno, esAlumno ? sesion.user.id : undefined);
+
+  // Temas SIN MOTOR: cuántas explicaciones publicadas (pizarra) tiene cada uno,
+  // contando las de sus subtemas, entre las que este alumno puede abrir.
+  const temasSinMotor = await Promise.all(
+    sinMotor.map(async (t) => ({
+      ...t,
+      explicaciones: await prisma.procedimiento
+        .count({ where: { AND: [{ nodoId: { in: await idsDelSubarbol(t.id) } }, esAlumno ? dondeProcedimientosDelAlumno(sesion.user.id) : { estado: "PUBLICADO" }] } })
+        .catch(() => 0),
+    })),
+  );
   const motoresPermitidos = temas.map((t) => t.tema);
 
   // El catálogo de reglas se carga entero (son unas pocas decenas) y la
@@ -282,7 +297,7 @@ export default async function PaginaLeccion({
 
   // Sólo se ofrecen los temas activos (publicados) en la base: si no hay
   // ninguno para su curso, o no se pudo consultar, se dice tal cual.
-  if (temas.length === 0) {
+  if (temas.length === 0 && temasSinMotor.length === 0) {
     return (
       <div className="space-y-3" data-testid="leccion-sin-temas">
         <h1 className="text-2xl font-bold">
@@ -300,6 +315,7 @@ export default async function PaginaLeccion({
   return (
     <Aula
       temas={temas}
+      temasSinMotor={temasSinMotor}
       reglas={reglas}
       progreso={progreso}
       curso={describirCurso(alumno.etapa, alumno.curso)}
