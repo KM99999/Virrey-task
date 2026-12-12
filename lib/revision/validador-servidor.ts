@@ -10,6 +10,10 @@ import type { ResultadoValidacion, SolicitudValidacion } from "@/lib/ingesta/tip
  * intérprete ni archivo. El resto de la configuración (intérprete, límites)
  * es la del servidor. Sin Python disponible, el puente devuelve
  * `fallo_ejecucion` y la pantalla lo muestra como «no disponible».
+ *
+ * Siempre LOCAL: el servicio remoto (T14, `INGESTA_VALIDADOR_URL`) valida con
+ * el catálogo real del cliente, no con el sintético, así que la demostración
+ * no lo usa.
  */
 export const CATALOGO_DEMOSTRACION = "ingesta/demo-catalogo-sintetico.json";
 
@@ -17,7 +21,10 @@ let instancia: ValidadorCurricular | null = null;
 
 export function validarDemostracion(s: SolicitudValidacion): Promise<ResultadoValidacion> {
   instancia ??= crearValidadorCurricular(
-    leerConfiguracion({ ...process.env, INGESTA_CATALOGO_CNEB: CATALOGO_DEMOSTRACION }, process.cwd()),
+    leerConfiguracion(
+      { ...process.env, INGESTA_CATALOGO_CNEB: CATALOGO_DEMOSTRACION, INGESTA_VALIDADOR_URL: undefined, INGESTA_VALIDADOR_TOKEN: undefined },
+      process.cwd(),
+    ),
   );
   return instancia(s);
 }

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process"
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { leerConfiguracion, type ConfiguracionPuente, type LecturaConfiguracion } from "./configuracion.ts";
+import { leerConfiguracion, type ConfiguracionPuente, type LecturaConfiguracion, type ValidadorRemoto } from "./configuracion.ts";
 import type {
   AdvertenciaValidacion,
   AjustesValidacion,
@@ -37,6 +37,12 @@ import type {
  *    (los hijos de multiprocessing incluidos).
  *  - Al consumidor sólo le llegan mensajes genéricos; los diagnósticos van al
  *    registro del servidor, sin rutas absolutas.
+ *
+ * MODO REMOTO (T14): con `INGESTA_VALIDADOR_URL` el paquete se envía por
+ * HTTPS al servicio `ingesta/servicio.py`, que ejecuta la MISMA CLI. Se
+ * aplican los mismos límites (entrada, tamaño del informe, tiempo,
+ * concurrencia) y la misma lectura estricta del informe; sin redirecciones;
+ * la clave viaja sólo en la cabecera `Authorization`.
  */
 
 const VERSION_INFORME = 1;
@@ -89,6 +95,8 @@ export interface DependenciasPuente {
   ahora: () => number;
   plataforma: NodeJS.Platform;
   entorno: Record<string, string | undefined>;
+  /** Cliente HTTP del modo remoto (por defecto `fetch`). */
+  pedir: (url: string, opciones: RequestInit) => Promise<Response>;
 }
 
 function terminarArbol(hijo: ChildProcess): void {
@@ -120,6 +128,7 @@ const DEPENDENCIAS: DependenciasPuente = {
   ahora: () => Date.now(),
   plataforma: process.platform,
   entorno: process.env,
+  pedir: (url, opciones) => fetch(url, opciones),
 };
 
 // ── Utilidades ──────────────────────────────────────────────────────────────
@@ -425,6 +434,89 @@ function ejecutar(config: ConfiguracionPuente, argumentos: string[], entrada: Bu
   });
 }
 
+// ── Ejecución remota (T14) ──────────────────────────────────────────────────
+
+type EjecucionRemota =
+  | Ejecucion
+  | { tipo: "http"; estado: number; error: string | null }
+  | { tipo: "red"; detalle: string };
+
+/** Lee el cuerpo sin pasar de `maximo` bytes; `null` si lo supera. */
+async function leerAcotado(respuesta: Response, maximo: number): Promise<Buffer | null> {
+  if (!respuesta.body) return Buffer.alloc(0);
+  const lector = respuesta.body.getReader();
+  const trozos: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await lector.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maximo) {
+      await lector.cancel().catch(() => {});
+      return null;
+    }
+    trozos.push(Buffer.from(value));
+  }
+  return Buffer.concat(trozos);
+}
+
+async function ejecutarRemoto(
+  config: ConfiguracionPuente,
+  remoto: ValidadorRemoto,
+  banderas: string[],
+  entrada: Buffer,
+  deps: DependenciasPuente,
+): Promise<EjecucionRemota> {
+  const consulta = new URLSearchParams(banderas.map((b) => ["b", b])).toString();
+  const control = new AbortController();
+  let agotado = false;
+  const reloj = setTimeout(() => {
+    agotado = true;
+    control.abort();
+  }, config.tiempoMaximoMs);
+  try {
+    const respuesta = await deps.pedir(`${remoto.url}?${consulta}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${remoto.token}`, "Content-Type": "application/json" },
+      body: new Uint8Array(entrada),
+      redirect: "error",
+      cache: "no-store",
+      signal: control.signal,
+    });
+    const cuerpo = await leerAcotado(respuesta, config.maxSalidaBytes);
+    if (cuerpo === null) return { tipo: "salida_excesiva" };
+    if (respuesta.status !== 200) {
+      let error: string | null = null;
+      try {
+        const datos = JSON.parse(cuerpo.toString("utf8")) as { error?: unknown };
+        if (typeof datos.error === "string" && /^[a-z_]{1,40}$/.test(datos.error)) error = datos.error;
+      } catch {
+        // cuerpo no JSON (proxy, página de error): sólo cuenta el estado
+      }
+      return { tipo: "http", estado: respuesta.status, error };
+    }
+    const crudo = respuesta.headers.get("x-ingesta-codigo") ?? "";
+    if (!/^\d{1,3}$/.test(crudo)) return { tipo: "http", estado: 200, error: "sin_codigo" };
+    return { tipo: "terminado", codigo: Number(crudo), senal: null, stdout: cuerpo, stderr: "" };
+  } catch (error) {
+    if (agotado) return { tipo: "tiempo" };
+    const causa = (error as { cause?: { code?: unknown } })?.cause?.code;
+    return { tipo: "red", detalle: typeof causa === "string" ? causa : (error as Error)?.name ?? "desconocido" };
+  } finally {
+    clearTimeout(reloj);
+  }
+}
+
+/** Estado HTTP del servicio → tipo de fallo (sin exponer detalles). */
+function falloHttp(estado: number, error: string | null): TipoFalloEjecucion {
+  if (error === "catalogo_no_configurado") return "catalogo_no_configurado";
+  if (estado === 401 || error === "sin_token" || estado === 400) return "configuracion_invalida";
+  if (estado === 413) return "entrada_demasiado_grande";
+  if (estado === 429) return "ocupado";
+  if (estado === 200) return "salida_invalida";
+  return "arranque_fallido";
+}
+
 // ── API ─────────────────────────────────────────────────────────────────────
 
 export type ValidadorCurricular = (solicitud: SolicitudValidacion) => Promise<ResultadoValidacion>;
@@ -474,7 +566,8 @@ export function crearValidadorCurricular(
     if (typeof window !== "undefined") return fallo("entorno_no_servidor");
     if (!configuracion.ok) return fallo("configuracion_invalida", { detalle: configuracion.motivo });
     const config = configuracion.configuracion;
-    if (!config.catalogo) return fallo("catalogo_no_configurado", { detalle: "INGESTA_CATALOGO_CNEB vacía" });
+    const remoto = config.remoto;
+    if (!remoto && !config.catalogo) return fallo("catalogo_no_configurado", { detalle: "INGESTA_CATALOGO_CNEB vacía" });
 
     if (!solicitud || typeof solicitud !== "object") return fallo("solicitud_invalida");
     const banderas = banderasDePolitica(solicitud.modo, solicitud.ajustes);
@@ -499,21 +592,32 @@ export function crearValidadorCurricular(
     }
     bytesEntrada = entrada.length;
     if (entrada.length > config.maxEntradaBytes) return fallo("entrada_demasiado_grande");
-    if (!deps.existe(config.python)) return fallo("interprete_no_encontrado", { detalle: "intérprete inexistente" });
-    if (!deps.existe(config.lanzador)) return fallo("arranque_fallido", { detalle: "lanzador inexistente" });
+    if (!remoto) {
+      if (!deps.existe(config.python)) return fallo("interprete_no_encontrado", { detalle: "intérprete inexistente" });
+      if (!deps.existe(config.lanzador)) return fallo("arranque_fallido", { detalle: "lanzador inexistente" });
+    }
 
     if (!(await semaforo.adquirir())) return fallo("ocupado");
     try {
-      const argumentos = [
-        "-I", // aislado: sin PYTHON*, sin site de usuario, sin directorio actual
-        "-X",
-        "utf8",
-        config.lanzador,
-        "--formato-puente",
-        `--catalogo=${config.catalogo}`,
-        ...banderas,
-      ];
-      const r = await ejecutar(config, argumentos, entrada, deps);
+      let r: EjecucionRemota;
+      if (remoto) {
+        r = await ejecutarRemoto(config, remoto, banderas, entrada, deps);
+      } else {
+        const argumentos = [
+          "-I", // aislado: sin PYTHON*, sin site de usuario, sin directorio actual
+          "-X",
+          "utf8",
+          config.lanzador,
+          "--formato-puente",
+          `--catalogo=${config.catalogo}`,
+          ...banderas,
+        ];
+        r = await ejecutar(config, argumentos, entrada, deps);
+      }
+      if (r.tipo === "http") {
+        return fallo(falloHttp(r.estado, r.error), { codigoSalida: r.estado, detalle: r.error ?? "sin detalle" });
+      }
+      if (r.tipo === "red") return fallo("arranque_fallido", { detalle: `servicio remoto: ${sanearDiagnostico(r.detalle, 80)}` });
       if (r.tipo === "error_arranque") {
         return fallo(r.codigo === "ENOENT" ? "interprete_no_encontrado" : "arranque_fallido", { detalle: r.codigo ?? "desconocido" });
       }

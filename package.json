@@ -66,6 +66,7 @@
     "qa:ingesta-tipos-prisma": "node --experimental-strip-types --no-warnings qa/ingesta-tipos-prisma.mjs",
     "qa:ingesta-bd-pglite": "node --experimental-strip-types --no-warnings qa/ingesta-bd-pglite.mjs",
     "qa:ingesta-admin": "node --experimental-strip-types --no-warnings qa/ingesta-admin.mjs",
+    "qa:ingesta-remoto": "node --experimental-strip-types --no-warnings qa/ingesta-remoto.mjs",
     "qa:s1-autorizacion": "node --experimental-transform-types --no-warnings qa/s1-autorizacion.mjs",
     "qa:revision-curricular": "node --experimental-transform-types --no-warnings qa/revision-curricular.mjs",
     "qa:revision-curricular-http": "node --experimental-strip-types --no-warnings qa/revision-curricular-http.mjs"
