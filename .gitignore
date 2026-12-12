@@ -1,10 +1,49 @@
 node_modules/
-.env
 *.log
 npm-debug.log*
 .DS_Store
 dist/
 
+# Variables de entorno — NINGUNA se sube al repositorio.
+# Se usa `.env` como fichero único de desarrollo local: lo leen a la vez Next.js,
+# la CLI de Prisma (migraciones y semilla) y los scripts de qa/. `.env.local`
+# queda igualmente ignorado por si se prefiere separar secretos.
+.env
+.env.local
+.env.*.local
+# Cualquier otra variante (.env.dev, .env.production…); sólo la plantilla se sube.
+.env*
+!.env.example
+
+# Material de referencia del cliente (credenciales, conversaciones, PDF de
+# libros con copyright): nunca entra al repositorio.
+docs/
+*.pdf
+!public/**/*.pdf
+
+# Pipeline de ingesta (Python): entorno virtual, cachés y salidas locales.
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Next.js
+/.next/
+/out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Prisma
+/prisma/*.db
+/prisma/*.db-journal
+
 # Artefactos de entrega (build)
 math-ia-codigo-fuente.zip
 *.zip
+
+# Artefactos de las baterias de QA (capturas, volcados)
+qa/.tmp/
+
+# Capturas de vídeo de las baterías (decenas de MB): quedan en local.
+/cliente-*/
+/qa/.tmp/

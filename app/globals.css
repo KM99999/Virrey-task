@@ -1,0 +1,1532 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── LOS TRES ROLES TIPOGRÁFICOS (SUB-TIP-01 del informe del cliente) ─────────
+   El informe técnico del cliente fija, como regla de toda la plataforma, UNA
+   fuente por ROL de contenido, y prohíbe poner la fuente a mano en cada
+   componente. Los componentes sólo declaran el rol (`data-rol`, ver
+   `lib/leccion/roles.ts`); la familia se decide aquí y en ningún otro sitio:
+
+     · TUTOR_DIALOG    — lo que DICE el tutor: subtítulos, la frase bajo cada
+                         paso, la retroalimentación, el estado del avatar.
+                         "IA explicando → Segoe Print".
+     · BOARD_LABEL     — lo que se ESCRIBE en la pizarra: notas, "Ejercicio:",
+                         "MCM(2, 3):", "numeradores", "llevo 1", los rótulos del
+                         dibujo. "Escritura de pizarra → Chalkboard SE".
+     · MATH_EXPRESSION — números, operadores, fracciones, ecuaciones. KaTeX, con
+                         su fuente matemática formal ("Cambria Math / KaTeX").
+
+   El informe sustituye a lo acordado en rondas anteriores (entonces el habla
+   iba en la letra de la interfaz): ahora cada rol tiene la suya.
+
+   LA LETRA DEL TUTOR SE CAMBIÓ A UNA SANS LIMPIA (petición del cliente, ronda
+   de septiembre): "el bloque inferior donde habla el Avatar está en cursiva
+   manuscrita (Segoe Print), lo que genera fatiga visual en párrafos largos".
+   Y es cierto: una manuscrita se lee bien en un rótulo de tres palabras y mal
+   en un párrafo de cuarenta. La manuscrita queda RESERVADA a lo que se escribe
+   dentro del lienzo de la pizarra —notas y rótulos breves, BOARD_LABEL—, que
+   es donde imita la tiza. Los tres roles siguen viéndose distintos: sans para
+   la voz, manuscrita para la pizarra, KaTeX para las fórmulas.
+
+   SON FUENTES DEL SISTEMA, A PROPÓSITO: son tipos con derechos de Microsoft y
+   de Apple, sin versión abierta que pueda auto-alojarse. "Chalkboard SE" es de
+   macOS/iPadOS; en Windows no existe, y su equivalente es "Comic Sans MS" (el
+   estilo del que Chalkboard es la versión de Apple), que además la distingue
+   de Segoe Print: los tres roles se ven distintos también en Windows.
+   "Segoe Print" es de Windows; en un Mac cae en "Bradley Hand". */
+:root {
+  --fuente-tutor: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --fuente-pizarra: "Chalkboard SE", "Chalkboard", "Comic Sans MS", "Comic Neue", cursive;
+  --fuente-formula: KaTeX_Main, "Cambria Math", "Times New Roman", serif;
+  /* El color con el que se destaca lo que se está operando (el factor y el
+     término que une el conector de la distributiva). Era ámbar, y sobre la
+     ecuación dejaba el 2 en amarillo y la x en azul a la vez: «azul claro
+     ÚNICAMENTE para términos en foco activo». Es el mismo azul del foco; lo que
+     distingue al término que el tutor está nombrando AHORA es el halo del
+     puntero guía, que para eso se puso. */
+  --pz-color-enfasis: var(--pz-foco);
+  /* ── LA PALETA DE LA PIZARRA, REDUCIDA (petición del cliente) ─────────
+     «Se están mezclando amarillo, azul, blanco, verde, rojo y recuadros de
+     fondo simultáneamente. Conviene unificar: amarillo para el título /
+     enunciado principal; blanco para las ecuaciones formales en KaTeX; azul
+     claro ÚNICAMENTE para términos en foco activo; gris claro (slate-300)
+     para explicaciones textuales.»
+
+     Un solo azul, entonces, para TODO lo que está en foco —el factor que
+     reparte, el término que se agrupa, el coeficiente que se despeja, la
+     ecuación que queda—, y no cinco tonos por familia. Quedan fuera de la
+     lista dos marcas que el propio cliente pidió antes y que no son color
+     de texto sino GESTO, y cada una aparece una vez: el tachado rojo —«la
+     única marca que dice esto se va»— y la cápsula esmeralda de la
+     respuesta final (SUB-NOT-04, con sus valores escritos por él). */
+  --pz-foco: hsl(199 89% 48%);
+  /* El halo del puntero guía, con el rgba exacto de su nota. */
+  --pz-halo: rgb(56 189 248 / 0.6);
+  /* El pulso, en un token: así se apaga de una vez —aquí y en la regla que
+     `PizarraAnimada` inyecta sobre el término— cuando el sistema pide movimiento
+     reducido, sin que el halo deje de señalar. */
+  --pz-pulso: pz-pulso-foco 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --pz-pulso: none;
+  }
+}
+
+[data-rol="TUTOR_DIALOG"] {
+  @apply font-tutor;
+  font-style: normal;
+  /* Párrafos largos: cuerpo de lectura y renglones aireados. Las utilidades de
+     tamaño que traiga el componente mandan sobre esto (van con más
+     especificidad), y el pie de cada paso sigue siendo pequeño a propósito. */
+  letter-spacing: 0;
+}
+
+/* El bloque donde habla el avatar es un párrafo, y se lee como un párrafo. */
+.pz-subtitulo {
+  font-size: 1rem;
+  line-height: 1.65;
+  color: hsl(215 25% 27%);
+}
+
+.dark .pz-subtitulo {
+  color: hsl(214 32% 91%);
+}
+
+[data-rol="BOARD_LABEL"] {
+  @apply font-pizarra;
+}
+
+/* Las fórmulas conservan la fuente de KaTeX aunque vayan dentro de una frase
+   del tutor o de una nota: la regla de KaTeX va en `.katex`, y aquí sólo se
+   declara el rol para quien lo lea. */
+[data-rol="MATH_EXPRESSION"] {
+  font-style: normal;
+}
+
+/* Las palabras que van DENTRO de una fórmula compuesta por KaTeX —los nombres
+   de la suma en columna: "(sumando)", "(suma o total)"— son escritura de
+   pizarra: KaTeX les pone su tipografía, y aquí se les devuelve la del rol. */
+.pz-palabra,
+.pz-palabra * {
+  font-family: var(--fuente-pizarra) !important;
+  font-style: normal !important;
+}
+
+/* Y a tamaño de rótulo, no de fórmula: al proyectar, "(suma o total)" a 48 px
+   no cabía en su mitad de la pizarra. */
+.pz-palabra {
+  font-size: 0.72em;
+}
+
+/* Y CON SU SUELO EN PÍXELES, NO SÓLO EN `em`.
+   Las palabras dentro de una fórmula —"llevamos 1", "Resultado:"— se miden
+   contra ella, así que al bajar la escala base de las fórmulas bajaron con
+   ella: 0,52 × 37 px son 19 px, por debajo de los 24 px que el informe fija
+   para leer desde el fondo del aula. El factor sigue mandando cuando la fórmula
+   es grande; el suelo, cuando no. */
+.modo-proyeccion .pz-palabra {
+  font-size: max(1.5rem, 0.52em);
+}
+
+/* El rótulo del cierre ("Resultado:"), como el de cualquier nota: a su tamaño
+   y en el ámbar de los rótulos de la pizarra. */
+.pz-palabra.pz-rotulo {
+  font-size: 0.95em;
+  font-weight: 700;
+  color: hsl(25 95% 38%);
+}
+
+.modo-proyeccion .pz-palabra.pz-rotulo {
+  font-size: max(1.5rem, 0.62em);
+  color: hsl(45 96% 62%);
+}
+
+/* ── NOTAS DE PIZARRA ──────────────────────────────────────────────────────────
+   Una línea escrita, con su jerarquía: el rótulo, lo que dice con sus fórmulas
+   compuestas por KaTeX, y cada idea en su renglón (ver `NotaDePizarra`).
+   ALINEADAS A LA IZQUIERDA y con aire entre una y otra: el cliente las vio
+   "amontonadas al centro" y pidió alinearlas a la izquierda con espaciado
+   amplio. Los tamaños de aula están más abajo, en el tema de proyección. */
+.pz-nota {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45em;
+  text-align: left;
+  font-size: 1.125rem;
+  line-height: 1.45;
+  /* Sin palabras huérfanas: "llevo" y su "1" no se separan de renglón. */
+  text-wrap: pretty;
+}
+
+.pz-nota-rotulo {
+  font-weight: 700;
+  color: hsl(25 95% 38%);
+}
+
+/* Una fracción escrita con palabras —Numerador sobre Denominador—, con su raya
+   horizontal, en la letra y el tamaño de la nota. */
+.pz-fraccion-palabras {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  line-height: 1.15;
+  margin: 0 0.15em;
+}
+
+.pz-fraccion-palabras-arriba {
+  padding: 0 0.25em 0.1em;
+  border-bottom: 2px solid currentColor;
+}
+
+.pz-fraccion-palabras-abajo {
+  padding: 0.1em 0.25em 0;
+}
+
+/* ── LA PIZARRA EN DOS AMBIENTES (SUB-PIZ-02) ─────────────────────────────────
+   El ejercicio fijo arriba ("Ejercicio:"), y debajo dos paneles continuos: el
+   Ambiente 1 (planteamiento y primera transformación) y el Ambiente 2
+   (cálculos auxiliares, continuación y respuesta final). Lo de cada ambiente,
+   alineado a la izquierda y con aire uniforme entre paso y paso. */
+/* El encabezado no se va de la pantalla: se queda pegado arriba mientras el
+   desarrollo pasa por debajo (`sticky`), y ocupa lo justo. */
+.pz-encabezado-ejercicio {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline; /* misma línea de base: «Ejercicio:» y la fórmula */
+  gap: 0.25rem 0.5rem;
+  margin-bottom: 0.5rem;
+  padding: 0.15rem 0 0.35rem;
+  border-bottom: 2px solid hsl(var(--border));
+  background: hsl(var(--card));
+}
+
+.pz-encabezado-rotulo {
+  /* Mismo tamaño que la fórmula del encabezado (cliente: «la letra deben
+     tener el mismo tamaño»), y el del resto del tablero (text-xl). */
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: hsl(38 92% 50%);
+}
+
+.pz-encabezado-formula .katex {
+  font-size: 1.25rem;
+  line-height: 1.25;
+}
+
+/* EL ANCHO ÚTIL, REPARTIDO SEGÚN LO QUE LLEVA CADA COLUMNA.
+ *
+ * Estaban al 50/50, y el cliente midió lo que eso deja en pantalla: «la columna
+ * izquierda sólo muestra el planteamiento inicial y queda vacía en la parte
+ * inferior, mientras que la columna derecha concentra todo el desarrollo y se
+ * satura hacia abajo. Conviene balancear mejor el ancho útil entre ambas
+ * columnas».
+ *
+ * 42/58. La proporción es la del contenido. Con el esquema de pasos
+ * sincronizados (Alex.pdf), cada fila aporta un hijo a cada columna vía
+ * `display: contents`, así que comentario+ecuación y su auxiliar comparten
+ * altura de fila —«cotejar en paralelo sin que el contenido se amontone». */
+.pz-ambientes {
+  display: grid;
+  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+  column-gap: 1.5rem; /* gap-6 del esquema JSX del cliente */
+  row-gap: 0.5rem; /* gap-2: Alex.pdf — reducir espaciado vertical */
+  align-items: start;
+  /* Persistencia (Alex.pdf §4): nada se recorta ni desaparece; si no cabe,
+     se desplaza dentro del tablero sin empujar el encabezado sticky. */
+  max-height: none;
+  overflow: visible;
+}
+
+/* Cada paso aporta sus dos celdas al grid padre (sincronía de altura). */
+.pz-paso-fila {
+  display: contents;
+}
+
+/* EL AIRE ENTRE PASOS, AL MÍNIMO QUE SIGUE SIENDO LEGIBLE.
+   Alex.pdf: «reducir padding/márgenes (gap-2 / my-1) y KaTeX a text-xl
+   (1.25rem) para que el ejercicio entero, hasta x = 5, entre sin scroll». */
+.pz-ambiente {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem; /* gap-2 */
+  min-width: 0;
+}
+
+/* Proyectada, la letra es más alta y el aire acompaña —pero sin saturar:
+   el vídeo del cliente (modo proyección) empujaba el encabezado fuera. */
+.modo-proyeccion .pz-ambiente {
+  gap: 0.5rem;
+}
+
+/* ── EL BLOQUE DE UN PASO: COMENTARIO ARRIBA, DESARROLLO DEBAJO ─────────────
+   «La regla pedagógica debe ser estricta e invariable para todos los temas: 1º
+   primero va el comentario, 2º luego va el desarrollo.» El orden ya era ése; lo
+   que faltaba era la caja que los une, porque sin ella un comentario se lee
+   como si fuera del renglón de arriba. */
+.pz-bloque-paso {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem; /* space-y-1 del esquema */
+  min-width: 0;
+}
+
+/* ── LA TIPOGRAFÍA DE LOS COMENTARIOS, UNA SOLA ─────────────────────────────
+   «Misma familia sans-serif (la base de la interfaz), mismo tamaño legible y un
+   color consistente.» Nada de la letra de tiza ni del ámbar de los rótulos: eso
+   es para las notas rotuladas de la pizarra, y un comentario no lo es.
+   Las ECUACIONES no se tocan: «debe ser exclusivamente la generada por KaTeX,
+   sin forzar fuentes arbitrarias externas», y por eso aquí no hay una sola regla
+   que apunte a `.katex`. */
+/* «Regla estricta: todos los comentarios explicativos de la columna izquierda
+   deben compartir la misma clase tipográfica base (font-sans text-sm o
+   text-base con leading-relaxed text-slate-300).»
+
+   Es literalmente eso: la sans de la interfaz, `text-base` (1rem) —el mayor de
+   los dos que admite, porque el cuerpo anterior era el que él leyó como «letra
+   minúscula» al pie de la columna—, `leading-relaxed` (1.625) y slate-300. La
+   misma clase la llevan las explicaciones del Ambiente 2: la queja era de
+   «hasta cuatro tamaños distintos de texto … en la misma columna», y con dos
+   columnas son las dos. */
+.pz-comentario {
+  /* Un escalón por debajo de la ecuación que encabeza, no dos.
+     Estaba en text-sm de cuando la ecuación era text-base y el comentario tenía
+     que distinguirse de ella sin gritar. Ahora la ecuación es text-xl y el
+     comentario se quedaba a casi la mitad: es un renglón del hilo —«primero se
+     dice qué se hará textualmente»—, no una nota al pie.
+     Una sola línea; no sube ni baja al aparecer la ecuación. */
+  font-family: var(--font-comentario, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+  font-size: 1rem; /* text-base */
+  font-weight: 400;
+  line-height: 1.375; /* leading-snug */
+  color: hsl(215 16% 47%);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 1.375em; /* hueco estable: no salta al escribir */
+}
+
+.dark .pz-comentario {
+  color: hsl(213 27% 84%); /* slate-300 */
+}
+
+/* Proyectada: text-sm — el cliente puede «reducir aún más» sin perder legibilidad. */
+.modo-proyeccion .pz-comentario {
+  font-size: 1.25rem;
+  line-height: 1.375;
+  color: hsl(213 27% 84%);
+  min-height: 1.375em;
+}
+
+.pz-paso-taller,
+.pz-ambientes > .pz-ambiente + .pz-ambiente {
+  border-left: 1px solid hsl(215 20% 35% / 0.5); /* border-slate-700/50 */
+  padding-left: 1.5rem; /* pl-6 del esquema */
+}
+
+@media (max-width: 640px) {
+  .pz-ambientes {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: none;
+    overflow: visible;
+  }
+  .pz-paso-fila {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .pz-paso-taller,
+  .pz-ambientes > .pz-ambiente + .pz-ambiente {
+    border-left: 0;
+    border-top: 2px dashed hsl(var(--border));
+    padding-left: 0;
+    padding-top: 0.5rem;
+  }
+}
+
+/* Dentro de un ambiente, las fórmulas empiezan a la izquierda, como se escribe
+   en una pizarra: centradas cada una en su renglón, se leían desordenadas. */
+.pz-ambiente .katex-display {
+  /* MÁRGENES MODERADOS (my-2). El cliente lo midió sobre el vídeo: «los
+     elementos matemáticos y fracciones son demasiado grandes, lo que provoca
+     que al llegar a x = 5 la pizarra colapse hacia arriba y tape el
+     planteamiento inicial». */
+  /* py-1: el margen que pidió con el aire entre pasos. */
+  margin: 0.25rem 0;
+  text-align: left;
+}
+
+/* ── LA ESCALA DE LAS FÓRMULAS EN LA PIZARRA DE PANTALLA ────────────────────
+   «Reduzcamos la escala base de KaTeX a un tamaño compacto (text-xl / 1.25rem)
+   con márgenes moderados (my-2) para que todo el ejercicio entre holgado sin
+   salirse de la pantalla.» Es el tamaño del tablero normal; el de PROYECCIÓN
+   —donde el mínimo es de aula— lo fija la regla de más abajo, que gana por ser
+   más específica. */
+.pz-ambiente .katex {
+  /* text-xl: la escala que fijó el cliente cuando pidió compactarla, y a la que
+     vuelve ahora —«incrementar el tamaño de la letra»—. Bajó a 1rem persiguiendo
+     que cupiera el ejercicio entero; lo que no quepa se encoge solo, renglón a
+     renglón (`escala` en pizarra.tsx), que para eso está. */
+  font-size: 1.25rem;
+}
+
+/* Y en proyección, lo mismo que «Ejercicio:» (ver el bloque de proyección). */
+.modo-proyeccion .pz-ambiente .katex {
+  font-size: 1.25rem;
+}
+
+/* KaTeX centra la fórmula DENTRO de su bloque: hay que alinearla también ahí. */
+.pz-ambiente .katex-display > .katex,
+.pz-tarjeta-regla .katex-display > .katex {
+  text-align: left;
+}
+
+.pz-ambiente .pz-animada {
+  text-align: left;
+}
+
+/* Una fórmula dentro de una frase —de una nota o de lo que dice el tutor— no se
+   parte entre dos renglones: "1 +" arriba y "2 = 3" abajo no se lee como una
+   cuenta. Va entera; si no cabe, baja entera al renglón siguiente. */
+.pz-nota-cuerpo [data-rol="MATH_EXPRESSION"],
+[data-rol="TUTOR_DIALOG"] [data-rol="MATH_EXPRESSION"] {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+/* Tokens de shadcn/ui. Se declara la paleta clara completa en :root y sólo se
+   redefinen los tokens en modo oscuro, de modo que ningún color tenga su única
+   definición dentro de un media query. */
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --primary: 221 83% 53%;
+    --primary-foreground: 210 40% 98%;
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 210 40% 96%;
+    --muted-foreground: 215 16% 47%;
+    --accent: 210 40% 96%;
+    --accent-foreground: 222 47% 11%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 214 32% 91%;
+    --input: 214 32% 91%;
+    --ring: 221 83% 53%;
+    --radius: 0.6rem;
+  }
+
+  .dark {
+    --background: 222 47% 11%;
+    --foreground: 210 40% 98%;
+    --card: 222 47% 14%;
+    --card-foreground: 210 40% 98%;
+    --primary: 217 91% 60%;
+    --primary-foreground: 222 47% 11%;
+    --secondary: 217 33% 20%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 217 33% 20%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 217 33% 20%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 0 63% 45%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 217 33% 24%;
+    --input: 217 33% 24%;
+    --ring: 217 91% 60%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+}
+
+/* ── Avatar 2D ───────────────────────────────────────────────────────────────
+   Las animaciones van en CSS y no en la librería de animación de React: sobre
+   SVG, transformar un grupo depende de `transform-box`, y sin él el navegador
+   toma como origen la esquina del lienzo en vez del propio elemento, de modo
+   que el avatar se quedaba quieto. Con `transform-box: fill-box` cada pieza
+   gira y escala sobre sí misma.
+
+   Además, `prefers-reduced-motion` las desactiva: un avatar que no para de
+   moverse es un problema de accesibilidad para algunas personas. */
+
+.avatar-pieza {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Parpadeo: constante y discreto, para que el avatar no parezca congelado
+   aunque esté en silencio. */
+@keyframes avatar-parpadeo {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.08); }
+}
+.avatar-ojos { animation: avatar-parpadeo 4.5s ease-in-out infinite; }
+
+/* Boca al hablar: se abre y cierra mientras suena la voz. */
+@keyframes avatar-habla {
+  0%, 100% { transform: scaleY(1); }
+  30% { transform: scaleY(0.45); }
+  60% { transform: scaleY(1.35); }
+}
+.avatar-boca-hablando { animation: avatar-habla 0.38s ease-in-out infinite; }
+
+/* Pensando: la cabeza se balancea despacio. */
+@keyframes avatar-piensa {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-4deg); }
+  75% { transform: rotate(4deg); }
+}
+.avatar-pensando { animation: avatar-piensa 2.6s ease-in-out infinite; }
+
+/* Celebrando: un latido breve que llama la atención sobre el acierto. */
+@keyframes avatar-corrige {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+.avatar-celebrando { animation: avatar-corrige 1.1s ease-in-out infinite; }
+
+/* Explicando: un asentimiento mínimo, el gesto de quien va desgranando algo. */
+@keyframes avatar-explica {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(1px) rotate(1.5deg); }
+}
+.avatar-explicando { animation: avatar-explica 2s ease-in-out infinite; }
+
+/* Apoyo: la cabeza ladeada y quieta. Ante un fallo, el avatar se calma en vez
+   de agitarse; un tutor que se mueve mucho justo cuando el alumno se equivoca
+   se lee como impaciencia. */
+.avatar-apoyo { transform: rotate(-6deg); }
+
+/* La cara entra con un fundido corto en cada cambio de estado: el atributo `d`
+   de un path no interpola, así que sin esto el gesto cambiaría de golpe. */
+@keyframes avatar-entra {
+  from { opacity: 0.35; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+.avatar-cara {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: avatar-entra 0.26s ease-out;
+}
+
+/* Destellos de la celebración y puntitos de la reflexión. */
+@keyframes avatar-brilla {
+  0%, 100% { opacity: 0.35; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+.avatar-destellos {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: avatar-brilla 0.9s ease-in-out infinite;
+}
+
+@keyframes avatar-piensa-punto {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 1; }
+}
+.avatar-punto { animation: avatar-piensa-punto 1.5s ease-in-out infinite; }
+.avatar-punto-2 { animation-delay: 0.25s; }
+.avatar-punto-3 { animation-delay: 0.5s; }
+
+/* Esperando: respiración muy leve, señal de que el tutor sigue ahí. */
+@keyframes avatar-espera {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+.avatar-esperando { animation: avatar-espera 3.4s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .avatar-ojos,
+  .avatar-boca-hablando,
+  .avatar-pensando,
+  .avatar-celebrando,
+  .avatar-explicando,
+  .avatar-esperando,
+  .avatar-cara,
+  .avatar-destellos,
+  .avatar-punto,
+  .pz-trazo,
+  .pz-fondo,
+  .pz-resaltado {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* La notación matemática se renderiza con KaTeX. Se le da un tamaño algo mayor
+   que el del texto corrido: una fórmula que se lee peor que el párrafo que la
+   explica no cumple su función. */
+.katex {
+  font-size: 1.08em;
+}
+
+/* La regla de la tarjeta y su ejemplo, al tamaño unificado del tablero. */
+.pz-regla-formula .katex {
+  font-size: 1.25rem;
+}
+
+/* Una fórmula larga nunca debe ensanchar la página: se desplaza dentro de su
+   propia caja.
+
+   SIN BARRA VISIBLE. El cliente fotografió las barras grises nativas bajo la
+   suma en columna y bajo la caja de resultado: en una pizarra no hay barras de
+   desplazamiento, y además ya no hacen falta —las fórmulas que no caben se
+   parten en renglones o se encogen (lib/leccion/ajuste.ts)—. El desplazamiento
+   se conserva como red de seguridad para móviles muy estrechos (se arrastra con
+   el dedo), pero la barra no se pinta. */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
+.katex-display,
+.pz-regla-formula,
+.pz-linea-formula,
+.pz-animada-formula,
+.pz-tablero-caja [class*="overflow-x"] {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.katex-display::-webkit-scrollbar,
+.pz-regla-formula::-webkit-scrollbar,
+.pz-linea-formula::-webkit-scrollbar,
+.pz-animada-formula::-webkit-scrollbar,
+.pz-tablero-caja [class*="overflow-x"]::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Y en proyección no hay dedo que arrastre: lo que no quepa se ha partido
+   antes, así que la caja se cierra y no deja ni el hueco de la barra. */
+.modo-proyeccion .katex-display,
+.modo-proyeccion .pz-regla-formula,
+.modo-proyeccion .pz-linea-formula {
+  overflow-x: hidden;
+}
+
+/* Coeficiente y exponente resaltados en el ejemplo paso a paso.
+
+   El tutor los nombra al hablar —"el coeficiente 5, el exponente 2"— y sin
+   marcarlos el alumno no sabe a cuál de las cifras se refiere. El color vive
+   aquí, y no escrito dentro de la fórmula, para que siga al tema: un color fijo
+   elegido para fondo claro se pierde sobre el oscuro.
+
+   Las clases las pone KaTeX con \htmlClass desde lib/leccion/destacar.ts. */
+.pz-coeficiente {
+  color: var(--pz-foco);
+  font-weight: 700;
+}
+
+.pz-exponente {
+  color: hsl(25 95% 40%);
+  font-weight: 700;
+}
+
+.dark .pz-coeficiente {
+  color: hsl(199 89% 66%);
+}
+
+.dark .pz-exponente {
+  color: hsl(38 96% 60%);
+}
+
+/* ── Pizarra animada ────────────────────────────────────────────────────────
+   Los resaltados no se pintan dentro de la fórmula, sino en una capa SVG por
+   encima: encender un foco cambia una opacidad y no recompila KaTeX. El color
+   vive aquí para que siga al tema claro y al oscuro. */
+.pz-trazo {
+  stroke: var(--pz-foco);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.dark .pz-trazo {
+  stroke: hsl(199 89% 66%);
+}
+
+/* EL MARCADO SE DIBUJA, NO APARECE.
+   Lo pidió el cliente: que la caja, el tachado y el subrayado se tracen como los
+   traza un profesor en la pizarra, al compás de la voz. `pathLength: 1`
+   normaliza el contorno —da igual que sea un rectángulo, un visto o una
+   raya— y la animación lo recorre de principio a fin.
+
+   Se hace con CSS y no con una librería de anotación: RoughNotation dibuja sus
+   propias capas en el DOM y competiría con la capa SVG que ya medimos sobre la
+   fórmula. */
+@keyframes pz-dibuja {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+.pz-trazo {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: pz-dibuja 420ms ease-out;
+}
+
+/* El fondo entra después del trazo, para que primero se vea el gesto. */
+@keyframes pz-rellena {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.pz-fondo {
+  animation: pz-rellena 300ms ease-out 160ms both;
+}
+
+/* El recuadro entra con un fundido corto. Sólo hay UNO encendido —el de la
+   columna que se está operando—, así que la entrada tiene que notarse: es la
+   señal de que el foco se ha movido. */
+@keyframes pz-entra-foco {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.pz-resaltado {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pz-entra-foco 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+/* LOS TÉRMINOS MARCADOS SE VEN COMO TALES.
+   El cliente lo pidió con nombre y apellidos: un término cancelado o agrupado
+   tiene que leerse como una etiqueta —fondo, borde y color— y no como una raya
+   fina sobre texto negro. El recuadro y el fondo los dibuja la capa SVG; el
+   COLOR del propio número va aquí, sobre el span que KaTeX conserva.
+
+   ROJO SÓLO CUANDO SE TACHA. Estaba en rojo desde que se escribía la línea: en
+   «2x + 6 = 16» el 6 ya salía rojo un paso antes de que nadie lo cancelara, y
+   eso es parte del «se están mezclando amarillo, azul, blanco, verde, rojo» que
+   el cliente fotografió. Hasta que llega su tachado es un término en foco, y va
+   en el azul del foco; el rojo se lo pone `PizarraAnimada` en el momento en que
+   dibuja el aspa (ver `tachado`), que es cuando de verdad dice «esto se va». */
+.pz-cancela,
+.pz-marcado {
+  color: var(--pz-foco);
+  font-weight: 600;
+}
+
+.dark .pz-cancela,
+.dark .pz-marcado {
+  color: hsl(199 89% 66%);
+}
+
+:root {
+  --pz-cancelado: hsl(0 72% 42%);
+}
+
+.dark {
+  --pz-cancelado: hsl(0 84% 68%);
+}
+
+.pz-factor,
+.pz-reparte,
+.pz-numerador,
+.pz-operado,
+.pz-coef-despeje,
+.pz-resultado,
+.pz-simplificada {
+  color: var(--pz-foco);
+  font-weight: 600;
+}
+
+.dark .pz-factor,
+.dark .pz-reparte,
+.dark .pz-numerador,
+.dark .pz-operado,
+.dark .pz-coef-despeje,
+.dark .pz-resultado,
+.dark .pz-simplificada {
+  color: hsl(199 89% 66%);
+}
+
+/* El denominador, en su propio color y a propósito: la regla que se enseña es
+   que arriba se opera y abajo NO se toca. Con los dos en azul, el alumno vería
+   cuatro números marcados igual y la mitad del mensaje se perdería. */
+.pz-denominador {
+  color: hsl(32 85% 38%);
+  font-weight: 600;
+}
+
+.dark .pz-denominador {
+  color: hsl(38 92% 62%);
+}
+
+/* EL VERDE ES DE LA RESPUESTA, Y DE NADA MÁS.
+   Lo llevaban también `.pz-resultado` y `.pz-simplificada`, que son resultados
+   INTERMEDIOS —«2x + 6 = 16»—, y el cliente lo fotografió: verde en mitad del
+   desarrollo, con azul, blanco y amarillo alrededor. Un resultado intermedio
+   no es la meta: es el término en foco, y va en el azul del foco (arriba).
+   Aquí queda la SOLUCIÓN, que es la que cierra el ejercicio. */
+.pz-solucion {
+  color: hsl(160 84% 30%);
+  font-weight: 600;
+}
+
+.dark .pz-solucion {
+  color: hsl(160 84% 55%);
+}
+
+/* El fondo de la columna operada. El cliente lo pidió así —"que la columna se
+   ilumine con fondo o borde"—, y es lo que distingue de un vistazo la columna
+   en la que se está trabajando de las que ya han pasado. Equivale al
+   `bg-blue-100 ring-2 ring-blue-500` de la interfaz, pero dibujado en la capa
+   SVG: no toca la fórmula, así que no hay recomposición ni parpadeo. */
+.pz-fondo {
+  fill: hsl(199 89% 48% / 0.18);
+}
+
+.dark .pz-fondo {
+  fill: hsl(199 89% 66% / 0.18);
+}
+
+.pz-resaltado[data-tipo="tachado"] .pz-fondo {
+  fill: hsl(0 84% 60% / 0.18);
+}
+
+/* La cancelación se pinta en rojo: es la única marca que dice "esto se va". */
+.pz-resaltado[data-tipo="tachado"] .pz-trazo {
+  stroke: hsl(0 72% 45%);
+}
+
+.dark .pz-resaltado[data-tipo="tachado"] .pz-trazo {
+  stroke: hsl(0 84% 65%);
+}
+
+/* EL RESULTADO SE SUBRAYA Y SE CONFIRMA.
+   Dos rayas bajo el número y un visto a su derecha, trazados uno detrás de otro
+   como se hacen a mano. Ninguno toca las cifras: el óvalo de antes las cruzaba.
+   `both` mantiene cada trazo sin dibujar mientras espera su turno. */
+.pz-resaltado[data-tipo="resultado"] .pz-trazo {
+  animation-fill-mode: both;
+}
+
+.pz-subrayado-2 {
+  animation-delay: 140ms;
+}
+
+.pz-visto {
+  stroke: #10b981;
+  stroke-width: 3.5;
+  stroke-linejoin: round;
+  animation-delay: 300ms;
+}
+
+/* LA RESPUESTA FINAL, EN SU CÁPSULA (SUB-NOT-04).
+   Sólo el cierre del ejercicio lleva marco y visto (ver `Foco.final`): un
+   resultado intermedio se subraya y nada más. Como lo describe el informe: una
+   cápsula de esquinas redondeadas, borde verde y fondo verde muy suave, con el
+   visto verde a su derecha; nada cruza las cifras. */
+/* Los valores del informe: borde de 2 px en esmeralda 500 (#10b981) y fondo del
+   mismo esmeralda al 10 % ("border-2 border-emerald-500 bg-emerald-500/10"). */
+.pz-marco-final {
+  stroke: #10b981;
+  stroke-width: 2;
+  fill: rgb(16 185 129 / 0.1);
+}
+
+.pz-resaltado[data-final="si"] .pz-visto {
+  animation-delay: 380ms;
+}
+
+/* Fuera de la animación (una línea de cierre compuesta quieta) el marco lo pone
+   KaTeX (`oxed`), en el mismo verde; dentro, lo dibuja la capa de resaltados
+   y el de KaTeX se oculta para no pintar dos marcos. El borde lleva el grosor
+   en línea (0.04em), de ahí el `!important`. */
+.pz-final {
+  color: hsl(160 84% 30%);
+  font-weight: 600;
+}
+
+.dark .pz-final {
+  color: hsl(160 84% 55%);
+}
+
+.pz-final .fbox {
+  border-color: #10b981;
+  border-width: 2px !important;
+  border-radius: 12px;
+  background: rgb(16 185 129 / 0.1);
+}
+
+/* EN LA PIZARRA ANIMADA EL MARCO NO OCUPA SITIO.
+   Lo dibuja la capa de resaltados, así que el `\boxed` de KaTeX se oculta —y
+   además se le quita el hueco—: su borde y su relleno separaban el igual del
+   número 16 px y lo descolgaban de la línea base ("x =  5" con el 5 suelto, que
+   es lo que el cliente fotografió). Es su regla B: resaltar sin alterar el flujo
+   de la caja. */
+.pz-animada .pz-final .fbox {
+  border-color: transparent;
+  background: transparent;
+  border-width: 0 !important;
+}
+
+/* El relleno del marco lo pone KaTeX en `.boxpad`, no en el borde: son los
+   16 px que separaban el igual del número. Dibujándolo la capa de resaltados,
+   aquí no hace falta ninguno. */
+.pz-animada .pz-final .boxpad {
+  padding: 0;
+}
+
+/* Los rótulos de los resaltados —"llevo 1", "× 2", "entre 6"— son escritura de
+   pizarra (su fuente la pone el rol). Se colocan en JavaScript donde no pisan
+   ninguna cifra (ver `lib/leccion/etiquetas.ts`). */
+.pz-etiqueta {
+  fill: hsl(25 95% 38%);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.dark .pz-etiqueta {
+  fill: hsl(38 96% 60%);
+}
+
+/* El pie de cada paso: lo que el tutor está contando de él (TUTOR_DIALOG). */
+.pz-pie {
+  line-height: 1.55;
+}
+
+/* ── EL PUNTERO GUÍA: LA MIRADA VA DONDE VA LA VOZ ──────────────────────────
+   «Cuando el avatar dice "El 2 multiplica a x", o "Restamos 6 a ambos
+   miembros", la mirada del estudiante debe dirigirse de inmediato al término
+   mencionado. Actualmente el alumno debe adivinar qué parte de la pizarra se
+   está explicando.»
+
+   De las dos vías que propuso el cliente se toma la suya, la ligera (opción A):
+   un halo sobre el término, con su pulso, y no un puntero SVG recalculando
+   `getBoundingClientRect()` en cada fotograma. Los valores son los que escribió
+   —`0 0 10px rgba(56, 189, 248, 0.6)`, `border-radius: 4px`, `0.3s
+   ease-in-out`—; el pulso respira entre ese halo y uno algo mayor.
+
+   Quién lo lleva encendido lo decide el guion, no el CSS: la regla de las
+   piezas la inyecta `PizarraAnimada` sobre el foco que el tutor está nombrando
+   (ver `DECLARACION_HALO`), y el bloque de aquí abajo se lo pone al cálculo del
+   taller mientras es el último escrito —«cuando pasa al cálculo auxiliar en la
+   columna derecha, el puntero se traslada suavemente a la derecha»—. */
+@keyframes pz-pulso-foco {
+  0%,
+  100% {
+    box-shadow: 0 0 10px var(--pz-halo);
+  }
+  50% {
+    box-shadow: 0 0 18px var(--pz-halo);
+  }
+}
+
+/* El halo tiene que abrazar la CUENTA, no el ancho entero de la columna: un
+   rectángulo de 600 px encendido alrededor de "(2) · (x) = 2x" no señala el
+   cálculo, señala la columna. El ajuste al contenido lo llevan TODOS los
+   renglones del taller, encendidos o no, para que encender el halo no mueva
+   nada. Sin relleno lateral: el borde izquierdo de cada cuenta tiene que seguir
+   siendo el de la columna («Ambiente 2: todo alineado a la izquierda», OBS-08),
+   y una sombra no ocupa sitio. */
+.pz-ambiente[data-ambiente="2"] .pz-elemento {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 6px;
+}
+
+.pz-ambiente[data-ambiente="2"] .pz-elemento[data-foco="si"] {
+  box-shadow: 0 0 10px var(--pz-halo);
+  transition: box-shadow 0.3s ease-in-out;
+  animation: var(--pz-pulso);
+}
+
+/* Proyectado, el halo crece con la letra: a 3 m un resplandor de 10 px no se ve. */
+.modo-proyeccion .pz-ambiente[data-ambiente="2"] .pz-elemento[data-foco="si"] {
+  box-shadow: 0 0 24px var(--pz-halo);
+}
+
+/* (Con movimiento reducido el pulso se apaga solo: `--pz-pulso` vale `none`,
+   y el halo se queda quieto sin dejar de señalar.) */
+
+/* ── Revelado progresivo ────────────────────────────────────────────────────
+   La cuenta no empieza resuelta: cada cifra del resultado y cada llevada
+   aparecen en su paso. Las piezas se marcan con `pz-rev-N` desde el guion y
+   arrancan invisibles; el componente sube la opacidad cuando le toca a cada
+   una. Siguen ocupando su sitio, así que la fórmula no se mueve al aparecer y
+   los recuadros medidos al montar la escena siguen valiendo. */
+.pz-animada [class*="pz-rev-"] {
+  opacity: 0;
+  transition: opacity 300ms ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pz-animada [class*="pz-rev-"] {
+    transition: none;
+  }
+}
+
+/* Y CUANDO EL DESTAPADO SE RECOGE, LO PRESTADO NO DEJA HUECO.
+   Una línea del hilo conductor enseña la operación que se le va a hacer —"− 8"
+   en los dos miembros— mientras el tutor la cuenta, y la recoge al terminar su
+   paso: la operación entera queda en el borrador, que es su sitio. Apagarla no
+   basta, porque seguiría ocupando su espacio y la ecuación quedaría con un
+   agujero en medio ("−x + 8    = −1") o partida en dos renglones por un ancho
+   que ya no usa. Recogida, se va del todo. */
+.pz-animada.pz-recogida [class*="pz-rev-"] {
+  display: none;
+}
+
+/* ── Modo proyección (SUB-PRJ-03) ───────────────────────────────────────────
+   Para la pizarra digital del aula. NO es otra vista: es ESTE MISMO panel —la
+   misma pizarra, el mismo estado— en pantalla completa y con este tema: fondo
+   oscuro de alto contraste, sin los textos de interfaz, letra escalada para
+   leerse de lejos (fórmulas de 48 px como mínimo, notas de 24 px como mínimo),
+   trazos gruesos y el avatar siempre a la vista en un lateral. */
+.modo-proyeccion {
+  /* Sobre el fondo casi negro del aula, el azul del foco sube de luminosidad
+     para verse desde el fondo de la clase; sigue siendo el mismo azul. */
+  --pz-foco: hsl(199 89% 66%);
+  --pz-color-enfasis: var(--pz-foco);
+  /* El fondo del informe: "tema de alto contraste (bg-slate-950)". */
+  background: #020617;
+  color: hsl(0 0% 100%);
+  padding: clamp(1rem, 2.5vw, 2rem);
+  gap: clamp(0.5rem, 1.5vh, 1rem);
+}
+
+/* El escenario: avatar a un lado y la pizarra en el resto. Por debajo de 1024 px
+   (una tablet en vertical) se apilan y el avatar se retira. */
+.modo-proyeccion .pz-escenario {
+  display: grid;
+  grid-template-columns: minmax(8rem, 13vw) minmax(0, 1fr);
+  align-items: stretch;
+  gap: clamp(0.75rem, 2vw, 2rem);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+@media (max-width: 1024px) {
+  .modo-proyeccion .pz-escenario {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .modo-proyeccion .pz-avatar {
+    display: none;
+  }
+}
+
+.modo-proyeccion .pz-avatar {
+  align-self: center;
+}
+
+.modo-proyeccion .pz-avatar svg {
+  width: clamp(6.5rem, 11vw, 13rem);
+  height: auto;
+}
+
+.modo-proyeccion .pz-avatar span {
+  font-size: clamp(1.1rem, 1.5vw, 1.5rem);
+  color: hsl(0 0% 100%);
+}
+
+/* El profesor nuevo (3D o su 2D) en proyección: llena su columna, y el rótulo
+   se lee en blanco sobre la pizarra oscura. */
+.modo-proyeccion .pz-avatar [data-testid="tutor-leccion"] svg {
+  width: 100%;
+  height: 100%;
+}
+
+.modo-proyeccion .pz-avatar [data-testid="tutor-leccion"] p {
+  font-size: clamp(1.1rem, 1.5vw, 1.5rem);
+  color: hsl(0 0% 100%);
+}
+
+/* La pizarra ocupa toda la altura disponible: su caja deja de tener el alto
+   fijo de la pantalla y crece hasta el borde. */
+.modo-proyeccion .pz-lienzo,
+.modo-proyeccion .pz-pizarra {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.modo-proyeccion .pz-tablero-caja {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  background: transparent;
+  border-color: hsl(210 40% 60% / 0.3);
+  box-shadow: none;
+}
+
+.modo-proyeccion .pz-encabezado-ejercicio {
+  background: #020617;
+  border-bottom-color: hsl(210 40% 60% / 0.35);
+}
+
+.modo-proyeccion .pz-ambiente + .pz-ambiente {
+  border-left-color: hsl(210 40% 60% / 0.35);
+}
+
+/* Nunca por debajo del espaciado legible, y nunca por encima de lo que hace
+   falta: Alex.pdf midió el colapso en proyección y fijó gap-2 / text-xl. */
+.modo-proyeccion .pz-ambiente {
+  gap: 0.5rem;
+}
+
+/* LAS FÓRMULAS EN PROYECCIÓN.
+   Compactas para que el ejercicio entero entre (Alex.pdf §1: de 2(x+3)=16 hasta
+   x=5 sin empujar el encabezado); el mínimo de aula de 48 px saturaba la
+   pantalla en el vídeo del cliente.
+
+   PERO NO TAN COMPACTAS. Bajaron hasta 1rem persiguiendo que cupiera todo, y el
+   cliente lo fotografió con una frase de dos palabras: «incrementar el tamaño
+   de la letra». 1,25rem (text-xl) es la escala que él mismo fijó cuando pidió
+   reducirla —«reduzcamos la escala base de KaTeX a un tamaño compacto (text-xl
+   / 1.25rem)»—, y es el suelo que llevan exigiendo SUB-PRJ-03 y OBS-06 desde
+   entonces. Lo que no quepa se encoge solo, renglón a renglón (ver `escala` en
+   pizarra.tsx): la letra no tiene por qué pagar el ancho de un caso raro. */
+.modo-proyeccion .katex {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: hsl(0 0% 100%);
+}
+
+/* PERO UNA PANTALLA ESTRECHA NO ES UN PROYECTOR.
+   El mínimo de 48 px del informe es para un aula: a 390 px de ancho, media
+   pizarra son 180 px y una fórmula de 48 px no cabe —se salía 59 px por el
+   borde derecho, que es justo la queja que más ha repetido el cliente—. Por
+   debajo del tamaño de un portátil se baja el suelo: la letra sigue siendo
+   legible y nada se sale. En 1366 y en 1920 no cambia nada. */
+@media (max-width: 900px) {
+  .modo-proyeccion .katex,
+  .modo-proyeccion .pz-encabezado-formula .katex {
+    font-size: 1rem;
+  }
+  .modo-proyeccion .pz-encabezado-rotulo {
+    font-size: 1rem;
+  }
+}
+
+/* "Ejercicio:" y el enunciado: MISMO tamaño (cliente). */
+.modo-proyeccion .pz-encabezado-rotulo {
+  font-size: 1.25rem;
+  line-height: 1.25;
+  color: hsl(38 92% 50%);
+}
+
+.modo-proyeccion .pz-encabezado-formula .katex {
+  font-size: 1.25rem;
+  line-height: 1.25;
+}
+
+/* KaTeX de los pasos = mismo tamaño que el encabezado (no más grande). */
+.modo-proyeccion .pz-ambiente .katex {
+  font-size: 1.25rem;
+}
+
+/* Y los dos ambientes: gap-6 horizontal del esquema, gap-2 vertical. */
+.modo-proyeccion .pz-ambientes {
+  column-gap: 1.5rem;
+  row-gap: 0.5rem;
+}
+
+/* LO ALTO TAMBIÉN CUENTA: proyectado, un ambiente puede llevar cuatro pasos
+   —el MCM, la conversión, la suma y la respuesta enmarcada— y todo tiene que
+   caber en una pantalla. Se recorta lo que no es contenido: el margen que KaTeX
+   pone alrededor de cada fórmula y el relleno del paso. Los 24 px entre pasos,
+   que sí pidió el informe, no se tocan. */
+.modo-proyeccion .pz-ambiente .katex-display {
+  margin: 0.04em 0;
+}
+
+.modo-proyeccion .pz-animada {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.modo-proyeccion .pz-encabezado-ejercicio {
+  padding-top: 0.15rem;
+  padding-bottom: 0.4rem;
+  margin-bottom: 0.6rem;
+}
+
+/* Y EL MARCO CEDE SU SITIO A LA PIZARRA: proyectado, todo lo que no es
+   contenido —el relleno del panel, la fila del botón de salir, los mandos del
+   tutor y el relleno del tablero— se queda en lo mínimo para que quepan los
+   cuatro pasos de un ambiente en una sola pantalla. */
+.pz-panel.modo-proyeccion {
+  padding: 0.35rem;
+}
+
+.modo-proyeccion .pz-cabecera {
+  margin-bottom: 0.25rem;
+}
+
+.modo-proyeccion .pz-cabecera button,
+.modo-proyeccion .pz-mandos button {
+  height: 1.9rem;
+  padding: 0 0.6rem;
+  font-size: 0.8rem;
+}
+
+.modo-proyeccion .pz-mandos {
+  margin-top: 0.4rem;
+  gap: 0.4rem;
+}
+
+.modo-proyeccion .pz-tablero-cuerpo {
+  padding: 0.5rem 0.75rem;
+}
+
+.modo-proyeccion .pz-ambiente + .pz-ambiente {
+  padding-left: 0.75rem;
+}
+
+/* LAS NOTAS, a tamaño de aula (24 px como mínimo), en blanco sobre la pizarra
+   oscura, alineadas a la izquierda y con aire entre una y otra. La fórmula de
+   una nota, a 48 px como cualquier otra. */
+/* La nota, en la familia compacta de los pasos (Alex.pdf): se quedó con la
+   escala de aula cuando los pasos bajaron, y proyectando era el texto más
+   grande de la pantalla, por encima del propio ejercicio. */
+.modo-proyeccion .pz-nota {
+  font-size: 1.5rem;
+  color: hsl(0 0% 100%);
+  gap: 0.6em;
+}
+
+.modo-proyeccion .pz-nota-rotulo {
+  color: hsl(45 96% 62%);
+}
+
+/* La fórmula de una nota —"2 × 3 = 6" en "MCM(2, 3): 2 × 3 = 6"— es una
+   fórmula como cualquier otra: AL MISMO TAMAÑO QUE LOS PASOS.
+   Se quedó en los 48 px del informe cuando la escala de los pasos bajó a la
+   compacta que pidió el cliente, y proyectando se veía el desajuste de frente:
+   "3 + 4" en la columna izquierda a 25 px y "unidades: 3 + 4 = 7" a su derecha
+   a 48 px, en la misma pantalla. Una nota no es más importante que el paso que
+   acompaña. Un pelín mayor, para que se distinga de la prosa de al lado. */
+.modo-proyeccion .pz-nota .katex {
+  /* UN ESCALÓN POR ENCIMA DE SU RÓTULO, no dos. El rótulo va al mínimo de aula
+     (24 px) y la cuenta un punto más: se distingue de la prosa que la presenta
+     sin convertirse en lo más grande de la pantalla, que es lo que pasaba
+     cuando heredaba los 48 px del informe. */
+  font-size: 1.625rem;
+}
+
+/* Y la de lo que dice el tutor bajo el paso, al tamaño de su frase. */
+.modo-proyeccion .pz-pie .katex {
+  font-size: 1.15em;
+}
+
+.modo-proyeccion .pz-fraccion-palabras-arriba {
+  border-bottom-width: 4px;
+}
+
+/* Lo que no es la nota en curso pero sigue escrito, sin apagarse. */
+.modo-proyeccion .pz-pizarra .text-muted-foreground {
+  color: hsl(210 40% 86%);
+}
+
+/* La tarjeta de la regla, sobre la pizarra oscura. */
+.modo-proyeccion .pz-tarjeta-regla {
+  background: hsl(222 40% 12%);
+  border-color: hsl(45 96% 60% / 0.55);
+}
+
+/* El nombre de la regla, al tamaño del texto de las notas (R2-04). */
+.modo-proyeccion .pz-tarjeta-regla-nombre {
+  font-size: 1.5rem;
+  color: hsl(45 96% 62%);
+}
+
+/* LA TARJETA DE LA REGLA, EN PROPORCIÓN CON EL PANEL DE AL LADO. Heredaba el
+   tamaño de las fórmulas sueltas —hasta 64 px— y, compuesta en display, sus
+   fracciones doblaban en altura a las notas del Ambiente 2: el cliente la vio
+   desproporcionada en «Fracciones equivalentes». Va al tamaño exacto de la
+   fórmula de una nota (48 px, el mínimo de aula), su nombre al del texto de
+   las notas, y con el mismo aire que el lienzo deja a los lados. */
+.modo-proyeccion .pz-regla-formula .katex {
+  font-size: 1.5rem;
+}
+
+.modo-proyeccion .pz-tarjeta-regla {
+  padding: clamp(1rem, 1.4vw, 1.5rem) clamp(1.25rem, 1.8vw, 2rem);
+}
+
+.modo-proyeccion .pz-tarjeta-regla .katex-display {
+  margin: 0.15em 0;
+}
+
+/* EL DIBUJO DE CONCEPTO, con contraste de aula. El cliente fotografió "juntar
+   dos cantidades da el total" en gris oscuro sobre fondo oscuro: los rótulos
+   del dibujo pasan a blanco y a ámbar de tiza (contraste muy por encima de
+   4,5:1) y el marco deja de ser un panel gris. */
+.modo-proyeccion .pz-diagrama-marco {
+  background: transparent;
+  border-color: hsl(210 40% 60% / 0.35);
+}
+
+.modo-proyeccion .pz-diagrama [data-tono="normal"] {
+  fill: hsl(0 0% 98%);
+}
+
+.modo-proyeccion .pz-diagrama [data-tono="tenue"] {
+  fill: hsl(210 40% 88%);
+}
+
+.modo-proyeccion .pz-diagrama [data-tono="acento"] {
+  fill: hsl(45 96% 64%);
+}
+
+/* Y MÁS GRANDE. El cliente lo fotografió: el dibujo ocupaba un rincón de una
+   pizarra casi vacía y sus rótulos eran lo más pequeño de la pantalla. Como
+   todo en el dibujo son unidades del lienzo, ensancharlo sube la letra con él:
+   no hay un tamaño que ajustar por rótulo. */
+.modo-proyeccion .pz-diagrama {
+  max-width: min(52rem, 100%);
+}
+
+/* Las rayas de KaTeX —la de la fracción, la de la cuenta en columna— son
+   bordes de 1px: proyectadas desaparecen. */
+.modo-proyeccion .katex .frac-line,
+.modo-proyeccion .katex .hline,
+.modo-proyeccion .katex .overline .overline-line,
+.modo-proyeccion .katex .underline .underline-line {
+  border-bottom-width: 4px;
+  min-height: 4px;
+  border-color: hsl(0 0% 100%);
+}
+
+/* Sobre pizarra oscura el azul de la interfaz se apaga: el resaltado pasa al
+   ámbar, que es el color de tiza que mejor aguanta un proyector. */
+.modo-proyeccion .pz-trazo {
+  stroke: hsl(45 96% 60%);
+  stroke-width: 6;
+}
+
+.modo-proyeccion .pz-resaltado[data-tipo="tachado"] .pz-trazo {
+  stroke: hsl(0 90% 68%);
+}
+
+/* El visto, en el esmeralda de la cápsula. */
+.modo-proyeccion .pz-visto {
+  stroke: #10b981;
+  stroke-width: 7;
+}
+
+/* Y el doble subrayado de un resultado intermedio, en azul claro. */
+.modo-proyeccion .pz-subrayado {
+  stroke: hsl(199 89% 68%);
+}
+
+.modo-proyeccion .pz-fondo {
+  fill: hsl(45 96% 60% / 0.22);
+}
+
+.modo-proyeccion .pz-resaltado[data-tipo="tachado"] .pz-fondo {
+  fill: hsl(0 90% 68% / 0.2);
+}
+
+/* Los rótulos de los resaltados, al tamaño de la fórmula (no más grandes). */
+.modo-proyeccion .pz-etiqueta {
+  fill: hsl(45 96% 60%);
+  font-size: 1.5rem;
+}
+
+/* Lo que el tutor cuenta de cada paso, bajo él: compacto como el resto. */
+.modo-proyeccion .pz-pie {
+  font-size: 1.25rem;
+  color: hsl(210 40% 92%);
+  max-width: 60ch;
+}
+
+/* La respuesta final: la misma cápsula esmeralda, con el trazo escalado como
+   todo lo demás al proyectar. */
+.modo-proyeccion .pz-marco-final {
+  stroke: #10b981;
+  stroke-width: 4;
+  fill: rgb(16 185 129 / 0.1);
+}
+
+.modo-proyeccion .pz-final {
+  color: #6ee7b7;
+}
+
+/* El botón para salir, legible y pulsable desde una pantalla táctil de aula.
+   El botón "outline" conserva el fondo blanco de la interfaz, y con la letra en
+   blanco "Salir de proyección" era un rectángulo vacío. */
+.modo-proyeccion button {
+  font-size: clamp(0.95rem, 1.3vw, 1.25rem);
+  padding: 0.65rem 1.1rem;
+  height: auto;
+  color: hsl(0 0% 100%);
+  background-color: hsl(222 40% 16%);
+  border-color: hsl(210 40% 60% / 0.5);
+}
+
+.modo-proyeccion button:hover {
+  background-color: hsl(222 40% 24%);
+}
+
+/* El avatar sobre la pizarra oscura: la cabeza se aclara y los rasgos pasan a
+   oscuro, o la cara desaparecía contra el fondo. */
+.modo-proyeccion .pz-avatar .avatar-cabeza {
+  fill: hsl(214 95% 93%);
+  stroke: hsl(213 94% 72%);
+}
+
+.modo-proyeccion .pz-avatar .avatar-cara circle,
+.modo-proyeccion .pz-avatar .avatar-rasgos circle {
+  fill: hsl(222 47% 11%);
+}
+
+.modo-proyeccion .pz-avatar .avatar-cara path {
+  stroke: hsl(222 47% 11%);
+}
+
+.modo-proyeccion button svg {
+  width: 1.25em;
+  height: 1.25em;
+}
+
+.modo-proyeccion .pz-resaltado {
+  stroke-opacity: 1;
+}
+
+/* La pizza se corta al entrar, porción a porción, en vez de aparecer entera de
+   golpe. Lo pidió el cliente como mínimo si no se animaba nada más: "al menos
+   animar el corte de las porciones". El `key` de cada porción lleva su índice,
+   así que cada una arranca con su propio retraso (ver el `style` en línea del
+   componente) y se ven cortarse una detrás de otra, no todas a la vez. */
+@keyframes pz-porcion-entra {
+  from {
+    opacity: 0;
+    transform: scale(0.75);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.pz-porcion {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pz-porcion-entra 340ms ease-out both;
+}
+
+/* ── El brazo de la propiedad distributiva ────────────────────────────────────
+   El cliente lo dibujó a mano sobre la captura: un arco que sale del factor y
+   entra en cada sumando, para que se vea que el de fuera "viaja hasta" el de
+   dentro y no sólo que los dos están recuadrados a la vez. Reutiliza el trazo
+   azul de las cajas —`.pz-trazo` ya se dibuja solo con `pz-dibuja`—; la
+   punta de flecha necesita su propio relleno porque un `marker` de SVG no
+   hereda el `stroke` del trazo al que se engancha. */
+.pz-flecha-reparto {
+  fill: hsl(221 83% 45%);
+}
+
+.dark .pz-flecha-reparto {
+  fill: hsl(213 94% 72%);
+}
+
+.modo-proyeccion .pz-flecha-reparto {
+  fill: hsl(45 96% 60%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pz-porcion {
+    animation: none;
+  }
+}
+
+/* ── LE TOCA AL ALUMNO, Y SE VE ──────────────────────────────────────────────
+   La lección se para esperando una respuesta. El cliente vio lo que pasa si eso
+   no se anuncia: "el estudiante no sabe que debe interactuar y piensa que el
+   sistema se congeló". La tarjeta de respuesta late dos veces al aparecer —lo
+   justo para llamar la atención, no para molestar— y se queda con su marco.
+
+   Respeta a quien pide menos movimiento: con `prefers-reduced-motion` no late,
+   sólo se queda marcada. */
+.pz-turno-alumno {
+  animation: pz-turno 1.1s ease-out 2;
+}
+
+@keyframes pz-turno {
+  0% {
+    box-shadow: 0 0 0 0 hsl(var(--primary) / 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 10px hsl(var(--primary) / 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 hsl(var(--primary) / 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pz-turno-alumno {
+    animation: none;
+  }
+}
+
+/* ── PMV 3 · HITO 3: pizarra interactiva ───────────────────────────────────── */
+.pizarra-interactiva .katex [class*="pzt-"] {
+  cursor: pointer;
+  border-bottom: 2px dotted hsl(var(--primary));
+  border-radius: 3px;
+  transition: background-color 0.2s;
+}
+.pizarra-interactiva .katex [class*="pzt-"]:hover {
+  background-color: hsl(var(--primary) / 0.12);
+}
+/* El término señalado: halo rojo TRANSLÚCIDO, el texto se lee entero. */
+.pizarra-interactiva .katex .pz-activo {
+  background-color: rgba(255, 42, 42, 0.1);
+  box-shadow: 0 0 0 2px rgba(255, 42, 42, 0.55), 0 0 8px 2px rgba(255, 42, 42, 0.25);
+  border-radius: 3px;
+}
+/* El puntero láser: una punta de flecha roja DEBAJO del término, apuntándolo
+   hacia arriba. Nunca encima: antes era un punto en el centro del término y
+   tapaba los números y signos que el profesor estaba explicando. */
+.pizarra-interactiva .pz-laser {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-bottom: 12px solid #ff2a2a;
+  /* Nada del punto redondo de antes (por si una pestaña vieja carga también
+     la hoja de estilos anterior): sin fondo, sin esquinas redondas, sin halo. */
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+  /* `left`/`top` marcan la PUNTA: centrada en horizontal, y hacia abajo desde ahí.
+     Con transform (no con márgenes): ningún estilo heredado puede desplazarla. */
+  transform: translate(-50%, 0);
+  margin: 0;
+  filter: drop-shadow(0 2px 3px rgba(255, 42, 42, 0.6));
+  pointer-events: none;
+  transition: left 0.45s cubic-bezier(0.4, 0, 0.2, 1), top 0.45s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s;
+  z-index: 5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pizarra-interactiva .pz-laser {
+    transition: none;
+  }
+}

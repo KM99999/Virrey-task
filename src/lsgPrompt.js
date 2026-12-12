@@ -2,7 +2,7 @@
 // devolverlo. El LSG es la salida estructurada que el PRE Light valida y que en
 // la Fase 2 el PSE Light reproducirá sincronizando voz + revelación visual.
 
-import { solveLinearSteps, computeDerivative, computeFactorization, monomioLimpio, normDashes } from "./preLight.js";
+import { solveLinearSteps, computeDerivative, computeFactorization, factorizacionPasos, monomioLimpio, normDashes, buildStepByStepLSG } from "./preLight.js";
 //
 // Dos formas según la intención:
 //   - resolver / explicar → escena SECUENCIAL con `directivas: [...]`
@@ -13,8 +13,215 @@ import { solveLinearSteps, computeDerivative, computeFactorization, monomioLimpi
 //   hablar    { tipo, texto }                          el avatar habla (español)
 //   esperar   { tipo, segundos }                       pausa
 //   pizarra   { tipo, accion:"escribir", contenido }   escribe en la pizarra
+//             + operacion { tipo, terminosFoco, etiqueta? }   qué gesto se hace y sobre qué términos
+//             + narracion                                     lo que dice el tutor mientras se marca
 //   puntero   { tipo, accion:"resaltar", objetivo }    resalta algo ya escrito
 //   preguntar { tipo, texto, esperar_respuesta, si_correcto, si_incorrecto }
+
+// ── EL PASO ETIQUETADO ──────────────────────────────────────────────────────────────────────────
+//
+// El cliente lo fijó como contrato: "el paso matemático entrega la expresión, el tipo de foco
+// (columna, factor, cancelación) y el texto de locución". Aquí es donde el motor lo entrega.
+//
+// La pizarra ya sabía deducir el gesto leyendo la línea, pero eso es adivinar, y cada forma nueva
+// de escribir un paso obligaba a enseñarle a leerla. Con la etiqueta, el motor —que es quien SABE
+// qué operación acaba de hacer— lo dice, y la pizarra lo dibuja sin saber de qué tema se trata:
+// un ejercicio nuevo del catálogo se anima solo.
+//
+// Reglas del contrato:
+//   · `tipo` es un GESTO, no un tema: columna, factor, cancelacion, amplificacion,
+//     suma-fracciones, distributiva.
+//   · `terminosFoco` son términos ESCRITOS en el paso, tal cual. Si uno no está, el PRE Light
+//     descarta la etiqueta y la pizarra deduce el paso como antes: nunca un recuadro al aire.
+//   · Los enunciados ("19 + 45 = ?") y los resultados finales no se etiquetan: no se opera en ellos.
+const foco = (tipo, terminos, etiqueta) => ({
+  tipo,
+  terminosFoco: [...new Set(terminos.map((t) => String(t)))],
+  ...(etiqueta ? { etiqueta } : {}),
+});
+function escribePaso(contenido, operacion, narracion) {
+  const d = { tipo: "pizarra", accion: "escribir", contenido };
+  if (operacion) {
+    d.operacion = operacion;
+    if (narracion) d.narracion = narracion;
+  }
+  return d;
+}
+
+/**
+ * EL TEXTO QUE EXPLICA EL OBJETIVO DEL PASO, ESCRITO EN LA PIZARRA.
+ *
+ * «Texto explicativo de la acción principal: explicar el objetivo del paso ANTES
+ * de escribir la ecuación». Va en el Ambiente 1, encima de su ecuación, y se
+ * queda escrito. Se marca con `papel: "explicacion"` porque es prosa, y la prosa
+ * suelta va al subtítulo: ésta no.
+ */
+const explicaEnPizarra = (texto) => ({
+  tipo: "pizarra",
+  accion: "escribir",
+  contenido: String(texto ?? "").trim(),
+  papel: "explicacion",
+});
+
+/**
+ * EL TALLER DE OPERACIONES AUXILIARES, en el Ambiente 2.
+ *
+ * «Aquí se detalla el cálculo de dónde sale cada valor intermedio»: el texto que
+ * lo presenta, la cuenta suelta y qué se hace con ella. Cada trozo es una línea
+ * de la columna derecha, y se quedan todas a la vista (regla de persistencia).
+ */
+/** Una línea suelta del taller (columna derecha). */
+const lineaDeTaller = (texto, papel) => ({
+  tipo: "pizarra",
+  accion: "escribir",
+  contenido: String(texto).trim(),
+  ambiente: 2,
+  ...(papel ? { papel } : {}),
+});
+
+/**
+ * EL REPARTO, SUB-PASO A SUB-PASO (Alex.pdf §1 y §4).
+ *
+ * «Los índices de terminoActivo están desfasados»: las cuentas del reparto se
+ * escribían TODAS de golpe y el halo se quedaba en la última, así que el avatar
+ * hablaba de multiplicar la x mientras la derecha señalaba (2)·(3) = 6. El
+ * cliente lo dejó escrito como una secuencia:
+ *
+ *   Paso 1.1: flecha hacia x → voz "2 · x" → sombra en (2) · (x) = 2x
+ *   Paso 1.2: flecha hacia 3 → voz "2 · 3" → sombra en (2) · (3) = 6
+ *   Paso 1.3: sin flecha ni sombra → 2x + 6 = 16, fija
+ *
+ * Cada cuenta se escribe JUSTO ANTES de su frase: la escena enfoca el término
+ * que la voz nombra y el halo del taller —que sigue al último renglón escrito—
+ * cae sobre la cuenta de ESE término. Los tres compases quedan atados sin un
+ * índice aparte que pueda desfasarse.
+ */
+function repartoSincronizado(apoyo, frases, pausa) {
+  const cuentas = apoyo?.porTermino ?? [];
+  if (!cuentas.length || !frases?.length) return null;
+  const dichas = frases.slice(0, -1);
+  // Una frase por cuenta: si el motor y el panel dejaran de emparejar, se
+  // escriben igual y se cuentan igual, pero sin prometer una sincronía falsa.
+  if (dichas.length !== cuentas.length) return null;
+  const out = [];
+  if (apoyo.textoAuxiliar) out.push(lineaDeTaller(apoyo.textoAuxiliar, "explicacion"));
+  cuentas.forEach((cuenta, i) => {
+    out.push(lineaDeTaller(cuenta), { tipo: "hablar", texto: dichas[i] }, { ...pausa });
+  });
+  return out;
+}
+
+function tallerAuxiliar(apoyo) {
+  if (!apoyo) return [];
+  // Y LA PROSA DEL TALLER SE PINTA COMO PROSA, con la misma tipografía que los
+  // comentarios del hilo. «Se observan hasta cuatro tamaños distintos de texto
+  // y variaciones de interlineado en la misma columna»: el texto que presenta
+  // el cálculo —"El 2 multiplica a cada término:"— iba por la maquinaria de las
+  // NOTAS de pizarra, que parte por el primer dos puntos y compone el trozo de
+  // delante como rótulo de tiza. No es un rótulo: es una explicación.
+  return [
+    { texto: apoyo.textoAuxiliar, papel: "explicacion" },
+    { texto: apoyo.calculoKaTeX, papel: null },
+    { texto: apoyo.conclusion, papel: "explicacion" },
+  ]
+    .filter((p) => String(p.texto ?? "").trim())
+    .map((p) => ({
+      tipo: "pizarra",
+      accion: "escribir",
+      contenido: String(p.texto).trim(),
+      ambiente: 2,
+      ...(p.papel ? { papel: p.papel } : {}),
+    }));
+}
+// Una fracción llevada a otro denominador: "1/2 = 3/6", amplificada por 3. Sólo se etiqueta si de
+// verdad se multiplica: "1/6 = 1/6" —la que ya tenía el denominador común— no tiene gesto que enseñar.
+function amplifica(n, d, nuevoN, nuevoD) {
+  const k = nuevoD / d;
+  const contenido = `${n}/${d} = ${nuevoN}/${nuevoD}`;
+  if (!Number.isInteger(k) || k < 2) return escribePaso(contenido, null);
+  return escribePaso(
+    contenido,
+    foco("amplificacion", [`${n}/${d}`, `${nuevoN}/${nuevoD}`], `× ${k}`),
+    `Multiplicamos ${n}/${d} arriba y abajo por ${k}: queda ${nuevoN}/${nuevoD}.`,
+  );
+}
+
+// LA PAUSA DE LECTURA.
+//
+// El cliente lo midió en la proyección: el paso de los numeradores agrupados —"3/6 + 2/6 = (3 + 2)/6"—
+// duraba "unos milisegundos". La causa era el ORDEN: el motor narraba primero y escribía después, así
+// que el paso aparecía cuando su locución ya había terminado y, 0,7 s más tarde, la frase siguiente se
+// lo llevaba. Ahora un paso animado se escribe ANTES de contarlo, cada foco tiene su propia frase y
+// detrás de cada una va esta pausa: el fotograma sigue a la vista al menos un segundo después de que
+// el tutor termine, antes de cualquier transición. `lectura` le dice al reproductor que es una pausa
+// para leer, no para "pensar": el avatar no cambia de gesto.
+const PAUSA_LECTURA = { tipo: "esperar", segundos: 1, lectura: true };
+
+// UN PASO QUE SE VE MIENTRAS SE CUENTA: se escribe, se narra foco a foco y se sostiene. Las frases
+// llevan las palabras de los focos de la escena —las que el panel pone en su pie—, y así la pizarra,
+// que sigue a la voz comparando lo dicho con cada foco, está en cada momento donde dice el tutor.
+function pasoNarrado(contenido, operacion, locuciones) {
+  const dichas = locuciones.filter(Boolean);
+  const out = [escribePaso(contenido, operacion, dichas[0])];
+  for (const texto of dichas) out.push({ tipo: "hablar", texto }, { ...PAUSA_LECTURA });
+  return out;
+}
+
+// EL CIERRE DEL EJERCICIO: la línea con la respuesta final, etiquetada como `resultado` para que la
+// pizarra la ENMARQUE y le ponga el visto, y la frase que la anuncia, con su pausa de lectura.
+//
+// El cliente lo fijó como norma después de ver una suma de fracciones cuyo desarrollo se paraba en
+// "6/10 + 5/10": "ningún ejercicio puede quedar inconcluso; el último paso debe mostrar siempre el
+// resultado final enmarcado con su feedback de conclusión". Todo ejercicio resuelto —ejemplo guiado o
+// desglose de «No entendí este paso»— termina aquí. La frase dice "Resultado final": son las palabras
+// con las que la pizarra, que sigue a la voz, reconoce el cierre y lo enmarca en ese momento.
+function cierreDelEjercicio(contenido, respuesta, dicho) {
+  const texto = dicho || `¡Y listo! Resultado final: ${respuesta}.`;
+  // CON SU RÓTULO ENCIMA, "Resultado:", como lo dibujó el cliente.
+  //
+  // «Primero se dice qué se hará textualmente, y una línea más abajo se muestra
+  // numéricamente.» La última línea de un ejercicio también es un renglón del
+  // hilo, así que también lleva el suyo, y lo lleva AQUÍ para que sea el mismo
+  // en los cuatro temas: lo escribe el cierre, no cada lección por su cuenta.
+  return [explicaEnPizarra("Resultado:"), ...pasoNarrado(contenido, foco("resultado", [respuesta]), [texto])];
+}
+
+// 1/2 → 3/6, contado en dos tiempos: el factor que multiplica arriba y abajo, y lo que queda.
+//
+// La frase nombra la fracción por su ORDEN ("la primera", "la segunda") y no por sus cifras, a
+// propósito: con denominadores coprimos el factor de la primera ES el denominador de la segunda
+// (1/2 → ×3, 1/3 → ×2), así que "para pasar 1/3…" llevaba dentro el 3 de la conversión anterior y la
+// pizarra, que sigue a la voz por las palabras dichas, se quedaba en ella en vez de pasar a esta.
+function amplificaNarrada(n, d, nuevoN, nuevoD, cual = "") {
+  const k = nuevoD / d;
+  const paso = amplifica(n, d, nuevoN, nuevoD);
+  if (!paso.operacion) {
+    return [paso, { tipo: "hablar", texto: `${n}/${d} ya tiene denominador ${nuevoD}: se queda igual.` }, { ...PAUSA_LECTURA }];
+  }
+  return pasoNarrado(paso.contenido, paso.operacion, [
+    `${cual ? `${cual}: p` : "P"}ara pasar a denominador ${nuevoD}, multiplicamos arriba y abajo por ${k}.`,
+    `Queda ${nuevoN}/${nuevoD}.`,
+  ]);
+}
+
+// La suma con el mismo denominador en sus tres gestos: arriba se suma, abajo NO se toca, y lo que queda.
+// `contenido` es la línea tal cual se escribe (con o sin el paso intermedio a la vista).
+function sumaNarrada(contenido, n1, n2, d, entrada) {
+  const s = n1 + n2;
+  return pasoNarrado(contenido, foco("suma-fracciones", [n1, n2]), [
+    `${entrada} Sumamos los numeradores: ${n1} + ${n2} = ${s}.`,
+    `El denominador ${d} no cambia: se queda en ${d}.`,
+    `Queda ${s}/${d}.`,
+  ]);
+}
+
+// La simplificación final: lo que se tacha arriba y abajo, y la fracción reducida.
+function simplificaNarrada(suma, d, g, simp) {
+  return pasoNarrado(`${suma}/${d} = ${simp}`, foco("cancelacion", [`${suma}/${d}`], `÷ ${g}`), [
+    `Y todavía se puede simplificar: dividimos arriba y abajo entre ${g}.`,
+    `Queda ${simp}.`,
+  ]);
+}
 
 // Esquema de respuesta para Gemini (structured output). Campos por-directiva
 // opcionales salvo `tipo`, porque cada tipo usa un subconjunto distinto.
@@ -177,7 +384,9 @@ velocidad, área, división, fracciones, lo que sea). Reglas ESTRICTAS:
 ════════ FORMATO ════════
 - Devuelve SOLO JSON, sin markdown.
 - Notación en TEXTO PLANO (NADA de LaTeX ni "$"): usa Unicode (x², √, ·, ⇒, fracciones "a/b").
-  NO uses "\\frac", "\\implies", "\\sqrt", "^{}".
+  NO uses "\\frac", "\\implies", "\\sqrt", "^{}". Si el numerador o el denominador tienen más de
+  un término o factor, van ENTRE PARÉNTESIS: "(a×k)/(b×k)", nunca "ak/bk" ni "a×k/b×k" (la pizarra
+  compone cada fracción en vertical y necesita saber dónde empieza y dónde acaba cada parte).
 - Elige el FORMATO según la intención:
   · Si la intención es "aprender" o "practicar" → FORMATO MODULAR.
   · Si la intención es "resolver" o "explicar" → FORMATO SECUENCIAL.
@@ -481,33 +690,111 @@ const FRACCIONES = {
   facil: [[1, 2, 4], [1, 3, 5], [2, 3, 6], [1, 5, 7], [1, 2, 8], [2, 3, 8]],
   normal: [[2, 3, 6], [1, 2, 4], [1, 3, 5], [2, 5, 8], [3, 4, 9], [1, 4, 7], [2, 3, 10], [1, 5, 11]],
   dificil: [[1, 2, 1, 3], [1, 4, 1, 6], [2, 3, 1, 4], [3, 5, 1, 2], [1, 3, 2, 5], [3, 4, 1, 6]],
+  experto: [[3, 4, 5, 6], [5, 6, 7, 8], [7, 8, 5, 12], [5, 12, 7, 18], [9, 10, 7, 15], [11, 12, 5, 18]],
 };
 const textoFrac = (e) => (e.length === 3 ? `${e[0]}/${e[2]} + ${e[1]}/${e[2]}` : `${e[0]}/${e[1]} + ${e[2]}/${e[3]}`);
+const gcdFrac = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) { [a, b] = [b, a % b]; } return a || 1; };
+const fmtFrac = (n, d) => (d === 1 ? String(n) : `${n}/${d}`);
+// Mismo denominador: se suman numeradores y se simplifica.
+function mismoDen(e) {
+  const [n1, n2, d] = e, s = n1 + n2, g = gcdFrac(s, d);
+  return { texto: textoFrac(e), n1, n2, d, suma: s, g, final: fmtFrac(s / g, d / g), simp: g > 1 ? fmtFrac(s / g, d / g) : null };
+}
+// Distinto denominador: mínimo común múltiplo, se convierte cada fracción y se suma.
+function distintoDen(e) {
+  const [n1, d1, n2, d2] = e;
+  const L = (d1 * d2) / gcdFrac(d1, d2);
+  const a = n1 * (L / d1), b = n2 * (L / d2), s = a + b, g = gcdFrac(s, L);
+  return { texto: textoFrac(e), n1, d1, n2, d2, L, a, b, suma: s, g, final: fmtFrac(s / g, L / g), simp: g > 1 ? fmtFrac(s / g, L / g) : null };
+}
+// EL PASO INTERMEDIO DEL MCM, ESCRITO, NO SÓLO DICHO.
+//
+// El cliente lo señaló mirando la proyección: "no puede decir que el común denominador es 6 sin
+// escribirlo", y dio su propio ejemplo —"2×3=6"— como una de las dos formas válidas, "o múltiplos
+// comunes" como la otra. Hacen falta las DOS: multiplicar los denominadores sólo da el MÍNIMO común
+// múltiplo cuando son coprimos (`gcd === 1`) —la mayoría de los pares de "difícil"/"experto" no lo son,
+// y "4×6=24" enseñaría un común denominador que no es el mínimo (12)—, así que si no son coprimos se
+// listan los múltiplos de cada uno hasta el primero que compartan.
+function pasoMCM(d1, d2, L) {
+  if (gcdFrac(d1, d2) === 1) {
+    return {
+      contenido: `MCM(${d1}, ${d2}): ${d1} × ${d2} = ${L}`,
+      dice: `Como ${d1} y ${d2} no comparten ningún factor, el mínimo común múltiplo sale de multiplicarlos directamente: ${d1} × ${d2} = ${L}.`,
+    };
+  }
+  const multiplos = (d) => { const xs = []; for (let k = d; k <= L; k += d) xs.push(k); return xs; };
+  const [m1, m2] = [multiplos(d1), multiplos(d2)];
+  return {
+    contenido: `Múltiplos de ${d1}: ${m1.join(", ")}. Múltiplos de ${d2}: ${m2.join(", ")}. El menor en común: ${L}.`,
+    dice: `Escribimos los múltiplos de ${d1} y de ${d2} hasta encontrar uno que esté en las dos listas: el menor que comparten es ${L}, y ese es el mínimo común denominador.`,
+  };
+}
+// LA RESOLUCIÓN DE UNA SUMA DE FRACCIONES, después del enunciado. La usan el ejemplo guiado y el botón
+// "No entendí este paso", que re-explica EL MISMO ejercicio: una sola resolución, así las dos no pueden
+// contar la misma cuenta de dos maneras.
+//   · Cada paso se escribe ANTES de narrarlo y se sostiene con la pausa de lectura (ver PAUSA_LECTURA).
+//   · `explica`: frases de apoyo que el desglose intercala antes de un paso ({ mcm, amplificacion, suma,
+//     simplificacion }) — el andamiaje del paso exacto en el que el alumno se atascó.
+//   · SIEMPRE llega al final y cierra con la RESPUESTA FINAL CONSOLIDADA —el enunciado igualado a su
+//     resultado, "1/2 + 1/3 = 3/6 + 2/6 = (3 + 2)/6 = 5/6"—, enmarcada y anunciada. Antes, en la
+//     práctica, el desglose se detenía en "6/10 + 5/10 = ?" para no darle al alumno la respuesta que
+//     tenía que escribir él; el cliente lo vio parado ahí y fue tajante: ningún ejercicio puede quedar
+//     inconcluso. El alumno la escribe después igualmente: la lección le devuelve la pregunta.
+function pasosDeFraccion(A, { explica = {} } = {}) {
+  const out = [];
+  const apoyo = (clave) => (explica[clave] ? [{ tipo: "hablar", texto: explica[clave] }, { ...PAUSA_LECTURA }] : []);
+  if (A.L) {
+    const mcm = pasoMCM(A.d1, A.d2, A.L);
+    out.push(
+      ...apoyo("mcm"),
+      // Sin comentario encima: este renglón ya trae el suyo dentro —"MCM(2, 3):
+      // 2 × 3 = 6"—, el rótulo en ámbar y la cuenta en blanco. Es el mismo orden
+      // que pidió el cliente, en una sola línea.
+      { tipo: "pizarra", accion: "escribir", contenido: mcm.contenido },
+      { tipo: "hablar", texto: `Buscamos el mínimo común denominador de ${A.d1} y ${A.d2}. ${mcm.dice}` },
+      { ...PAUSA_LECTURA },
+      ...apoyo("amplificacion"),
+      { tipo: "hablar", texto: `Es ${A.L}. Convertimos cada fracción a denominador ${A.L} multiplicando arriba y abajo por lo mismo.` },
+      explicaEnPizarra(`La primera, a denominador ${A.L}:`),
+      ...amplificaNarrada(A.n1, A.d1, A.a, A.L, "La primera"),
+      explicaEnPizarra(`La segunda, a denominador ${A.L}:`),
+      ...amplificaNarrada(A.n2, A.d2, A.b, A.L, "La segunda"),
+      ...apoyo("suma"),
+      explicaEnPizarra("Sumamos los numeradores:"),
+      ...sumaNarrada(`${A.a}/${A.L} + ${A.b}/${A.L} = ${A.suma}/${A.L}`, A.a, A.b, A.L, `Ahora las dos tienen denominador ${A.L}.`),
+    );
+    if (A.simp) out.push(...apoyo("simplificacion"), explicaEnPizarra("Simplificamos:"), ...simplificaNarrada(A.suma, A.L, A.g, A.simp));
+    out.push(...cierreDelEjercicio(
+      `${A.texto} = ${A.a}/${A.L} + ${A.b}/${A.L} = (${A.a} + ${A.b})/${A.L} = ${A.suma}/${A.L}${A.simp ? ` = ${A.simp}` : ""}`,
+      A.final,
+    ));
+    return out;
+  }
+  out.push(
+    ...apoyo("suma"),
+    explicaEnPizarra("Sumamos los numeradores:"),
+    ...sumaNarrada(`${A.texto} = (${A.n1} + ${A.n2})/${A.d} = ${A.suma}/${A.d}`, A.n1, A.n2, A.d, `Las dos tienen el mismo denominador, ${A.d}.`),
+  );
+  if (A.simp) out.push(...apoyo("simplificacion"), explicaEnPizarra("Simplificamos:"), ...simplificaNarrada(A.suma, A.d, A.g, A.simp));
+  // El cierre también aquí, aunque la suma ya diga cuánto da: es la línea que se enmarca, y la que
+  // resume el ejercicio entero en una sola igualdad.
+  out.push(...cierreDelEjercicio(`${A.texto} = ${A.suma}/${A.d}${A.simp ? ` = ${A.simp}` : ""}`, A.final));
+  return out;
+}
 // Acepta un string (compatibilidad: `fraccionResueltaLSG(evitar)`) o { evitar, nivel }.
 export function fraccionResueltaLSG(opts) {
   const o = typeof opts === "string" ? { evitar: opts } : (opts || {});
   const nivel = NIVELES.includes(o.nivel) ? o.nivel : "normal";
   const evitar = typeof o.evitar === "string" ? o.evitar : "";
-  const gcd = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) { [a, b] = [b, a % b]; } return a || 1; };
-  const fmt = (n, d) => (d === 1 ? String(n) : `${n}/${d}`);
-  // Mismo denominador: se suman numeradores y se simplifica.
-  const mismoDen = (e) => {
-    const [n1, n2, d] = e, s = n1 + n2, g = gcd(s, d);
-    return { texto: textoFrac(e), n1, n2, d, suma: s, g, final: fmt(s / g, d / g), simp: g > 1 ? fmt(s / g, d / g) : null };
-  };
-  // Distinto denominador: mínimo común múltiplo, se convierte cada fracción y se suma.
-  const distintoDen = (e) => {
-    const [n1, d1, n2, d2] = e;
-    const L = (d1 * d2) / gcd(d1, d2);
-    const a = n1 * (L / d1), b = n2 * (L / d2), s = a + b, g = gcd(s, L);
-    return { texto: textoFrac(e), n1, d1, n2, d2, L, a, b, suma: s, g, final: fmt(s / g, L / g), simp: g > 1 ? fmt(s / g, L / g) : null };
-  };
   const lista = FRACCIONES[nivel];
   // INSTANCIA concreta: si el alumno escribió una suma ("5/8 + 2/8" → [5,2,8], o "1/2 + 1/3" → [1,2,1,3]),
   // se resuelve ESA como ejemplo (paridad con los otros 3 temas, que sí resuelven lo que el alumno escribe);
   // la PRÁCTICA sale de los presets del mismo tipo (mismo/distinto denominador), distinta del ejemplo.
   const inst = Array.isArray(o.instancia) && (o.instancia.length === 3 || o.instancia.length === 4) ? o.instancia : null;
-  const dificil = inst ? inst.length === 4 : nivel === "dificil";
+  // "Difícil" aquí significa DENOMINADORES DISTINTOS, que es lo que sube el listón en fracciones. Se
+  // cumple desde el nivel difícil hacia arriba: comparando sólo con "dificil", el nivel experto habría
+  // vuelto a denominadores iguales y el ejercicio habría resultado MÁS fácil que el anterior.
+  const dificil = inst ? inst.length === 4 : NIVELES.indexOf(nivel) >= NIVELES.indexOf("dificil");
   // Rota con el CURSOR (posición explícita por tema:nivel que viaja con la conversación); si no llega
   // cursor, se deduce del texto ya mostrado como respaldo. La práctica va a medio giro del ejemplo,
   // para que el ejercicio practicado no reaparezca como ejemplo en la lección siguiente.
@@ -551,40 +838,42 @@ export function fraccionResueltaLSG(opts) {
     // concepto y siempre salía la misma redacción.
     for (const d of dirsConcepto(varianteConcepto(o.previoTexto || o.evitar, CONCEPTO_FRACCION))) dir.push(d);
     // (El QUÉ ES —numerador, denominador, la pizza en partes, 2/4 = 1/2— va en las redacciones de
-    // CONCEPTO_FRACCION, que rotan. Aquí solo queda el puente hacia OPERAR con ellas.)
-    dir.push({ tipo: "hablar", texto: "Con la idea clara, veamos cómo se OPERA con fracciones: para SUMARLAS con el mismo denominador, se suman los numeradores y se mantiene el denominador; si son distintos, primero se igualan. Veámoslo con un ejemplo." });
-  }
-  if (!dificil) {
+    // CONCEPTO_FRACCION, que rotan. Aquí van las PROPIEDADES para operar con ellas.)
+    //
+    // LO QUE SE DICE ES LO QUE SE ESCRIBE. El cliente lo fotografió en proyección: la pizarra ponía
+    // "Fracciones equivalentes: 2/4 = 1/2" mientras el tutor explicaba cómo se SUMAN fracciones con el
+    // mismo denominador —de la equivalencia no decía una palabra—. Ahora cada propiedad se escribe y se
+    // cuenta a la vez, una detrás de otra, y son las tres del catálogo de la tarjeta de reglas.
     dir.push(
-      { tipo: "hablar", texto: `Vamos a resolver juntos esta suma de fracciones: ${A.texto}. Fíjate que las dos tienen el mismo número de abajo, el denominador ${A.d}.`, _mod: o.concepto ? "ejemplo_guiado" : undefined },
-      { tipo: "pizarra", accion: "escribir", contenido: A.texto },
-      { tipo: "esperar", segundos: 1 },
-      { tipo: "hablar", texto: `Con el mismo denominador, solo se suman los números de arriba (los numeradores): ${A.n1} + ${A.n2} = ${A.suma}. El denominador ${A.d} se queda igual.` },
-      { tipo: "pizarra", accion: "escribir", contenido: `${A.texto} = (${A.n1} + ${A.n2})/${A.d} = ${A.suma}/${A.d}` },
-      { tipo: "esperar", segundos: 1 },
+      // LO QUE SE DICE SE VE, TAMBIÉN LA MULTIPLICACIÓN. Se escribía el resultado
+      // ("2/4 = 1/2") mientras la voz contaba la operación que lleva a él, y el
+      // cliente lo marcó: "dice «multiplicas arriba y abajo por 2», pero en la
+      // pizarra no se observa tal multiplicación". Ahora se escribe el paso
+      // entero, con el factor a la vista, como en el ejemplo.
+      { _mod: "regla", tipo: "pizarra", accion: "escribir", contenido: "Fracciones equivalentes: 1/2 = (1 × 2)/(2 × 2) = 2/4" },
+      { tipo: "hablar", texto: "Primera propiedad: dos fracciones son EQUIVALENTES cuando valen lo mismo. Si multiplicas arriba y abajo de 1/2 por 2, sale 2/4: 1 por 2 son 2 arriba, y 2 por 2 son 4 abajo. Es la misma mitad, cortada en más trozos." },
+      { ...PAUSA_LECTURA },
+      { tipo: "pizarra", accion: "escribir", contenido: "Igual denominador: 2/5 + 1/5 = 3/5" },
+      { tipo: "hablar", texto: "Para SUMAR fracciones con el mismo denominador, se suman los numeradores y el denominador se mantiene: 2/5 + 1/5 = 3/5." },
+      { ...PAUSA_LECTURA },
+      { tipo: "pizarra", accion: "escribir", contenido: "Distinto denominador: primero se igualan con el MCM" },
+      { tipo: "hablar", texto: "Y si los denominadores son distintos, primero se igualan: buscamos el mínimo común denominador y convertimos cada fracción. Veámoslo con un ejemplo." },
     );
-    if (A.simp) {
-      dir.push({ tipo: "hablar", texto: `Y se puede simplificar: ${A.suma} y ${A.d} se dividen entre ${A.g}, así que ${A.suma}/${A.d} = ${A.simp}.` });
-      dir.push({ tipo: "pizarra", accion: "escribir", contenido: `${A.suma}/${A.d} = ${A.simp}` });
-    }
-  } else {
-    dir.push(
-      { tipo: "hablar", texto: `Vamos a resolver ${A.texto}. Aquí los denominadores son DISTINTOS (${A.d1} y ${A.d2}), así que no podemos sumar todavía: primero hay que igualarlos.`, _mod: o.concepto ? "ejemplo_guiado" : undefined },
-      { tipo: "pizarra", accion: "escribir", contenido: A.texto },
-      { tipo: "esperar", segundos: 1 },
-      { tipo: "hablar", texto: `Buscamos el mínimo común denominador de ${A.d1} y ${A.d2}: es ${A.L}. Convertimos cada fracción a denominador ${A.L} multiplicando arriba y abajo por lo mismo.` },
-      { tipo: "pizarra", accion: "escribir", contenido: `${A.n1}/${A.d1} = ${A.a}/${A.L}` },
-      { tipo: "pizarra", accion: "escribir", contenido: `${A.n2}/${A.d2} = ${A.b}/${A.L}` },
-      { tipo: "esperar", segundos: 1 },
-      { tipo: "hablar", texto: `Ahora que las dos tienen el mismo denominador, sumamos los numeradores: ${A.a} + ${A.b} = ${A.suma}.` },
-      { tipo: "pizarra", accion: "escribir", contenido: `${A.a}/${A.L} + ${A.b}/${A.L} = ${A.suma}/${A.L}` },
-    );
-    if (A.simp) {
-      dir.push({ tipo: "hablar", texto: `Y se simplifica: ${A.suma} y ${A.L} se dividen entre ${A.g}, así que ${A.suma}/${A.L} = ${A.simp}.` });
-      dir.push({ tipo: "pizarra", accion: "escribir", contenido: `${A.suma}/${A.L} = ${A.simp}` });
-    }
   }
-  dir.push({ tipo: "hablar", texto: `¡Y listo! ${A.texto} = ${A.final}. Ahora te toca a ti con otra suma parecida.` });
+  dir.push(
+    !dificil
+      ? { tipo: "hablar", texto: `Vamos a resolver juntos esta suma de fracciones: ${A.texto}. Fíjate que las dos tienen el mismo número de abajo, el denominador ${A.d}.`, _mod: o.concepto ? "ejemplo_guiado" : undefined }
+      : { tipo: "hablar", texto: `Vamos a resolver ${A.texto}. Aquí los denominadores son DISTINTOS (${A.d1} y ${A.d2}), así que no podemos sumar todavía: primero hay que igualarlos.`, _mod: o.concepto ? "ejemplo_guiado" : undefined },
+    { tipo: "pizarra", accion: "escribir", contenido: A.texto },
+    { tipo: "esperar", segundos: 1 },
+    ...pasosDeFraccion(A),
+  );
+  // El ejercicio ya está cerrado —la línea consolidada, enmarcada, y "¡Y listo! Resultado final: …"—:
+  // aquí sólo se pasa la palabra. La frase del cierre no repite las fracciones de partida: llevaba las
+  // cifras de la entrada de la última escena y la pizarra, que sigue a la voz, volvía a su principio.
+  dir.push({ tipo: "hablar", texto: "Ahora te toca a ti con otra suma parecida." });
+  // Y se sostiene un segundo antes de pasar a la práctica: también ésa es una transición.
+  dir.push({ ...PAUSA_LECTURA });
   // PRÁCTICA: otra fracción DISTINTA que resuelve el alumno (calificable).
   dir.push({ tipo: "pizarra", accion: "escribir", contenido: `${B.texto} = ?` });
   dir.push({ tipo: "preguntar", texto: `¿Cuánto es ${B.texto}? Escríbelo en su forma más simple.`, respuesta: B.final, esperar_respuesta: true, si_correcto: "felicitar", si_incorrecto: "mostrar_otro_ejemplo" });
@@ -595,6 +884,277 @@ export function fraccionResueltaLSG(opts) {
   if (o.seguimiento && !o.practica) aperturaEjemplo(dir, `Vamos con otra suma de fracciones: ${A.texto}.`, A.texto);
   if (o.mantener) aperturaReexplicacion(dir, SIMPLE_FRACCION, o.simplificacion);
   return conModulos({ escena: "fraccion_resuelta", intencion: o.concepto ? "aprender" : "resolver", duracion_estimada: 60, _mock: true }, dir);
+}
+
+// ════════ «NO ENTENDÍ ESTE PASO»: EL MISMO EJERCICIO, DESGLOSADO ════════
+//
+// Queja del cliente, con dos capturas: el alumno resuelve "1/2 + 1/3", pulsa «No entendí este paso» y
+// el sistema se SALE del ejercicio. Le cuenta otro ejemplo "como una pizza" —sin enseñar ninguna—,
+// escribe "1/4 + 1/4 = 2/4" bajo el enunciado "1/2 + 1/3" y da la lección por terminada. La causa: el
+// botón pedía la explicación al modelo en vivo y, cuando el modelo no respondía (cuota agotada), el
+// servidor caía en una lección de demostración genérica del TEMA, con su propio ejemplo.
+//
+// Aquí se desglosa EL MISMO ejercicio que hay en la tarjeta, sin IA: el paso exacto en el que estaba el
+// alumno —si se sabe cuál— lleva un andamiaje propio, y el resto se cuenta más despacio. SIEMPRE se
+// llega hasta la respuesta final, enmarcada y anunciada: en la práctica se detenía antes —para no
+// resolverle lo que tenía que contestar él— y el cliente lo rechazó, "ningún ejercicio puede quedar
+// inconcluso". En la práctica (`conResultado: false`, el nombre de siempre) lo único que cambia es la
+// frase final, que le devuelve la palabra: escribe tú la respuesta. Volver al ejercicio —reanudar la
+// lección donde iba y repetirle la pregunta— lo hace el aula, que es quien sabe por dónde iba.
+const ANDAMIAJE_FRACCION = {
+  mcm: (A) => `Antes de nada, por qué hace falta: ${A.d1} y ${A.d2} son denominadores distintos, así que los trozos son de tamaños distintos y no se pueden juntar tal cual. Buscamos un número que esté a la vez en la tabla del ${A.d1} y en la del ${A.d2}: el más pequeño es el mínimo común denominador.`,
+  amplificacion: () => "La clave de este paso: multiplicar ARRIBA y ABAJO por el mismo número no cambia lo que vale la fracción. 1/2 y 2/4 son la misma mitad, sólo que cortada en más trozos.",
+  suma: () => "La clave de este paso: con el mismo denominador los trozos son del mismo tamaño, así que se cuentan los de arriba y el de abajo se queda igual, porque el tamaño del trozo no cambia.",
+  simplificacion: () => "La clave de este paso: simplificar es dividir arriba y abajo entre el mismo número. La fracción vale lo mismo, pero escrita con números más pequeños.",
+};
+const NOMBRE_PASO_FRACCION = {
+  mcm: "cómo se busca el denominador común",
+  amplificacion: "cómo se convierte cada fracción",
+  suma: "cómo se suman los numeradores",
+  simplificacion: "cómo se simplifica el resultado",
+};
+const compacto = (s) => normDashes(String(s ?? "")).toLowerCase().replace(/[¿?\s]/g, "").replace(/=$/, "");
+// ¿En qué paso de la suma de fracciones estaba el alumno? Se lee la línea que tenía delante.
+function pasoDeFraccionEnDuda(A, paso) {
+  const p = compacto(paso);
+  if (!p) return null;
+  if (/mcm|m[uú]ltiplos/.test(p)) return "mcm";
+  if (p === compacto(A.texto)) return A.L ? "mcm" : "suma";
+  const f = p.match(/^(\d+)\/(\d+)=(\d+)\/(\d+)$/);
+  if (f) return Number(f[1]) === A.suma ? "simplificacion" : "amplificacion";
+  if (/\+/.test(p) && /=/.test(p)) return "suma";
+  return null;
+}
+// El andamiaje de un paso de ecuación lineal, según la operación que se hace en él.
+function andamiajeLineal(explica) {
+  const e = String(explica ?? "").toLowerCase();
+  if (/par[eé]ntesis|distributiva/.test(e)) return "La clave de este paso: el número de fuera multiplica a CADA término de dentro del paréntesis, no sólo al primero. Así el paréntesis desaparece sin cambiar lo que vale.";
+  // "Ahora la x está multiplicada por 2" es el primer tiempo de la división —la
+  // línea que enseña el coeficiente— y le toca el mismo andamiaje que al
+  // segundo: la frase ya no lleva la palabra "dividir", a propósito, para que la
+  // pizarra no confunda ese renglón con el de la fracción.
+  if (/divid|multiplicada por/.test(e)) return "La clave de este paso: si la x está multiplicada por un número, para dejarla sola dividimos LOS DOS lados entre ese número. Dividir deshace lo que hacía multiplicar.";
+  // Va antes que "juntar": "juntamos los términos con x: restamos 3x en ambos lados" mueve un término
+  // de un lado al otro, y eso es la balanza, no sumar términos semejantes.
+  if (/ambos lados|los dos lados|restamos|sumamos/.test(e)) return "La clave de este paso es la balanza: si quitas o pones lo mismo en los dos platillos, sigue equilibrada. Por eso lo que hacemos a un lado del igual lo hacemos también al otro.";
+  if (/junt|agrup|semejante/.test(e)) return "La clave de este paso: los términos con x se pueden juntar entre sí, como manzanas con manzanas: 3x + 2x son 5x.";
+  return "La clave de este paso es la balanza: si quitas o pones lo mismo en los dos platillos, sigue equilibrada. Por eso lo que hacemos a un lado del igual lo hacemos también al otro.";
+}
+const ANDAMIAJE_ARITMETICA = {
+  suma: "La clave de este paso: en cada columna sumamos las cifras de arriba y de abajo. Si pasa de 9, escribimos sólo la cifra de las unidades y la decena que sobra se lleva a la columna de la izquierda: eso es «llevar 1».",
+  resta: "La clave de este paso: en cada columna restamos la cifra de abajo a la de arriba. Si arriba hay menos, pedimos prestada una unidad a la columna de la izquierda, que aquí vale 10.",
+  multiplicacion: "La clave de este paso: partimos el número en decenas y unidades, multiplicamos cada parte por separado y al final sumamos lo que sale.",
+  division: "La clave de este paso: dividir es buscar qué número, multiplicado por el divisor, da el total. Si sabes multiplicar, ya sabes dividir.",
+};
+export function desgloseDelEjercicioLSG({ ejercicio, tema = "", paso = "", conResultado = true } = {}) {
+  const ej = String(ejercicio ?? "").replace(/^\s*¿?\s*cu[aá]nto\s+(es|vale)\s+/i, "").trim();
+  if (!ej) return null;
+  const base = { escena: "desglose_ejercicio", intencion: "explicar", duracion_estimada: 60, _mock: true };
+  const abre = (que) => ({ tipo: "hablar", texto: que });
+  // ¿Es el ejercicio que tiene que contestar el alumno? Entonces el desglose lo resuelve igual —ningún
+  // ejercicio queda inconcluso—, pero después NO se le devuelve la misma pregunta: tendría la respuesta
+  // escrita delante. El cliente: "pide resolver lo que ya está resuelto". Se le propone uno NUEVO,
+  // parecido (mismo tipo y nivel), y su enunciado se lleva la pizarra, que queda limpia.
+  const practica = !conResultado;
+  const nueva = practica ? practicaParecida(ej, tema) : null;
+  const devuelve = "Ahora escríbelo tú en la casilla de respuesta para comprobarlo.";
+  const pasaLaPalabra = () =>
+    nueva
+      ? [
+          abre("Ahora te toca a ti con uno nuevo, parecido a este."),
+          { ...PAUSA_LECTURA },
+          { tipo: "pizarra", accion: "escribir", contenido: nueva.enunciado },
+          { tipo: "preguntar", texto: nueva.pregunta, respuesta: nueva.respuesta, esperar_respuesta: true, si_correcto: "felicitar", si_incorrecto: "mostrar_otro_ejemplo" },
+        ]
+      : [abre(devuelve)];
+  const conNueva = (lsg) => (nueva ? { ...lsg, nuevaPractica: nueva } : lsg);
+
+  // 1) SUMA DE FRACCIONES (el caso de la captura).
+  const inst = extraerFraccionSuma(ej);
+  if (inst) {
+    const A = inst.length === 4 ? distintoDen(inst) : mismoDen(inst);
+    const clave = pasoDeFraccionEnDuda(A, paso);
+    // Con el paso identificado, su andamiaje; sin él, el de TODOS los pasos: desglosado de principio a fin.
+    const claves = clave ? [clave] : (A.L ? ["mcm", "amplificacion", "suma", "simplificacion"] : ["suma", "simplificacion"]);
+    const explica = Object.fromEntries(claves.map((k) => [k, ANDAMIAJE_FRACCION[k](A)]));
+    const dir = [
+      { tipo: "avatar", accion: "sonreir" },
+      abre(clave
+        ? `Sin problema. Vamos a mirar con calma ${NOMBRE_PASO_FRACCION[clave]} en ${A.texto}, el mismo ejercicio, sin cambiarlo.`
+        : `Sin problema. Vamos con el MISMO ejercicio, ${A.texto}, más despacio y sin saltarnos nada.`),
+      // En la práctica el enunciado ya está en la tarjeta, tal como se le preguntó: no se reescribe.
+      ...(practica ? [] : [{ tipo: "pizarra", accion: "escribir", contenido: A.texto }]),
+      ...pasosDeFraccion(A, { explica }),
+      ...(practica ? pasaLaPalabra() : [abre(`Así queda resuelto ${A.texto}, de principio a fin.`)]),
+    ];
+    return conNueva({ ...base, directivas: dir });
+  }
+
+  // 2) ECUACIÓN LINEAL: el despeje del propio ejercicio, con el reparto del
+  //    paréntesis foco a foco Y el taller de Ambiente 2 —misma regla general
+  //    que el ejemplo guiado; el segundo ejercicio no puede quedarse sin apoyo.
+  const lin = solveLinearSteps(ej);
+  if (lin) {
+    const lineas = [lin.original, ...lin.steps.map((s) => s.escribe)].map(compacto);
+    const enDuda = paso ? lineas.indexOf(compacto(paso)) : -1;
+    const dir = [
+      { tipo: "avatar", accion: "sonreir" },
+      abre(`Sin problema. Vamos con la MISMA ecuación, ${lin.original}, paso a paso y más despacio.`),
+      escribePaso(lin.original, lin.steps[0]?.accion ?? null, lin.steps[0]?.explica),
+      { tipo: "esperar", segundos: 1 },
+      ...directivasDePasosLineales(lin, { andamiaje: andamiajeLineal, pasoEnDuda: enDuda }),
+    ];
+    dir.push(...(practica ? pasaLaPalabra() : [abre(`Así llegamos a la solución de ${lin.original}.`)]));
+    return conNueva({ ...base, directivas: dir });
+  }
+
+  // 3) ARITMÉTICA: la misma cuenta, columna a columna (o por partes, en × y ÷).
+  const op = extraerOperacion(ej);
+  const cfg = op && ARIT[op.op];
+  if (cfg && !/[a-z]\s*[²³⁴⁵⁶⁷⁸⁹^]|\bx\b/i.test(ej)) {
+    const E = cfg.pasos(op.a, op.b);
+    const enColumna = op.op === "suma" || op.op === "resta";
+    const col = String(paso ?? "").toLowerCase().match(/unidades|decenas|centenas|millar/)?.[0] ?? "";
+    const enDuda = col ? E.steps.findIndex((s) => s.explica.toLowerCase().includes(col)) : -1;
+    const eq = E.aproximado ? "≈" : "=";
+    const dir = [
+      { tipo: "avatar", accion: "sonreir" },
+      abre(`Sin problema. Vamos con la MISMA cuenta, ${E.texto}, más despacio.`),
+      escribePaso(E.texto, enColumna ? foco("columna", [op.a, op.b]) : null, `Vamos a ${cfg.verbo} ${E.texto} paso a paso.`),
+      { tipo: "esperar", segundos: 1 },
+    ];
+    E.steps.forEach((s, k) => {
+      if (enDuda === k || (enDuda < 0 && k === 0)) dir.push(abre(ANDAMIAJE_ARITMETICA[op.op]), { ...PAUSA_LECTURA });
+      dir.push(escribePaso(s.escribe, s.foco ?? null, s.explica), { tipo: "hablar", texto: s.explica }, { ...PAUSA_LECTURA });
+    });
+    dir.push(
+      ...cierreDelEjercicio(`${E.texto} ${eq} ${E.answer}`, String(E.answer), `Así, ${E.texto} ${eq} ${E.answer}. Resultado final: ${E.answer}.`),
+      ...(practica ? pasaLaPalabra() : []),
+    );
+    return conNueva({ ...base, directivas: dir });
+  }
+
+  // 4) DERIVADAS Y FACTORIZACIÓN: el desglose de siempre, sin su cierre de "otro ejemplo".
+  const desglose = buildStepByStepLSG(ej, "", tema, { conResultado, cierre: false });
+  if (desglose && desglose.directivas.filter((d) => d.tipo === "pizarra").length >= 2) {
+    const [, , ...resto] = desglose.directivas;
+    // Su "Ahora escríbelo tú…" se sustituye por el ejercicio nuevo.
+    const sinDevolver = resto.filter((d) => !(d.tipo === "hablar" && d.texto === devuelve));
+    return conNueva({
+      ...base,
+      directivas: [
+        { tipo: "avatar", accion: "sonreir" },
+        abre(`Sin problema. Vamos con el MISMO ejercicio, ${ej}, paso a paso y más despacio.`),
+        ...sinDevolver,
+        ...(practica ? pasaLaPalabra() : []),
+      ],
+    });
+  }
+  return null;
+}
+
+// ════════ UN EJERCICIO NUEVO, PARECIDO AL QUE SE ACABA DE EXPLICAR ════════
+//
+// Tras resolverle en la pizarra el ejercicio de la PRÁCTICA («Explicar regla», «No entendí este paso»),
+// pedirle la MISMA respuesta es pedirle que copie lo que tiene delante. Éste es el ejercicio nuevo que
+// se le propone en su lugar: del mismo TIPO y del mismo NIVEL —el siguiente de la misma lista del
+// catálogo—, distinto del explicado, con la pregunta y la respuesta calculadas por el motor, como en
+// cualquier práctica. `null` si el ejercicio no es de ningún tipo que el motor sepa resolver.
+function vecinoEnLista(listas, clave, forma) {
+  for (const nivel of NIVELES) {
+    const lista = listas[nivel] ?? [];
+    const i = lista.findIndex((e) => forma(e) === clave);
+    if (i < 0) continue;
+    for (let k = 1; k < lista.length; k++) {
+      const e = lista[(i + k) % lista.length];
+      if (forma(e) !== clave) return e;
+    }
+  }
+  return null;
+}
+
+export function practicaParecida(ejercicio, tema = "") {
+  const ej = String(ejercicio ?? "")
+    .replace(/^\s*¿?\s*cu[aá]nto\s+(es|vale)\s+/i, "")
+    .replace(/^\s*ejercicio\s*\d*\s*:\s*/i, "")
+    .replace(/\s*=\s*\?\s*$/, "")
+    .trim();
+  if (!ej) return null;
+
+  // 1) SUMA DE FRACCIONES: la misma forma (igual o distinto denominador).
+  const inst = extraerFraccionSuma(ej);
+  if (inst) {
+    const clave = canonExpr(textoFrac(inst));
+    const e = vecinoEnLista(FRACCIONES, clave, (x) => canonExpr(textoFrac(x)))
+      ?? (inst.length === 4 ? FRACCIONES.dificil : FRACCIONES.normal).find((x) => canonExpr(textoFrac(x)) !== clave);
+    if (!e) return null;
+    const B = e.length === 4 ? distintoDen(e) : mismoDen(e);
+    return { enunciado: `${B.texto} = ?`, pregunta: `¿Cuánto es ${B.texto}? Escríbelo en su forma más simple.`, respuesta: B.final };
+  }
+
+  // 2) ECUACIÓN LINEAL.
+  const lin = solveLinearSteps(ej);
+  if (lin) {
+    const clave = canonExpr(lin.original);
+    const e = vecinoEnLista(LINEALES, clave, canonExpr) ?? LINEALES.normal.find((x) => canonExpr(x) !== clave);
+    const solP = e ? solveLinearSteps(e) : null;
+    if (!solP) return null;
+    return { enunciado: solP.original, pregunta: `¿Cuánto vale ${solP.varName} en ${solP.original}? Escribe solo el número.`, respuesta: String(solP.answer) };
+  }
+
+  // 3) ARITMÉTICA: la misma operación y el mismo número de cifras.
+  const op = extraerOperacion(ej);
+  const cfg = op && ARIT[op.op];
+  if (cfg && !/[a-z]\s*[²³⁴⁵⁶⁷⁸⁹^]|\bx\b/i.test(ej)) {
+    const clave = canonExpr(`${op.a} ${SIGNO_ARIT[op.op]} ${op.b}`);
+    const cifrasDe = (x) => parseAB(x).map((n) => String(n).length).join(",");
+    const forma = `${String(op.a).length},${String(op.b).length}`;
+    const todas = NIVELES.flatMap((n) => cfg.lista[n] ?? []);
+    const e = vecinoEnLista(cfg.lista, clave, canonExpr)
+      ?? todas.find((x) => canonExpr(x) !== clave && cifrasDe(x) === forma)
+      ?? todas.find((x) => canonExpr(x) !== clave);
+    if (!e) return null;
+    const P = cfg.pasos(...parseAB(e));
+    return { enunciado: `${P.texto} = ?`, pregunta: pregArit(P), respuesta: String(P.answer) };
+  }
+
+  // 4) FACTORIZACIÓN y DERIVADAS: la lectura la decide el tema (la misma expresión vale para las dos).
+  const t = String(tema ?? "").toLowerCase();
+  const clave = canonExpr(ej.replace(/^\s*(la\s+)?derivada\s+de\s+/i, ""));
+  const enLista = (listas) => NIVELES.some((n) => (listas[n] ?? []).some((x) => canonExpr(x) === clave));
+  if (/factoriz|cuadrad/.test(t) || (!/deriv/.test(t) && enLista(FACTORIZ))) {
+    const e = vecinoEnLista(FACTORIZ, clave, canonExpr) ?? FACTORIZ.normal.find((x) => canonExpr(x) !== clave);
+    const fac = e ? computeFactorization(e) : null;
+    if (fac) return { enunciado: e, pregunta: `¿Cómo se factoriza ${e}? ${comoEscribirla(e)}`, respuesta: fac };
+  }
+  if (/deriv/.test(t) || enLista(DERIVADAS)) {
+    const e = vecinoEnLista(DERIVADAS, clave, canonExpr) ?? DERIVADAS.normal.find((x) => canonExpr(x) !== clave);
+    const der = e ? computeDerivative(`derivada de ${e}`) : null;
+    if (der) return { enunciado: e, pregunta: `¿Cuál es la derivada de ${e}?`, respuesta: der };
+  }
+  return null;
+}
+
+// «No entendí este paso» mientras se explica el CONCEPTO o las REGLAS: no hay ejercicio en la tarjeta,
+// así que no hay nada que desglosar ni ningún ejemplo nuevo que traer. Se cuenta la misma idea con
+// otras palabras —la escalera de simplificación del tema, un escalón por cada vez que insiste—, sin
+// escribir nada nuevo en la pizarra, que ya enseña el diagrama y las notas de la fase. Después la
+// lección sigue por donde iba.
+export function reexplicacionDeConceptoLSG(temaTexto, nivel = 0) {
+  const t = temaNucleo(temaTexto);
+  const escalera = { fraccion: SIMPLE_FRACCION, lineal: SIMPLE_LINEAL, derivada: SIMPLE_DERIVADA, factorizacion: SIMPLE_FACTORIZ }[t]
+    ?? ARIT[t]?.simple;
+  if (!escalera?.length) return null;
+  const texto = escalera[Math.max(0, Math.min(escalera.length - 1, Number(nivel) || 0))];
+  return {
+    escena: "desglose_ejercicio", intencion: "explicar", duracion_estimada: 20, _mock: true,
+    directivas: [
+      { tipo: "avatar", accion: "sonreir" },
+      { tipo: "hablar", texto: "Sin problema, te lo cuento de otra forma." },
+      { tipo: "hablar", texto },
+      { ...PAUSA_LECTURA },
+    ],
+  };
 }
 
 // ════════ LECCIONES DE BOTÓN DETERMINISTAS (los 4 chips de "Tu consulta") ════════
@@ -672,10 +1232,24 @@ const MODULO_BLOQUE = ["concepto", "regla"];
 const dirsConcepto = (v) => {
   const out = [];
   v.bloques.forEach((par, i) => {
-    // Las redacciones ya venían en este orden: el primer bloque dice QUÉ ES (concepto) y el segundo,
-    // la REGLA o propiedad. Solo faltaba nombrarlo para poder entregarlo como módulos.
-    out.push({ tipo: "hablar", texto: par[0], _mod: MODULO_BLOQUE[i] || "regla" });
-    if (par[1]) out.push({ tipo: "pizarra", accion: "escribir", contenido: par[1] });
+    // El módulo lo DICE el bloque; la posición sólo decide cuando no lo dice.
+    //
+    // La regla por posición —primero el QUÉ ES, después la REGLA— vale para
+    // derivadas y para factorización, donde el segundo bloque es literalmente la
+    // regla de la potencia o la diferencia de cuadrados. En fracciones NO: sus
+    // dos bloques explican qué es una fracción, y el segundo —el de la pizza en
+    // porciones— acababa etiquetado como "regla". Con eso, al abrirse "Reglas y
+    // propiedades" lo que sonaba y se leía debajo era el ejemplo de la pizza,
+    // que es de "Concepto". El cliente lo reportó como texto congelado de la
+    // pantalla anterior; en realidad era contenido colocado en el módulo que no
+    // le tocaba.
+    const modulo = par[2] || MODULO_BLOQUE[i] || "regla";
+    // PRIMERO SE ESCRIBE, LUEGO SE CUENTA. Al revés —como estaba— la pizarra iba siempre una frase por
+    // detrás de la voz: mientras el tutor decía "Y el número de ABAJO es el denominador…", en pantalla
+    // seguía sólo el numerador, y el denominador aparecía cuando ya hablaba de otra cosa. El cliente lo
+    // anotó sobre la proyección: "no sincroniza lo que dice con lo que muestra en pantalla".
+    if (par[1]) out.push({ tipo: "pizarra", accion: "escribir", contenido: par[1], _mod: modulo });
+    out.push({ tipo: "hablar", texto: par[0], ...(par[1] ? {} : { _mod: modulo }) });
   });
   return out;
 };
@@ -713,17 +1287,44 @@ const CONCEPTO_FACTORIZ = [
 const CONCEPTO_FRACCION = [
   // OJO: la marca NO debe llevar espacios dobles — el PRE Light los colapsa al sanear la pizarra y
   // entonces nunca casaba con el resumen previo, así que siempre salía esta misma redacción.
+  // Los DOS bloques son concepto: qué es una fracción y el mismo qué es contado
+  // con una pizza. Ninguno enuncia una regla, así que ninguno va a "Reglas y
+  // propiedades" — ese módulo lo abre la equivalencia que se empuja después.
+  // EL VOCABULARIO SE INTRODUCE EN DOS PASOS, NO EN UNO.
+  //
+  // Antes había un solo bloque que hablaba de las dos palabras a la vez y
+  // escribía "Fracción: numerador / denominador" de golpe. El cliente lo
+  // señaló con precisión: la pizarra no puede tener el rótulo puesto desde el
+  // primer instante, tiene que aparecer "en sincronía exacta" con lo que se
+  // está diciendo. Con una sola locución que menciona las dos palabras no hay
+  // forma honesta de saber CUÁNDO, dentro de esa frase, se ha dicho cada una
+  // —el Web Speech API no da ese detalle de forma fiable entre voces y
+  // navegadores—, así que en vez de fingir una sincronía que no se puede
+  // medir, se cuenta en DOS locuciones cortas, una por palabra: el numerador
+  // primero, el denominador después. `Pizarra` sabe exactamente cuándo aparece
+  // cada una, porque cada una llega con su propia directiva de pizarra.
+  //
+  // El bloque de cierre recupera la frase original —"Fracción: numerador /
+  // denominador"— tal cual estaba, MISMO texto y mismo espaciado: es la marca
+  // que usa `varianteConcepto` para no repetir esta redacción en la lección
+  // siguiente, y cambiarla habría roto esa rotación en silencio. Aquí llega
+  // como cierre, después de haber dicho las dos palabras por separado, así que
+  // no es un rótulo estático: es el resumen de lo que se acaba de explicar.
   { marca: "numerador / denominador", bloques: [
-    ["Una fracción representa partes de un todo: el número de arriba es el numerador (las partes que tomamos) y el de abajo es el denominador (en cuántas partes iguales se divide el todo).",
-     "Fracción:  numerador / denominador"],
+    ["Fíjate en el número de ARRIBA de una fracción: es el numerador, y dice cuántas partes tomamos.",
+     "Numerador: las partes que tomamos", "concepto"],
+    ["Y el número de ABAJO es el denominador: dice en cuántas partes iguales se divide el todo.",
+     "Denominador: en cuántas partes se divide el todo", "concepto"],
+    ["Cada fracción tiene siempre estas dos partes, con su propio nombre.",
+     "Fracción:  numerador / denominador", "concepto"],
     ["Por ejemplo, si partes una pizza en 4 porciones iguales y tomas 1, eso es 1/4: el 4 (denominador) dice en cuántas partes se dividió, y el 1 (numerador) cuántas tomaste. Si tomas 2 de esas 4, es 2/4, que es lo mismo que la mitad, 1/2.",
-     "1/4 = una de 4 partes iguales    ·    2/4 = 1/2 (la mitad)"],
+     "1/4 = una de 4 partes iguales    ·    2/4 = 1/2 (la mitad)", "concepto"],
   ] },
   { marca: "cuántas partes tomo", bloques: [
     ["Otra forma de leerla: la fracción responde a dos preguntas. El de abajo dice EN CUÁNTAS partes se ha dividido algo, y el de arriba CUÁNTAS de esas partes tomo. En 3/5 hay cinco partes y me quedo con tres.",
-     "Fracción:  cuántas partes tomo de las que hay"],
+     "Fracción:  cuántas partes tomo de las que hay", "concepto"],
     ["Y cuanto MÁS grande es el número de abajo, más pequeña es cada parte: 1/8 de una tarta es menos que 1/4, aunque el 8 sea mayor que el 4. Veámoslo con otro ejemplo.",
-     "1/8 < 1/4  (más partes ⇒ cada parte más pequeña)"],
+     "1/8 < 1/4  (más partes ⇒ cada parte más pequeña)", "concepto"],
   ] },
 ];
 // Forma compacta y comparable de una expresión (sin espacios, superíndices → ^n) para rotar sin repetir.
@@ -743,6 +1344,12 @@ const canonExpr = (s) => normDashes(String(s || "").toLowerCase())
 const cursorClave = (nombre, nivel) => (nombre ? `${nombre}:${NIVELES.includes(nivel) ? nivel : "normal"}` : "");
 const cursorMapa = (c) => (c && typeof c === "object" && !Array.isArray(c) ? c : null);
 // Siguiente posición: cursor+1 si hay cursor; si no, la deducida del texto (`fallback`).
+/** Dónde está el cursor AHORA, sin moverlo. Null si aún no hay ninguno. */
+function cursorActual(cursores, clave) {
+  const m = cursorMapa(cursores);
+  if (!m || !clave || !Number.isInteger(m[clave])) return null;
+  return m[clave];
+}
 function cursorSiguiente(cursores, clave, n, fallback) {
   const m = cursorMapa(cursores);
   if (!m || !clave || !Number.isInteger(m[clave])) return fallback;
@@ -814,7 +1421,7 @@ function rotarBoton(lista, evitarRaw, cursores, clave, forma) {
 // NIVELES de dificultad. Cada tema tiene TRES listas reales (fácil / normal / difícil), no una sola:
 // al pedir "algo más difícil" el ejercicio debe ser DE VERDAD más difícil (antes se caía siempre en la
 // misma lista trivial —"2x = 6"— y pedir "más difícil" devolvía un ejercicio MÁS FÁCIL que el ejemplo).
-const NIVELES = ["facil", "normal", "dificil"];
+const NIVELES = ["facil", "normal", "dificil", "experto"];
 const listaNivel = (listas, nivel) => listas[NIVELES.includes(nivel) ? nivel : "normal"];
 
 // Elige ejemplo + práctica DENTRO del nivel pedido: en la PRIMERA pulsación (sin seguimiento) usa la
@@ -822,9 +1429,25 @@ const listaNivel = (listas, nivel) => listas[NIVELES.includes(nivel) ? nivel : "
 // ("otro ejemplo", "más fácil", "más difícil") rota dentro de la lista de ESE nivel con `evitar`.
 // `nombre` identifica el tema para el CURSOR de rotación (clave "tema:nivel"). Cada tema y cada nivel
 // llevan su propia posición, así que alternar entre temas o pedir "más difícil" no descoloca al otro.
-function elegirBoton(listas, { evitar, instancia, seguimiento, nivel, cursores } = {}, nombre = "", forma = null) {
+function elegirBoton(listas, { evitar, instancia, seguimiento, nivel, cursores, mantener, simplificacion } = {}, nombre = "", forma = null) {
   const lista = listaNivel(listas, nivel);
   const clave = cursorClave(nombre, nivel);
+
+  // El PRIMER "no entendí" mantiene el ejercicio. El alumno lo dice sobre el que
+  // tiene delante, y devolverle otro no responde a su duda: le cambia el
+  // problema. Se lee el cursor SIN avanzarlo, así que la lección se cuenta otra
+  // vez, más despacio, con las mismas cifras.
+  //
+  // Si INSISTE, sí cambia: a partir del segundo escalón el tutor baja a un
+  // ejercicio más sencillo, que es lo que se pidió con "bajar a un problema más
+  // fácil". Repetir cuatro veces lo mismo era el bucle del que ya se quejó.
+  if (mantener && cursores && !simplificacion) {
+    const idx = cursorActual(cursores, clave);
+    if (Number.isInteger(idx)) {
+      const i = ((idx % lista.length) + lista.length) % lista.length;
+      return { ejemplo: lista[i], practica: lista[practicaAcorde(lista, i, forma)] };
+    }
+  }
   if (!seguimiento && instancia) {
     // La práctica debe ser DISTINTA del ejemplo y VARIAR según la instancia. Antes se tomaba SIEMPRE el
     // primer preset (find → lista[0]), así que consultas concretas distintas ("resuelve 3x-7=8",
@@ -947,21 +1570,25 @@ const SUMAS = {
   facil: ["3 + 4", "5 + 2", "6 + 3", "4 + 5", "7 + 2", "2 + 6", "8 + 1", "5 + 4"],
   normal: ["24 + 17", "36 + 28", "47 + 25", "58 + 36", "19 + 45", "27 + 38", "46 + 29", "53 + 19"],
   dificil: ["234 + 178", "356 + 267", "489 + 255", "678 + 145", "527 + 398", "349 + 276"],
+  experto: ["1234 + 2876", "3457 + 4698", "5689 + 3745", "2908 + 6197", "4736 + 5489", "7852 + 1969"],
 };
 const RESTAS = {
   facil: ["8 - 3", "9 - 5", "7 - 2", "6 - 4", "9 - 6", "8 - 5", "7 - 3", "9 - 4"],
   normal: ["52 - 27", "63 - 28", "71 - 35", "84 - 46", "45 - 19", "62 - 38", "90 - 47", "73 - 58"],
   dificil: ["503 - 278", "412 - 255", "600 - 347", "725 - 486", "834 - 567", "701 - 289"],
+  experto: ["4002 - 1875", "6130 - 2947", "5004 - 3268", "8121 - 4596", "7000 - 3489", "9203 - 5617"],
 };
 const MULTIS = {
   facil: ["6 × 7", "8 × 4", "7 × 3", "9 × 6", "5 × 8", "4 × 9", "7 × 8", "6 × 9"],
   normal: ["12 × 4", "13 × 6", "24 × 3", "15 × 7", "23 × 4", "18 × 5", "14 × 6", "27 × 3"],
   dificil: ["23 × 14", "34 × 12", "26 × 15", "45 × 13", "18 × 24", "32 × 16"],
+  experto: ["124 × 32", "215 × 24", "146 × 35", "328 × 17", "253 × 26", "417 × 23"],
 };
 const DIVIS = {
   facil: ["20 ÷ 4", "18 ÷ 3", "24 ÷ 6", "15 ÷ 5", "28 ÷ 7", "16 ÷ 4", "21 ÷ 3", "30 ÷ 5"],
   normal: ["84 ÷ 4", "96 ÷ 6", "72 ÷ 3", "91 ÷ 7", "85 ÷ 5", "78 ÷ 6", "98 ÷ 7", "96 ÷ 8"],
   dificil: ["144 ÷ 12", "156 ÷ 13", "288 ÷ 24", "192 ÷ 16", "225 ÷ 15", "132 ÷ 11"],
+  experto: ["1728 ÷ 24", "2184 ÷ 26", "3456 ÷ 32", "4275 ÷ 45", "2592 ÷ 18", "5184 ÷ 36"],
 };
 const parseAB = (s) => { const m = String(s).match(/(\d+)\s*[+\-×÷*/]\s*(\d+)/); return m ? [Number(m[1]), Number(m[2])] : [0, 0]; };
 // Nombre de cada columna (de derecha a izquierda). Escala a números grandes (8+ dígitos): antes el arreglo
@@ -974,9 +1601,13 @@ function pasosSuma(a, b) {
   const n = Math.max(A.length, B.length), steps = []; let carry = 0;
   for (let i = 0; i < n; i++) {
     const x = A[i] || 0, y = B[i] || 0, s = x + y + carry, traia = carry ? ` + ${carry} que llevábamos` : "";
+    // Lo que se ESCRIBE dice también qué cifra queda y cuál se lleva: sin eso,
+    // el alumno ve "4 + 7 = 11" en una columna de una sola cifra y no sabe qué
+    // hacer con el 11. Lo decía la locución y no la pizarra.
+    const cuenta = `${colName(i)}: ${x} + ${y}${carry ? ` + ${carry}` : ""} = ${s}`;
     steps.push(s >= 10
-      ? { explica: `Sumamos las ${colName(i)}: ${x} + ${y}${traia} = ${s}. Como pasa de 9, escribimos ${s % 10} y llevamos 1.`, escribe: `${colName(i)}: ${x} + ${y}${carry ? ` + ${carry}` : ""} = ${s}` }
-      : { explica: `Sumamos las ${colName(i)}: ${x} + ${y}${traia} = ${s}.`, escribe: `${colName(i)}: ${x} + ${y}${carry ? ` + ${carry}` : ""} = ${s}` });
+      ? { explica: `Sumamos las ${colName(i)}: ${x} + ${y}${traia} = ${s}. Como pasa de 9, escribimos ${s % 10} y llevamos 1.`, escribe: `${cuenta} (se escribe ${s % 10}, se lleva 1)` }
+      : { explica: `Sumamos las ${colName(i)}: ${x} + ${y}${traia} = ${s}.`, escribe: cuenta });
     carry = s >= 10 ? 1 : 0;
   }
   if (carry) steps.push({ explica: "Nos llevábamos 1, que va al frente.", escribe: "llevamos 1" });
@@ -987,7 +1618,7 @@ function pasosResta(a, b) {
   const steps = []; let borrow = 0;
   for (let i = 0; i < A.length; i++) {
     const x = A[i] - borrow, y = B[i] || 0;
-    if (x < y) { steps.push({ explica: `Restamos las ${colName(i)}: ${x} - ${y} no se puede, así que pedimos prestada una unidad a la columna de la izquierda (vale 10): ${x + 10} - ${y} = ${x + 10 - y}.`, escribe: `${colName(i)}: ${x + 10} - ${y} = ${x + 10 - y}` }); borrow = 1; }
+    if (x < y) { steps.push({ explica: `Restamos las ${colName(i)}: ${x} - ${y} no se puede, así que pedimos prestada una unidad a la columna de la izquierda (vale 10): ${x + 10} - ${y} = ${x + 10 - y}.`, escribe: `${colName(i)}: ${x + 10} - ${y} = ${x + 10 - y} (se pide 1 prestada)` }); borrow = 1; }
     else { steps.push({ explica: `Restamos las ${colName(i)}: ${x} - ${y} = ${x - y}.`, escribe: `${colName(i)}: ${x} - ${y} = ${x - y}` }); borrow = 0; }
   }
   return { texto: `${a} - ${b}`, answer: a - b, steps };
@@ -998,19 +1629,28 @@ function pasosMult(a, b) {
   const M = (x, y) => (BigInt(x) * BigInt(y)).toString();
   const big = Math.max(a, b), small = Math.min(a, b), u = big % 10, t = big - u, steps = [];
   const prod = M(a, b);
-  if (big < 10) steps.push({ explica: `Multiplicar ${a} × ${b} es sumar el ${small} un total de ${big} veces. El resultado es ${prod}.`, escribe: `${a} × ${b} = ${prod}` });
-  else if (u === 0) steps.push({ explica: `${a} × ${b}: multiplicamos ${big / 10} × ${small} = ${M(big / 10, small)} y añadimos un cero. Resultado ${prod}.`, escribe: `${a} × ${b} = ${prod}` });
+  // Cada paso lleva su FOCO: el gesto y los términos sobre los que se hace (ver `escribePaso`).
+  if (big < 10) steps.push({ explica: `Multiplicar ${a} × ${b} es sumar el ${small} un total de ${big} veces. El resultado es ${prod}.`, escribe: `${a} × ${b} = ${prod}`, foco: foco("factor", [a, b]) });
+  else if (u === 0) steps.push({ explica: `${a} × ${b}: multiplicamos ${big / 10} × ${small} = ${M(big / 10, small)} y añadimos un cero. Resultado ${prod}.`, escribe: `${a} × ${b} = ${prod}`, foco: foco("factor", [a, b]) });
   else {
-    steps.push({ explica: `Descomponemos ${big} en ${t} + ${u} y multiplicamos cada parte por ${small}.`, escribe: `${a} × ${b} = (${t} + ${u}) × ${small}` });
-    steps.push({ explica: `${t} × ${small} = ${M(t, small)} y ${u} × ${small} = ${M(u, small)}. Sumamos: ${M(t, small)} + ${M(u, small)} = ${prod}.`, escribe: `${M(t, small)} + ${M(u, small)} = ${prod}` });
+    // La descomposición ES la propiedad distributiva: 12 × 4 = (10 + 2) × 4. Se recuadran las dos
+    // partes en que se rompe el número, que es lo que el alumno tiene que ver repartirse.
+    steps.push({ explica: `Descomponemos ${big} en ${t} + ${u} y multiplicamos cada parte por ${small}.`, escribe: `${a} × ${b} = (${t} + ${u}) × ${small}`, foco: foco("distributiva", [t, u], `${big} = ${t} + ${u}`) });
+    steps.push({ explica: `${t} × ${small} = ${M(t, small)} y ${u} × ${small} = ${M(u, small)}. Sumamos: ${M(t, small)} + ${M(u, small)} = ${prod}.`, escribe: `${M(t, small)} + ${M(u, small)} = ${prod}`, foco: foco("columna", [M(t, small), M(u, small)]) });
   }
   return { texto: `${a} × ${b}`, answer: prod, steps };
 }
 function pasosDiv(a, b) {
   if (a % b === 0) {
     const q = a / b;
+    // La división y su comprobación, cada una en su línea y en notación limpia. Escritas juntas —
+    // "84 ÷ 4 = 21 (porque 4 × 21 = 84)"— la línea era una frase: no se podía componer como fórmula
+    // ni marcar nada en ella, y la lección de dividir era la única sin un solo paso animado. Los dos
+    // recuadros van sobre lo mismo, el divisor y el cociente: son los números que, multiplicados,
+    // devuelven el dividendo, y eso es lo que el alumno tiene que ver.
     return { texto: `${a} ÷ ${b}`, answer: q, exacta: true, steps: [
-      { explica: `Dividir ${a} ÷ ${b} es repartir ${a} en ${b} partes iguales. Buscamos el número que por ${b} da ${a}: como ${b} × ${q} = ${a}, cada parte es ${q}.`, escribe: `${a} ÷ ${b} = ${q}   (porque ${b} × ${q} = ${a})` },
+      { explica: `Dividir ${a} ÷ ${b} es repartir ${a} en ${b} partes iguales. Buscamos el número que por ${b} da ${a}: es ${q}.`, escribe: `${a} ÷ ${b} = ${q}`, foco: foco("factor", [b, q]) },
+      { explica: `Lo comprobamos multiplicando: ${b} × ${q} = ${a}. Así que cada parte es ${q}.`, escribe: `${b} × ${q} = ${a}`, foco: foco("factor", [b, q], "comprobación") },
     ] };
   }
   // NO exacta → división larga hasta UN decimal (aproximado, como se ve en la escuela). Se calcula la parte
@@ -1023,9 +1663,9 @@ function pasosDiv(a, b) {
   const dec = Math.floor(resto10 / b);
   const aprox = entero + dec / 10;
   return { texto: `${a} ÷ ${b}`, answer: aprox, exacta: false, aproximado: true, steps: [
-    { explica: `¿Cuántas veces cabe ${b} en ${a}? Cabe ${entero} veces, porque ${b} × ${entero} = ${prod} (y ${b} × ${entero + 1} ya se pasa de ${a}).`, escribe: `${b} × ${entero} = ${prod}` },
-    { explica: `Restamos: ${a} − ${prod} = ${resto}. Como ${resto} es menor que ${b}, la división no es exacta: para sacar un decimal, bajamos un cero y dividimos ${resto10} entre ${b}.`, escribe: `${a} − ${prod} = ${resto}` },
-    { explica: `${resto10} ÷ ${b} cabe ${dec} veces (${b} × ${dec} = ${b * dec}). Ese es el primer decimal.`, escribe: `${resto10} ÷ ${b} ≈ ${dec}` },
+    { explica: `¿Cuántas veces cabe ${b} en ${a}? Cabe ${entero} veces, porque ${b} × ${entero} = ${prod} (y ${b} × ${entero + 1} ya se pasa de ${a}).`, escribe: `${b} × ${entero} = ${prod}`, foco: foco("factor", [b, entero]) },
+    { explica: `Restamos: ${a} − ${prod} = ${resto}. Como ${resto} es menor que ${b}, la división no es exacta: para sacar un decimal, bajamos un cero y dividimos ${resto10} entre ${b}.`, escribe: `${a} − ${prod} = ${resto}`, foco: foco("columna", [a, prod]) },
+    { explica: `${resto10} ÷ ${b} cabe ${dec} veces (${b} × ${dec} = ${b * dec}). Ese es el primer decimal.`, escribe: `${resto10} ÷ ${b} ≈ ${dec}`, foco: foco("factor", [b, dec]) },
     { explica: `Así, con un decimal, ${a} ÷ ${b} ≈ ${entero}.${dec}.`, escribe: `${a} ÷ ${b} ≈ ${entero}.${dec}` },
   ] };
 }
@@ -1055,28 +1695,30 @@ const ARIT = {
   suma: { escena: "suma_resuelta", lista: SUMAS, verbo: "sumar", pasos: pasosSuma,
     simple: ["Hazlo con los dedos o con objetos: si tienes 4 lápices y te dan 3 más, los cuentas todos y son 7. Sumar es solo eso, juntar y contar cuántos hay.", "Con números grandes es lo mismo, solo que por partes: primero juntas las unidades, luego las decenas. Si al juntar unidades te pasas de 9, esa decena que sobra la pasas a la columna de al lado. Nada más."],
     partes: (a, b, r) => `Cada número tiene su nombre: ${a} y ${b} son los SUMANDOS, y ${r} es la SUMA o total.`,
-    rotuloPartes: "partes:  sumando + sumando = suma",
+    rotuloPartes: (a, b, r) => `${a} [sumando] + ${b} [sumando] = ${r} [suma o total]`,
+    regla: "Suma con llevada: si pasa de 9, llevo 1",
     rec: "suma columna por columna de derecha a izquierda; si una columna pasa de 9, escribes las unidades y llevas 1.", concepto: [
     "Sumar es JUNTAR cantidades para saber cuántas hay en total.", "Suma:  juntar cantidades → total",
     "Cuando los números tienen varias cifras, sumamos columna por columna, de derecha a izquierda (primero las unidades, luego las decenas…). Si una columna pasa de 9, escribimos la cifra de las unidades y LLEVAMOS 1 a la siguiente. Veámoslo con un ejemplo."] },
   resta: { escena: "resta_resuelta", lista: RESTAS, verbo: "restar", pasos: pasosResta,
     simple: ["Piénsalo como quitar: tienes 9 caramelos, te comes 5, ¿cuántos quedan? 4. Restar es solo eso, ver qué queda al quitar una parte.", "Con números grandes vas por columnas. Y si arriba tienes menos que abajo, le pides 1 a la columna de la izquierda, que vale 10 y te saca del apuro. Es como cambiar un billete de 10 en monedas para poder pagar."],
     partes: (a, b, r) => `Cada número tiene su nombre: ${a} es el MINUENDO (de donde se quita), ${b} es el SUSTRAENDO (lo que se quita) y ${r} es la DIFERENCIA (lo que queda).`,
-    rotuloPartes: "partes:  minuendo − sustraendo = diferencia",
+    rotuloPartes: (a, b, r) => `${a} [minuendo] - ${b} [sustraendo] = ${r} [diferencia]`,
+    regla: "Resta con préstamo: si falta, pido 1 a la izquierda",
     rec: "resta columna por columna de derecha a izquierda; si arriba hay menos que abajo, pides prestada una unidad (vale 10) a la columna de la izquierda.", concepto: [
     "Restar es QUITAR una cantidad de otra: cuánto queda al sacar una parte.", "Resta:  quitar una cantidad de otra",
     "Restamos columna por columna, de derecha a izquierda. Si arriba hay menos que abajo, pedimos PRESTADA una unidad a la columna de la izquierda, que vale 10. Veámoslo con un ejemplo."] },
   multiplicacion: { escena: "multiplicacion_resuelta", lista: MULTIS, verbo: "multiplicar", pasos: pasosMult,
     simple: ["Multiplicar es sumar lo mismo varias veces: 3 × 4 es 4 + 4 + 4, o sea 12. Si te bloqueas, súmalo y saldrá igual.", "Con un número de dos cifras, pártelo: 12 × 4 es 10 × 4 más 2 × 4, o sea 40 + 8 = 48. Partir el número en decenas y unidades lo vuelve fácil."],
     partes: (a, b, r) => `Cada número tiene su nombre: ${a} y ${b} son los FACTORES, y ${r} es el PRODUCTO.`,
-    rotuloPartes: "partes:  factor × factor = producto",
+    rotuloPartes: (a, b, r) => `${a} [factor] × ${b} [factor] = ${r} [producto]`,
     rec: "descompón el número de dos cifras en decenas y unidades, multiplica cada parte y suma los resultados.", concepto: [
     "Multiplicar es SUMAR el mismo número varias veces: una forma rápida de sumar repetido.", "Multiplicar:  sumar el mismo número varias veces",
     "Para multiplicar por un número de dos cifras, lo descomponemos en decenas y unidades, multiplicamos por cada parte y sumamos. Veámoslo con un ejemplo."] },
   division: { escena: "division_resuelta", lista: DIVIS, verbo: "dividir", pasos: pasosDiv,
     simple: ["Dividir es repartir: 12 caramelos entre 3 niños, ¿cuántos a cada uno? 4. Reparte de uno en uno y cuenta cuántos le tocan a cada uno.", "Y hay un truco: la división es la multiplicación al revés. Para 84 ÷ 4, pregúntate qué número por 4 da 84. Si sabes multiplicar, ya sabes dividir."],
     partes: (a, b, r) => `Cada número tiene su nombre: ${a} es el DIVIDENDO (lo que se reparte), ${b} es el DIVISOR (entre cuántos) y ${r} es el COCIENTE (lo que toca a cada uno).`,
-    rotuloPartes: "partes:  dividendo ÷ divisor = cociente",
+    rotuloPartes: (a, b, r) => `${a} [dividendo] ÷ ${b} [divisor] = ${r} [cociente]`,
     rec: "busca el número que, multiplicado por el divisor, da el total (la división es la inversa de multiplicar).", concepto: [
     "Dividir es REPARTIR una cantidad en partes iguales, o ver cuántas veces cabe un número en otro.", "Dividir:  repartir en partes iguales",
     "Dividir es la operación INVERSA de multiplicar: buscamos el número que, multiplicado por el divisor, da el total. Veámoslo con un ejemplo."] },
@@ -1166,23 +1808,57 @@ function aritmeticaLSG(opts, cfg) {
   });
   const dir = [{ tipo: "avatar", accion: "sonreir" }];
   if (opts.concepto) {
-    dir.push({ tipo: "hablar", texto: cfg.concepto[0], _mod: "concepto" });
-    dir.push({ tipo: "pizarra", accion: "escribir", contenido: cfg.concepto[1] });
+    // Cada línea se escribe cuando EMPIEZA la frase que la explica, no cuando termina (ver dirsConcepto).
+    dir.push({ tipo: "pizarra", accion: "escribir", contenido: cfg.concepto[1], _mod: "concepto" });
+    dir.push({ tipo: "hablar", texto: cfg.concepto[0] });
     // CÓMO SE LLAMA CADA NÚMERO. Petición del cliente: "debe enseñar las partes de una resta
     // (minuendo, sustraendo y diferencia)". Es vocabulario básico del tema y no se enseñaba en
     // ninguna de las cuatro operaciones. Se dice sobre el ejemplo concreto que se va a resolver,
     // para que el nombre quede pegado a un número que el alumno está viendo.
-    if (cfg.rotuloPartes) dir.push({ tipo: "pizarra", accion: "escribir", contenido: cfg.rotuloPartes });
+    // Los nombres van sobre los NÚMEROS que el tutor acaba de decir, no sobre un
+    // esquema abstracto: el alumno oye "24 y 17 son los sumandos" y ve el 24 y
+    // el 17 rotulados, en vez de tener que emparejarlos de memoria.
+    if (cfg.rotuloPartes) {
+      dir.push({ tipo: "pizarra", accion: "escribir", contenido: cfg.rotuloPartes(...parseAB(E.texto), E.answer) });
+    }
     if (cfg.partes) dir.push({ tipo: "hablar", texto: cfg.partes(...parseAB(E.texto), E.answer) });
-    dir.push({ tipo: "hablar", texto: cfg.concepto[2], _mod: "regla" });
+    // La fase de Reglas ESCRIBE la regla que está explicando, como ya hacen
+    // derivadas y factorización. Sin esta línea la pizarra no tenía nada del
+    // tema y componía la primera tarjeta del catálogo: el tutor explicaba la
+    // suma llevando y en pantalla aparecía "Jerarquía de operaciones".
+    // Y la escribe ANTES de explicarla, para que se vea mientras se oye.
+    if (cfg.regla) dir.push({ tipo: "pizarra", accion: "escribir", contenido: cfg.regla, _mod: "regla" });
+    dir.push({ tipo: "hablar", texto: cfg.concepto[2], ...(cfg.regla ? {} : { _mod: "regla" }) });
   }
+  // En suma y resta, el enunciado ES la cuenta en columna: toda la animación ocurre sobre él, con
+  // un recuadro por columna. En multiplicar y dividir, lo que se anima son los pasos.
+  const enColumna = op === "suma" || op === "resta";
+  const abreEjemplo = `Vamos a ${cfg.verbo} ${E.texto} paso a paso.`;
   dir.push(
-    { tipo: "hablar", texto: `Vamos a ${cfg.verbo} ${E.texto} paso a paso.`, _mod: opts.concepto ? "ejemplo_guiado" : undefined },
-    { tipo: "pizarra", accion: "escribir", contenido: E.texto },
+    { tipo: "hablar", texto: abreEjemplo, _mod: opts.concepto ? "ejemplo_guiado" : undefined },
+    escribePaso(E.texto, enColumna ? foco("columna", parseAB(E.texto)) : null, abreEjemplo),
     { tipo: "esperar", segundos: 1 },
   );
-  for (const s of E.steps) { dir.push({ tipo: "hablar", texto: s.explica }); dir.push({ tipo: "pizarra", accion: "escribir", contenido: s.escribe }); }
-  dir.push({ tipo: "hablar", texto: `Así, ${E.texto} ${eq} ${E.answer}. Ahora te toca a ti.` });
+  for (const s of E.steps) {
+    // LA NOTA, ANTES DE SU FRASE. El motor hablaba y escribía después, así que la
+    // nota de las unidades aparecía cuando la voz ya iba por las decenas: el
+    // cliente lo fotografió en 234 + 178 —"el panel derecho recién despliega la
+    // nota de las unidades"— y pidió "sincronía estricta con la columna que se
+    // está remarcando". Se escribe al EMPEZAR la frase que la explica, como en
+    // el concepto y en el desglose.
+    dir.push(escribePaso(s.escribe, s.foco ?? null, s.explica));
+    dir.push({ tipo: "hablar", texto: s.explica });
+    // La columna recién contada se queda a la vista un segundo más antes de pasar a la siguiente.
+    dir.push({ ...PAUSA_LECTURA });
+  }
+  // El cierre: la cuenta igualada a su resultado, enmarcado. En suma y resta la pizarra animada ya
+  // enmarca el total dentro de la propia cuenta en columna —es la misma operación—; esta línea es la
+  // que lo deja enmarcado también en el desarrollo de la pizarra clásica.
+  dir.push(
+    ...cierreDelEjercicio(`${E.texto} ${eq} ${E.answer}`, String(E.answer), `Así, ${E.texto} ${eq} ${E.answer}. Resultado final: ${E.answer}.`),
+    { tipo: "hablar", texto: "Ahora te toca a ti." },
+    { ...PAUSA_LECTURA },
+  );
   dir.push({ tipo: "pizarra", accion: "escribir", contenido: `${P.texto} = ?` });
   dir.push({ tipo: "preguntar", texto: pregArit(P), respuesta: String(P.answer), esperar_respuesta: true, si_correcto: "felicitar", si_incorrecto: "mostrar_otro_ejemplo" });
   if (opts.seguimiento && !opts.practica) aperturaEjemplo(dir, `Vamos con otro: ${E.texto}.`, E.texto);
@@ -1209,6 +1885,8 @@ const LINEALES = {
   // denominador. Todas con solución entera.
   dificil: ["2(x + 3) = 16", "5x - 7 = 2x + 5", "3(x - 2) + 4 = 19", "x/2 + 5 = 12",
             "2(x + 4) = 3x - 1", "x/3 + 7 = 12", "4x + 3x - 5 = 30", "6x + 5x - 8 = 25"],
+  experto: ["3(2x - 1) + 4 = 5x + 9", "2(3x + 5) = 4(x + 7)", "5x/2 - 3 = 2x + 6",
+            "4(x - 3) + 2x = 3(x + 5)", "7x - 2(x + 4) = 3x + 10", "x/4 + x/2 = 9"],
 };
 // Pool de ecuaciones con x en AMBOS lados. Si el EJEMPLO que trae el alumno es de dos lados ("5x - 7 = 2x + 5"),
 // la PRÁCTICA debe ser también de dos lados (MISMO tipo). El pool LINEALES es de un solo lado, así que un
@@ -1216,6 +1894,304 @@ const LINEALES = {
 // "el problema dado y el ejemplo de práctica son de tipo distinto". Mismo pool que altEquationFrom (PRE Light).
 const LINEALES_DOS_LADOS = ["4x - 3 = 2x + 5", "3x + 1 = x + 7", "5x - 2 = 3x + 6", "6x - 5 = 2x + 7", "4x + 1 = x + 10", "5x - 4 = 2x + 5", "3x + 2 = x + 8", "7x - 6 = 3x + 6"];
 const esDosLados = (eq) => /x[^=]*=[^=]*x/.test(canonExpr(eq || ""));
+// EL REPARTO DE UN PARÉNTESIS, CONTADO FOCO A FOCO.
+//
+// "2(x + 4) = 3x - 1": el cliente pidió que la animación complete la distribución de LOS DOS términos
+// —2 × x y 2 × 4— antes de dar el resultado. La pizarra sigue a la voz, así que cada foco necesita su
+// frase: estas son LAS MISMAS que pone en su pie `escenaDeDistributiva` (lib/leccion/animacion.ts). Se
+// repiten aquí porque este motor no importa la librería de la interfaz —igual que TIPOS_OPERACION en
+// preLight—, y la suite comprueba que ambas digan exactamente lo mismo para todo el catálogo.
+function terminosDelParentesis(s) {
+  const out = [];
+  const re = /([+-]?)(\d*)([a-zA-Z]?)/g;
+  let consumido = 0, m;
+  while ((m = re.exec(s)) !== null) {
+    if (m[0] === "") { re.lastIndex++; continue; }
+    if (m.index !== consumido) return null;
+    consumido = m.index + m[0].length;
+    if (!m[2] && !m[3]) return null;
+    out.push({ signo: m[1] === "-" ? -1 : 1, coef: m[2] === "" ? 1 : Number(m[2]), v: m[3] || "" });
+  }
+  if (consumido !== s.length || out.length < 2 || out.length > 3) return null;
+  if (new Set(out.map((t) => t.v).filter(Boolean)).size > 1) return null;
+  return out;
+}
+const terminoPor = (t, f) => {
+  const v = t.coef * f;
+  if (!t.v) return String(v);
+  if (v === 1) return t.v;
+  if (v === -1) return `-${t.v}`;
+  return `${v}${t.v}`;
+};
+export function locucionesDistributiva(texto) {
+  const limpio = String(texto ?? "").replace(/[−–—]/g, "-").replace(/\s+/g, "");
+  const m = limpio.match(/^(-?\d+)\(([^()]+)\)(?:=(.+))?$/);
+  if (!m) return null;
+  const factor = Number(m[1]);
+  const ts = terminosDelParentesis(m[2]);
+  if (!Number.isFinite(factor) || factor === 0 || !ts) return null;
+  // Alex.pdf (vídeo 0:27): narrar LO QUE HAY EN Ambiente 2, no otra frase.
+  // «Multiplicamos el 2 por cada término: 2 por x es 2x, y 2 por 3 es 6.
+  //  Por eso obtenemos 2x + 6.»
+  const nombre = (t) => {
+    const cuerpo = t.v ? `${t.coef === 1 ? "" : t.coef}${t.v}` : String(t.coef);
+    return `${t.signo === -1 ? "-" : ""}${cuerpo}`;
+  };
+  const frases = ts.map((t, i) => {
+    const prod = terminoPor(t, factor * t.signo);
+    const trozo = `${factor} por ${nombre(t)} es ${prod}`;
+    if (i === 0) return `Multiplicamos el ${factor} por cada término: ${trozo},`;
+    if (i === ts.length - 1) return `y ${trozo}.`;
+    return `y ${trozo},`;
+  });
+  const expandido = ts.map((t, i) => {
+    const val = terminoPor(t, factor * t.signo);
+    return `${val.startsWith("-") ? " - " : i > 0 ? " + " : ""}${val.replace(/^-/, "")}`;
+  }).join("").replace(/\s+/g, " ").trim().replace(/^-\s+/, "-");
+  const derecho = String(texto ?? "").split("=").slice(1).join("=").trim();
+  frases.push(`Por eso obtenemos ${expandido}${m[3] && derecho ? ` = ${derecho}` : ""}.`);
+  return frases;
+}
+/**
+ * LA FRASE QUE TACHA.
+ *
+ * El tachado rojo de la cancelacion no se pinta al escribir la resta: se pinta
+ * cuando la voz dice que se cancela. Por eso el paso de despeje se cuenta en
+ * DOS frases —"restamos 6 en ambos lados" y, despues de su pausa, esta— y la
+ * pizarra engancha cada una con su foco.
+ *
+ * Esta frase es la misma, palabra por palabra, que la narracion del foco de
+ * tachado de `escenaDeDespeje`: si dejaran de coincidir, la pizarra tacharia
+ * cuando el tutor ya esta en otra cosa. La bateria hito2 lo comprueba.
+ *
+ * Devuelve `null` si la linea no es "ax + b = c" con b distinto de cero: sin
+ * termino que cancelar no hay nada que tachar.
+ */
+export function locucionCancelacion(texto) {
+  const limpio = String(texto ?? "").replace(/[−–—]/g, "-").replace(/\s+/g, "");
+  const m = limpio.match(/^(-?\d*)([a-zA-Z])([+-]\d+)?=(-?\d+)$/);
+  if (!m) return null;
+  const b = m[3] ? Number(m[3]) : 0;
+  const c = Number(m[4]);
+  if (!b || !Number.isFinite(c)) return null;
+  // Forma: rótulo corto en pizarra/voz de foco; el desglose va en Ambiente 2.
+  return "Se cancelan:";
+}
+
+/**
+ * EL RENGLÓN DE LA CANCELACIÓN, ESCRITO APARTE.
+ *
+ * De "2x + 6 = 16" saca "2x + 6 - 6 = 16 - 6": la misma igualdad con la resta
+ * ya escrita en los dos miembros. El motor la escribe como UNA LÍNEA MÁS, justo
+ * debajo, y sobre ella se dibuja el tachado.
+ *
+ * Lo pidió el cliente así: los pasos no se sobrescriben, se apilan, y al acabar
+ * la explicación tienen que seguir todos en pantalla —la resta escrita Y la
+ * resta cancelada—, como en un cuaderno.
+ *
+ * `null` si la línea no es "ax + b = c" con b distinto de cero.
+ */
+export function lineaCompensada(texto) {
+  const limpio = String(texto ?? "").replace(/[−–—]/g, "-").replace(/\s+/g, "");
+  const m = limpio.match(/^(-?\d*)([a-zA-Z])([+-]\d+)?=(-?\d+)$/);
+  if (!m) return null;
+  const coef = m[1] === "" || m[1] === "+" ? "" : m[1] === "-" ? "-" : m[1];
+  const b = m[3] ? Number(m[3]) : 0;
+  const c = Number(m[4]);
+  if (!b || !Number.isFinite(c)) return null;
+  const abs = Math.abs(b);
+  const signo = b > 0 ? "+" : "-";
+  const contrario = b > 0 ? "-" : "+";
+  return `${coef}${m[2]} ${signo} ${abs} ${contrario} ${abs} = ${c} ${contrario} ${abs}`;
+}
+
+/**
+ * Las dos directivas del segundo tiempo: escribir la línea con la resta ya
+ * puesta y decir que se cancela. Se usan igual en la lección, en el desglose y
+ * en el problema aplicado, para que la pizarra se comporte igual en los tres.
+ */
+function tiempoDeCancelacion(linea, pausa, laResta = "") {
+  const compensada = lineaCompensada(linea);
+  const frase = locucionCancelacion(linea);
+  if (!compensada || !frase) return [];
+  // El término que se cancela, leído de la línea SIN espacios: con espacios el
+  // "+ 5" no casaba, la etiqueta viajaba con un término que no está escrito y
+  // el saneado del servidor la descartaba entera —dejando el renglón sin
+  // tachado—. Lo cazó la batería; aquí queda leído como se escribe.
+  const limpio = String(linea ?? "").replace(/[−–—]/g, "-").replace(/\s+/g, "");
+  const termino = /^-?\d*[a-zA-Z]([+-]\d+)=/.exec(limpio)?.[1];
+  if (!termino) return [];
+  const abs = String(Math.abs(Number(termino)));
+  // UN COMENTARIO POR RENGLÓN, Y EL RENGLÓN JUSTO DEBAJO.
+  //
+  // «Primero se dice qué se hará textualmente, y una línea más abajo se muestra
+  // numéricamente.» El cliente lo dibujó con los dos tiempos separados:
+  //
+  //   Restamos 6:
+  //   2x + 6 − 6 = 16 − 6          ← escrita y enmarcada, sin tachar
+  //   Se cancelan:
+  //   2x + 6̶ − 6̶ = 16 − 6          ← la misma línea, ya con las aspas
+  //
+  // El comentario "Restamos 6:" lo escribe el paso (es su `explica`); aquí van
+  // su renglón, el comentario del tachado y el renglón tachado. Son dos
+  // renglones distintos, así que al acabar los dos siguen a la vista: no se
+  // sobrescribe ninguno.
+  // COMENTARIO → RENGLÓN → VOZ, y otra vez lo mismo para el tachado.
+  //
+  // La voz va DETRÁS de su renglón porque las marcas son animaciones sobre algo
+  // ya escrito: el puntero del aula avanza foco a foco siguiendo lo que se dice,
+  // así que una frase dicha antes de escribir su línea deja ese foco sin su
+  // momento —y el siguiente se lo come—. El comentario de la resta lo escribe el
+  // paso (es su `explica`); aquí van su renglón, su voz, y los tres del tachado.
+  const seCancelan = String(frase).trim();
+  return [
+    escribePaso(compensada, { tipo: "uniforme", terminosFoco: [abs] }, laResta),
+    ...(laResta ? [{ tipo: "hablar", texto: laResta }] : []),
+    ...(pausa ? [{ ...pausa }] : []),
+    explicaEnPizarra(seCancelan),
+    escribePaso(compensada, { tipo: "cancelacion", terminosFoco: [abs] }, seCancelan),
+    { tipo: "hablar", texto: seCancelan },
+    ...(pausa ? [{ ...pausa }] : []),
+  ];
+}
+
+/**
+ * ¿ESTA LÍNEA LLEVA YA LA OPERACIÓN ESCRITA EN LOS DOS MIEMBROS?
+ *
+ * Con la incógnita a los dos lados —"2x + 5 − 3x = 3x + 1 − 3x"— el motor no
+ * fabrica la línea compensada: la escribe como un paso más. Entonces el tachado
+ * no tiene que inventarse nada, sólo volver a escribir ESA línea con las aspas,
+ * y para saberlo basta contar el término: está el original, su opuesto y la
+ * compensación del otro miembro, tres veces en total. En la línea limpia
+ * —"2x + 6 = 16" con término "6"— aparece como mucho dos (el 6 y el 16).
+ */
+function llevaLaOperacionEscrita(texto, termino) {
+  const limpio = String(texto ?? "").replace(/[−–—]/g, "-").replace(/\s+/g, "");
+  const t = String(termino ?? "").replace(/\s+/g, "");
+  if (!t) return false;
+  return limpio.split(t).length - 1 >= 3;
+}
+
+/**
+ * LOS RENGLONES DEL TACHADO, vengan de donde vengan.
+ *
+ * Dos formas de llegar al mismo dibujo: con una constante el motor fabrica aquí
+ * la línea compensada (`tiempoDeCancelacion`); con la incógnita a los dos lados
+ * esa línea ya está escrita arriba y sólo falta repetirla tachada.
+ *
+ * Devuelve [] si este paso no tacha nada: así quien lo llama sabe si tiene que
+ * encabezar el resultado con su propio comentario.
+ */
+function filasDeCancelacion(paso, anterior, pausa) {
+  if (paso?.accion?.tipo !== "cancelacion") return [];
+  const fabricadas = tiempoDeCancelacion(anterior, pausa, paso.explica);
+  if (fabricadas.length) return fabricadas;
+  const termino = paso.accion.terminosFoco?.[0];
+  if (!anterior || !llevaLaOperacionEscrita(anterior, termino)) return [];
+  // El comentario de este renglón ya lo escribió el paso: su `explica` ES
+  // "Se cancelan:". Aquí van su línea tachada y, detrás, la voz que la tacha.
+  return [
+    escribePaso(anterior, paso.accion, paso.explica),
+    { tipo: "hablar", texto: paso.explica },
+    ...(pausa ? [{ ...pausa }] : []),
+  ];
+}
+
+/**
+ * REGLA GENERAL de ecuaciones lineales: el mismo guion para el ejemplo guiado
+ * y para el desglose del segundo ejercicio («resuélvelo» / «no entendí»).
+ *
+ * Comentario → voz → (reparto/taller) → cancelación → Ambiente 2 → ecuación.
+ * Antes el desglose omitía el taller: «para el segundo no hay apoyo auxiliar
+ * en la pantalla 2».
+ */
+function directivasDePasosLineales(sol, { andamiaje = null, pasoEnDuda = -1 } = {}) {
+  const dir = [];
+  const gestoSobre = (k) => sol.steps[k]?.accion ?? null;
+  // LA LÍNEA QUE SE VA A TACHAR SE ESCRIBE PRIMERO LIMPIA.
+  //
+  // Con la incógnita a los dos lados, "2x + 5 − 3x = 3x + 1 − 3x" es un paso del
+  // motor y el paso siguiente la tacha. Escribirla ya tachada juntaba los dos
+  // tiempos en un renglón: se veía el tachado antes de que la voz dijera que se
+  // cancela, y el comentario "Se cancelan:" se quedaba sin renglón propio
+  // debajo. Así que aquí se enmarca (`uniforme`) y el tachado llega después, en
+  // su renglón, con su comentario encima.
+  const gestoDeEscritura = (k) => {
+    const gesto = gestoSobre(k + 1);
+    if (gesto?.tipo !== "cancelacion") return gesto;
+    if (!llevaLaOperacionEscrita(sol.steps[k]?.escribe, gesto.terminosFoco?.[0])) return gesto;
+    return { ...gesto, tipo: "uniforme" };
+  };
+  const apoyoInicial = sol.steps[0]?.apoyo;
+  const reparto = locucionesDistributiva(sol.original);
+  const compases = repartoSincronizado(apoyoInicial, reparto, PAUSA_LECTURA);
+  if (apoyoInicial && !compases) dir.push(...tallerAuxiliar(apoyoInicial));
+
+  sol.steps.forEach((s, k) => {
+    if (andamiaje && (pasoEnDuda < 0 || pasoEnDuda === k)) {
+      dir.push({ tipo: "hablar", texto: andamiaje(s.explica) }, { ...PAUSA_LECTURA });
+    }
+    // Lo que este paso dice del renglón de ARRIBA, antes de abrir el suyo.
+    if (s.dicePrimero) dir.push({ tipo: "hablar", texto: s.dicePrimero }, { ...PAUSA_LECTURA });
+    const ultimo = k === sol.steps.length - 1;
+    // EL RENGLÓN DEL PASO QUE TACHA VA PEGADO A SU COMENTARIO, y su voz detrás:
+    // los dos tiempos —la resta escrita y la resta tachada— se componen aquí
+    // enteros, cada uno con su comentario encima y su frase debajo.
+    const tachado = filasDeCancelacion(s, k === 0 ? sol.original : sol.steps[k - 1]?.escribe, PAUSA_LECTURA);
+    // El comentario del paso, encima del primer renglón que escribe.
+    //
+    // En el último paso ese renglón es el cierre, y su rótulo —"Resultado:"— lo
+    // escribe `cierreDelEjercicio`: repetirlo aquí dejaría dos comentarios
+    // seguidos. Salvo que el paso además tache: entonces su `explica` encabeza
+    // la resta escrita —"Restamos 5:"— y hace falta igual, como en "x + 5 = 12",
+    // donde cancelar es el único paso y es también el último.
+    if (s.explica && (!ultimo || tachado.length)) dir.push(explicaEnPizarra(s.explica));
+    dir.push(...tachado);
+    // LA VOZ DEL PASO VA DETRÁS DE SU RENGLÓN.
+    //
+    // Comentario → renglón → voz, el mismo orden en todos los pasos. Detrás
+    // porque las marcas son animaciones sobre lo ya escrito: el aula sigue la
+    // voz foco a foco, así que una frase dicha antes de escribir su línea deja
+    // ese foco sin momento y el puntero se lo come con el renglón siguiente.
+    // Era exactamente lo que pasaba con la división: «Dividimos entre 2:» sonaba
+    // con "2x = 10" delante, no con la fracción.
+    //
+    // EL ÚLTIMO PASO NO DICE SU ETIQUETA: la escribe y deja hablar al cierre.
+    //
+    // "Resultado:" es el rótulo con el que el cliente encabezó la última línea,
+    // y como frase no corresponde a ninguna marca de la pizarra. Dicha en voz
+    // alta, el puntero del aula —que avanza buscando el foco que nombra lo que
+    // se oye— no encontraba ninguno y se quedaba atrás: lo ya explicado volvía a
+    // figurar como pendiente y la pizarra parecía adelantar el final. El cierre
+    // sí trae su frase —"¡Y listo! Resultado final: x = 5."— y su renglón.
+    const voz =
+      ultimo || (k === 0 && reparto) || tachado.length
+        ? []
+        : [{ tipo: "hablar", texto: s.explica }, { ...PAUSA_LECTURA }];
+    const cierraElReparto = k === 0 && reparto ? reparto[reparto.length - 1] : null;
+    if (k === 0 && reparto) {
+      if (compases) dir.push(...compases);
+      else for (const frase of reparto.slice(0, -1)) dir.push({ tipo: "hablar", texto: frase }, { ...PAUSA_LECTURA });
+    }
+    if (!(k === 0 && apoyoInicial)) dir.push(...tallerAuxiliar(s.apoyo));
+    // EL RESULTADO TAMBIÉN LLEVA SU COMENTARIO ENCIMA.
+    //
+    // Cuando el paso tacha, su `explica` —"Restamos 6:"— ya encabeza el renglón
+    // de la resta, así que lo que queda debajo necesita el suyo. Son las dos
+    // palabras con las que el cliente lo rotuló: "Nos queda:" en mitad del
+    // desarrollo y "Resultado:" cuando ese renglón es el final.
+    if (tachado.length && !ultimo) dir.push(explicaEnPizarra("Nos queda:"));
+    if (ultimo) {
+      dir.push(...cierreDelEjercicio(s.escribe, sol.answer, `¡Y listo! Resultado final: ${sol.varName} = ${sol.answer}.`));
+    } else {
+      dir.push(escribePaso(s.escribe, gestoDeEscritura(k), sol.steps[k + 1]?.explica));
+      dir.push(...voz);
+      if (cierraElReparto) dir.push({ tipo: "hablar", texto: cierraElReparto }, { ...PAUSA_LECTURA });
+    }
+  });
+  return dir;
+}
+
 export function linealResueltaLSG(opts = {}) {
   let { ejemplo, practica } = elegirBoton(LINEALES, opts, "lineal", formaLineal);
   // Si el EJEMPLO tiene x en AMBOS lados, la práctica debe ser del MISMO tipo (dos lados), elegida de forma
@@ -1243,20 +2219,30 @@ export function linealResueltaLSG(opts = {}) {
   // ENSEÑAR el tema ("enséñame ecuaciones lineales"): primero el CONCEPTO y la REGLA, no saltar directo
   // a resolver un ejercicio (queja del cliente: "pido que me enseñe y de frente va a los ejercicios").
   if (opts.concepto) {
-    dir.push({ tipo: "hablar", texto: "Una ecuación lineal, o de primer grado, es una igualdad donde la incógnita (la x) está elevada solo a la 1: no tiene x² ni raíces. Resolverla significa encontrar el valor de x que hace verdadera la igualdad.", _mod: "concepto" });
-    dir.push({ tipo: "pizarra", accion: "escribir", contenido: "Ecuación lineal:  a·x + b = c" });
-    dir.push({ _mod: "regla", tipo: "hablar", texto: "La regla para hallar la x es despejarla: los números que la acompañan pasan al otro lado con la operación inversa (lo que suma, resta; lo que resta, suma; lo que multiplica, divide), hasta dejar la x sola. Veámoslo con un ejemplo." });
+    // Primero se escribe y luego se cuenta, para que la línea esté a la vista mientras se oye.
+    dir.push({ tipo: "pizarra", accion: "escribir", contenido: "Ecuación lineal:  a·x + b = c", _mod: "concepto" });
+    dir.push({ tipo: "hablar", texto: "Una ecuación lineal, o de primer grado, es una igualdad donde la incógnita (la x) está elevada solo a la 1: no tiene x² ni raíces. Resolverla significa encontrar el valor de x que hace verdadera la igualdad." });
+    // Y la ESCRIBE, nombrando la propiedad del catálogo que se está aplicando:
+    // sin esta línea la pizarra componía la primera tarjeta del tema, que no
+    // era la que el tutor estaba explicando. La frase NOMBRA esa misma
+    // propiedad: antes hablaba de "despejar" sin decir su nombre, y lo escrito
+    // y lo dicho no se reconocían como la misma cosa.
+    dir.push({ _mod: "regla", tipo: "pizarra", accion: "escribir", contenido: "Propiedad uniforme de la suma: lo mismo a los dos lados" });
+    dir.push({ tipo: "hablar", texto: "La regla para despejar la x es la PROPIEDAD UNIFORME: lo que hagas a un lado del igual, hazlo también al otro. Por eso lo que suma pasa restando, lo que resta pasa sumando y lo que multiplica pasa dividiendo, hasta dejar la x sola. Veámoslo con un ejemplo." });
   }
+  // Cada línea se etiqueta con el gesto que el paso SIGUIENTE hace sobre ella: sobre "2x + 5 = 15"
+  // se cancela el 5, sobre "2x = 10" se divide entre 2. La última —"x = 5"— es el resultado y no se
+  // opera en ella, así que va sin etiqueta.
+  const gestoSobre = (k) => sol.steps[k]?.accion ?? null;
   dir.push(
     { tipo: "hablar", texto: `Vamos a resolver ${sol.original} paso a paso. La meta es dejar la ${sol.varName} sola en un lado del igual.`, _mod: opts.concepto ? "ejemplo_guiado" : undefined },
-    { tipo: "pizarra", accion: "escribir", contenido: sol.original },
+    escribePaso(sol.original, gestoSobre(0), sol.steps[0]?.explica),
     { tipo: "esperar", segundos: 1 },
+    // Misma regla general que el desglose del segundo ejercicio: comentarios,
+    // reparto y taller de Ambiente 2 en cada paso con apoyo.
+    ...directivasDePasosLineales(sol),
   );
-  for (const s of sol.steps) {
-    dir.push({ tipo: "hablar", texto: s.explica });
-    dir.push({ tipo: "pizarra", accion: "escribir", contenido: s.escribe });
-  }
-  dir.push({ tipo: "hablar", texto: `Comprobado: ${sol.varName} = ${sol.answer}. Ahora te toca a ti con otra ecuación parecida.` });
+  dir.push({ tipo: "hablar", texto: "Ahora te toca a ti con otra ecuación parecida." }, { ...PAUSA_LECTURA });
   dir.push({ tipo: "pizarra", accion: "escribir", contenido: solP.original });
   dir.push({ tipo: "preguntar", texto: `¿Cuánto vale ${solP.varName} en ${solP.original}? Escribe solo el número.`, respuesta: solP.answer, esperar_respuesta: true, si_correcto: "felicitar", si_incorrecto: "mostrar_otro_ejemplo" });
   if (opts.seguimiento && !opts.practica) aperturaEjemplo(dir, `Vamos con otra ecuación: ${sol.original}.`, sol.original);
@@ -1271,7 +2257,37 @@ const DERIVADAS = {
   facil: ["2x", "3x", "x²", "5x", "x³", "4x"],
   normal: ["x²", "2x³", "3x²", "x⁴", "5x²", "4x³", "2x⁴", "x³"],
   dificil: ["3x⁴ - 2x²", "2x³ + 5x", "4x³ - 3x² + 2x", "5x⁴ + 2x³", "x⁴ - 6x² + 9x", "3x⁵ - 4x²"],
+  experto: ["2x⁵ - 3x⁴ + x²", "6x⁴ - 5x³ + 2x", "x⁵ - 4x³ + 7x²", "4x⁶ - 2x⁴ + 3x", "5x⁵ + 3x³ - 8x", "7x⁴ - 6x² + 5x"],
 };
+// El foco de la regla de la potencia sobre un monomio a·xⁿ: el coeficiente (si se escribe), el
+// exponente y su producto. Sólo términos que aparecen escritos: el 1 de "x²" no está, y en "2x" el
+// exponente tampoco.
+// El foco de una diferencia de cuadrados: el número que se resta y su raíz, que es la que aparece en
+// los dos factores ("x² - 9 = (x - 3)(x + 3)": el 9 y el 3). Sólo en la forma pura; con un factor
+// común delante ("2(x - 2)(x + 2)") hay otro gesto antes, y va sin etiqueta.
+function focoDiferenciaDeCuadrados(expresion, factorizada) {
+  const f = String(factorizada ?? "").match(/^\((.+?) - (\d+)\)\((.+?) \+ (\d+)\)$/);
+  const c = String(expresion ?? "").match(/-\s*(\d+)\s*$/);
+  if (!f || !c || f[1] !== f[3] || f[2] !== f[4]) return null;
+  if (Number(f[2]) ** 2 !== Number(c[1])) return null;
+  return foco("factor", [c[1], f[2]], `${c[1]} = ${f[2]}²`);
+}
+function focoDePotencia(pm) {
+  if (!pm) return null;
+  const a = Math.abs(pm.a);
+  if (pm.n > 1) {
+    // La etiqueta sólo puede hablar de lo que está ESCRITO. En "x²" no hay
+    // ningún 1 que multiplicar —el coeficiente no se escribe—, así que la
+    // etiqueta es el gesto, "× 2", como la de una amplificación; con
+    // coeficiente a la vista sí se muestra la cuenta entera, "2 × 3 = 6".
+    return foco(
+      "factor",
+      [...(a !== 1 ? [a] : []), pm.n, a * pm.n],
+      a !== 1 ? `${pm.a} × ${pm.n} = ${pm.a * pm.n}` : `× ${pm.n}`,
+    );
+  }
+  return a !== 1 ? foco("factor", [a]) : null;
+}
 function partesMonomio(m) {
   const s = canonExpr(m).replace(/\*/g, "");
   const mm = s.match(/^([+-]?\d*)x(?:\^(\d+))?$/);
@@ -1322,9 +2338,24 @@ export function derivadaResueltaLSG(opts = {}) {
   if (opts.reglaSuma) dir.push({ tipo: "hablar", texto: "Y así se suman y se restan las derivadas: la derivada de una SUMA es la suma de las derivadas, y la de una RESTA, la resta de las derivadas. Por eso un polinomio se deriva término a término, cada uno por su cuenta, y luego se juntan con sus signos." });
   const desglose = pm ? null : desglosePolinomio(ejemplo);
   if (desglose) dir.push({ tipo: "pizarra", accion: "escribir", contenido: `Término a término:  ${desglose.join("   ·   ")}` });
+  // El cierre del ejercicio: "¡Y listo! Resultado final: …", con el resultado enmarcado.
+  const cierre = `¡Y listo! Resultado final: la derivada de ${ejemplo} es ${derE}.`;
+  const potencia = focoDePotencia(pm);
   dir.push(
-    { tipo: "pizarra", accion: "escribir", contenido: `derivada de ${ejemplo} = ${derE}` },
-    { tipo: "hablar", texto: `Así, la derivada de ${ejemplo} es ${derE}. Ahora te toca a ti.` },
+    // Con su rótulo encima, como el resto del hilo: «primero se dice qué se hará
+    // textualmente, y una línea más abajo se muestra numéricamente».
+    explicaEnPizarra("Resultado:"),
+    // La regla de la potencia, a la vista: se recuadran el coeficiente, el exponente que baja y el
+    // coeficiente nuevo que sale de multiplicarlos, y DESPUÉS se enmarca el resultado (`final`): esta
+    // línea es a la vez el paso y la respuesta. En un polinomio no hay un único exponente que bajar, así
+    // que la línea es sólo el cierre.
+    potencia
+      ? escribePaso(`derivada de ${ejemplo} = ${derE}`, { ...potencia, final: true }, explica)
+      : escribePaso(`derivada de ${ejemplo} = ${derE}`, foco("resultado", [derE]), cierre),
+    { tipo: "hablar", texto: cierre },
+    { ...PAUSA_LECTURA },
+    { tipo: "hablar", texto: "Ahora te toca a ti." },
+    { ...PAUSA_LECTURA },
     { tipo: "pizarra", accion: "escribir", contenido: practica },
     { tipo: "preguntar", texto: `¿Cuál es la derivada de ${practica}?`, respuesta: derP, esperar_respuesta: true, si_correcto: "felicitar", si_incorrecto: "mostrar_otro_ejemplo" },
   );
@@ -1620,6 +2651,7 @@ const FACTORIZ = {
   facil: ["x² - 1", "x² - 4", "x² - 9", "x² - 16"],
   normal: ["x² - 9", "x² - 16", "x² - 25", "x² - 4", "x² - 36", "x² - 49", "x² - 1", "x² - 64"],
   dificil: ["4x² - 25", "9x² - 16", "2x² - 8", "3x² - 27", "16x² - 9", "5x² - 45"],
+  experto: ["25x² - 49", "36x² - 121", "8x² - 72", "12x² - 108", "49x² - 64", "18x² - 50"],
 };
 // Explicación CORRECTA de la identificación de a y b según el caso (con coeficiente, a NO es "x").
 // Antes se decía siempre "a = x y b = √N", falso para "4x² - 25" (a = 2x) y para "2x² - 8" (factor común).
@@ -1640,6 +2672,53 @@ function explicaDifCuadrados(expr) {
   }
   return null;
 }
+/**
+ * Qué técnica de factorización pide una expresión.
+ *
+ * La escalera de dificultad ya no repite diferencia de cuadrados con números
+ * más grandes: cambia de técnica. Anunciar "es una diferencia de cuadrados"
+ * ante un trinomio sería enseñar la regla equivocada, así que el tutor nombra
+ * la que toca.
+ */
+function tecnicaDeFactorizacion(expr) {
+  const pasos = factorizacionPasos(`factoriza ${expr}`);
+  if (pasos) return "diferencia";
+  const factor = computeFactorization(`factoriza ${expr}`);
+  if (!factor) return null;
+  return /^\d*[a-z]\(/.test(String(factor).replace(/\s+/g, "")) ? "comun" : "trinomio";
+}
+
+/** Cómo se le pide la respuesta al alumno, según la técnica que toca. */
+function comoEscribirla(expr) {
+  return tecnicaDeFactorizacion(expr) === "comun"
+    ? "Saca el factor común."
+    : "Escríbelo como producto de dos paréntesis.";
+}
+
+/** La regla que el tutor enuncia antes de resolver. */
+function reglaDeFactorizacion(expr) {
+  switch (tecnicaDeFactorizacion(expr)) {
+    case "comun":
+      return 'Aquí los dos términos comparten un factor: se saca fuera del paréntesis. La regla es ab + ac = a(b + c).';
+    case "trinomio":
+      return 'Es un trinomio: buscamos dos números que sumen el coeficiente del término de en medio y multiplicados den el último. La regla es x² + (p+q)x + pq = (x + p)(x + q).';
+    default:
+      return 'Es una "diferencia de cuadrados": un cuadrado menos otro cuadrado. La regla es a² - b² = (a - b)(a + b).';
+  }
+}
+
+/** Cómo se aplica esa regla a esta expresión concreta. */
+function explicaFactorizacion(expr) {
+  switch (tecnicaDeFactorizacion(expr)) {
+    case "comun":
+      return "Miramos qué hay en los dos términos: ese factor común sale fuera y dentro queda lo que sobra de cada uno.";
+    case "trinomio":
+      return "Buscamos dos números cuya suma sea el coeficiente del término de en medio y cuyo producto sea el último término.";
+    default:
+      return "Identificamos a y b (las raíces de cada cuadrado) y aplicamos la regla.";
+  }
+}
+
 export function factorizacionResueltaLSG(opts = {}) {
   let { ejemplo, practica } = elegirBoton(FACTORIZ, opts, "factorizacion");
   const lista = listaNivel(FACTORIZ, opts.nivel);
@@ -1652,8 +2731,8 @@ export function factorizacionResueltaLSG(opts = {}) {
   const facP = computeFactorization(practica);
   if (opts.practica) return practicaLSG("factorizacion_resuelta", {
     cursores: opts.cursores,
-    reto1: ejemplo, preg: `¿Cómo se factoriza ${ejemplo}? Escríbelo como producto de dos paréntesis.`, resp: facE,
-    reto2: practica, preg2: `¿Cómo se factoriza ${practica}? Escríbelo como producto de dos paréntesis.`, resp2: computeFactorization(practica) || "",
+    reto1: ejemplo, preg: `¿Cómo se factoriza ${ejemplo}? ${comoEscribirla(ejemplo)}`, resp: facE,
+    reto2: practica, preg2: `¿Cómo se factoriza ${practica}? ${comoEscribirla(practica)}`, resp2: computeFactorization(practica) || "",
   });
   const dir = [{ tipo: "avatar", accion: "sonreir" }];
   // ENSEÑAR el tema ("enséñame factorización"): primero el CONCEPTO (qué es factorizar) y la REGLA, y
@@ -1662,16 +2741,26 @@ export function factorizacionResueltaLSG(opts = {}) {
     for (const d of dirsConcepto(varianteConcepto(opts.evitar, CONCEPTO_FACTORIZ))) dir.push(d);
     dir.push({ tipo: "hablar", texto: `Vamos a factorizar ${ejemplo}.`, _mod: "ejemplo_guiado" });
   } else {
-    dir.push({ tipo: "hablar", texto: `Vamos a factorizar ${ejemplo}. Es una "diferencia de cuadrados": un cuadrado menos otro cuadrado. La regla es a² - b² = (a - b)(a + b).` });
+    dir.push({ tipo: "hablar", texto: `Vamos a factorizar ${ejemplo}. ${reglaDeFactorizacion(ejemplo)}` });
   }
+  // El cierre del ejercicio: la factorización enmarcada y anunciada como resultado final.
+  const cierreF = `¡Y listo! Resultado final: ${ejemplo} se factoriza como ${facE}.`;
+  const difCuadrados = focoDiferenciaDeCuadrados(ejemplo, facE);
   dir.push(
     { tipo: "pizarra", accion: "escribir", contenido: ejemplo },
     { tipo: "esperar", segundos: 1 },
-    { tipo: "hablar", texto: explicaDifCuadrados(ejemplo) || "Identificamos a y b (las raíces de cada cuadrado) y aplicamos la regla." },
-    { tipo: "pizarra", accion: "escribir", contenido: `${ejemplo} = ${facE}` },
-    { tipo: "hablar", texto: `Así, ${ejemplo} se factoriza como ${facE}. Ahora te toca a ti con otra parecida.` },
+    { tipo: "hablar", texto: explicaDifCuadrados(ejemplo) || explicaFactorizacion(ejemplo) },
+    // Con su rótulo encima, como el resto del hilo.
+    explicaEnPizarra("Resultado:"),
+    difCuadrados
+      ? escribePaso(`${ejemplo} = ${facE}`, { ...difCuadrados, final: true }, explicaDifCuadrados(ejemplo) || explicaFactorizacion(ejemplo))
+      : escribePaso(`${ejemplo} = ${facE}`, foco("resultado", [facE]), cierreF),
+    { tipo: "hablar", texto: cierreF },
+    { ...PAUSA_LECTURA },
+    { tipo: "hablar", texto: "Ahora te toca a ti con otra parecida." },
+    { ...PAUSA_LECTURA },
     { tipo: "pizarra", accion: "escribir", contenido: practica },
-    { tipo: "preguntar", texto: `¿Cómo se factoriza ${practica}? Escríbelo como producto de dos paréntesis.`, respuesta: facP, esperar_respuesta: true, si_correcto: "felicitar", si_incorrecto: "mostrar_otro_ejemplo" },
+    { tipo: "preguntar", texto: `¿Cómo se factoriza ${practica}? ${comoEscribirla(practica)}`, respuesta: facP, esperar_respuesta: true, si_correcto: "felicitar", si_incorrecto: "mostrar_otro_ejemplo" },
   );
   if (opts.seguimiento && !opts.practica) aperturaEjemplo(dir, `Vamos con otra expresión: ${ejemplo}.`, ejemplo);
   if (opts.mantener) aperturaReexplicacion(dir, SIMPLE_FACTORIZ, opts.simplificacion);
@@ -1708,10 +2797,15 @@ export function linealAplicadaLSG(opts = {}) {
     { tipo: "pizarra", accion: "escribir", contenido: sol.original },
     { tipo: "esperar", segundos: 1 },
   ];
-  for (const s of sol.steps) {
+  sol.steps.forEach((s, k) => {
     dir.push({ tipo: "hablar", texto: s.explica });
+    // También aquí el despeje se cuenta en dos tiempos: se escribe la resta en
+    // los dos lados y, con la frase siguiente, se tacha lo que se cancela.
+    if (s.accion?.tipo === "cancelacion") {
+      dir.push(...tiempoDeCancelacion(k === 0 ? sol.original : sol.steps[k - 1]?.escribe, null));
+    }
     dir.push({ tipo: "pizarra", accion: "escribir", contenido: s.escribe });
-  }
+  });
   dir.push({ tipo: "hablar", texto: `Así, x vale ${sol.answer}: la ecuación nos dio el dato que faltaba. Ahora te toca a ti.` });
   dir.push({ tipo: "hablar", texto: `${c.histP} Resuélvela.` });
   dir.push({ tipo: "pizarra", accion: "escribir", contenido: solP.original });
@@ -2218,8 +3312,7 @@ export function partesLSG(tema, opts = {}) {
     const [pregTxt, resp] = PREG_PARTES[tema](a, b);
     dir.push(
       { tipo: "hablar", texto: `Vamos a ver cómo se llama cada parte de una ${NOMBRE_PARTE[tema]}. Lo miramos sobre ${E.texto}.` },
-      { tipo: "pizarra", accion: "escribir", contenido: `${E.texto} ${eq} ${E.answer}` },
-      { tipo: "pizarra", accion: "escribir", contenido: cfg.rotuloPartes },
+      { tipo: "pizarra", accion: "escribir", contenido: cfg.rotuloPartes(a, b, E.answer) },
       { tipo: "hablar", texto: cfg.partes(a, b, E.answer) },
       { tipo: "hablar", texto: "Saber cómo se llama cada número te sirve para entender los enunciados: cuando te pidan «halla la diferencia» o «halla el producto», ya sabrás qué operación te están pidiendo." },
       { tipo: "preguntar", texto: pregTxt, respuesta: resp, esperar_respuesta: true, si_correcto: "felicitar", si_incorrecto: "mostrar_otro_ejemplo" },
@@ -2252,7 +3345,7 @@ function pidePartesTema(nq) {
     || /\bterminos\s+de\s+(?:una?|la|el)\b/.test(nq);
 }
 
-export function leccionBotonLSG({ query = "", seguimiento = "", contexto = "", currentTopic = "", previo = "", historial = [], cursores = null } = {}) {
+export function leccionBotonLSG({ query = "", seguimiento = "", contexto = "", currentTopic = "", previo = "", historial = [], cursores = null, nivelDePartida = "" } = {}) {
   // Normaliza los guiones/menos unicode ("−" U+2212, "–", "—", "‐"…) a "-" ASCII EN EL PUNTO DE ENTRADA, para
   // que TODOS los generadores y clasificadores deterministas (lineal, aritmética, factorización, intención)
   // vean texto ASCII. Sin esto, una ecuación tecleada con "−" resolvía/mostraba la ecuación equivocada.
@@ -2275,16 +3368,21 @@ export function leccionBotonLSG({ query = "", seguimiento = "", contexto = "", c
   const SEG_OTRO = new Set(["continuacion", "practicar", "resolver_otro"]);
   // "más fácil"/"más difícil" son seguimientos de NIVEL del tema activo: se mantiene el tema y se cambia
   // la lista de ejercicios a la del nivel pedido (antes caían a Gemini y devolvían algo trivial).
-  const SEG_NIVEL = { mas_facil: "facil", mas_dificil: "dificil" };
+  // PROGRESIÓN GRADUAL. Antes esto era un salto absoluto: "más difícil" ponía el nivel en "dificil" de
+  // una vez y ahí se quedaba, así que pulsarlo otra vez no subía nada y el alumno oscilaba entre los
+  // mismos ejercicios. Ahora es un PELDAÑO: se sube o se baja uno respecto del nivel en el que está,
+  // y hay un cuarto nivel por encima para que la escalera tenga a dónde seguir. El valor se resuelve
+  // más abajo, cuando ya se conoce el nivel actual.
+  const SEG_PASO = { mas_facil: -1, mas_dificil: +1 };
   // NIVEL también por TEXTO libre: "dame ejercicios MÁS COMPLEJOS", "algo más difícil", "números de 8
   // dígitos", "más avanzados" → nivel difícil; "más fácil/sencillo/básico" → fácil. (Queja del cliente:
   // pedía ejercicios "más complejos, como dividir números de 8 dígitos" y recibía uno trivial.)
   const nqNivel = normBoton(query);
-  const nivelPedido = SEG_NIVEL[seguimiento]
-    || (/\bmas\s+f[aá]cil|sencill|b[aá]sic|\bsimple/.test(nqNivel) ? "facil"
-      : /\bmas\s+(dif[ií]cil|complej|complicad|avanzad|dur)|\bcomplej|\bavanzad|\bdif[ií]cil|\d+\s*d[ií]gitos|numeros?\s+grandes|\bmas\s+grandes/.test(nqNivel) ? "dificil"
-      : null);
-  const esSeg = SEG_OTRO.has(seguimiento) || !!SEG_NIVEL[seguimiento];
+  const pasoPedido = SEG_PASO[seguimiento]
+    || (/\bmas\s+f[aá]cil|sencill|b[aá]sic|\bsimple/.test(nqNivel) ? -1
+      : /\bmas\s+(dif[ií]cil|complej|complicad|avanzad|dur)|\bcomplej|\bavanzad|\bdif[ií]cil|\d+\s*d[ií]gitos|numeros?\s+grandes|\bmas\s+grandes/.test(nqNivel) ? +1
+      : 0);
+  const esSeg = SEG_OTRO.has(seguimiento) || !!SEG_PASO[seguimiento];
   // EL NIVEL SE RECUERDA. Antes se deducía SOLO de la consulta actual, así que "dame ejercicios más
   // complejos" duraba UN turno: el siguiente "otro ejemplo" volvía a nivel normal sin avisar. En
   // derivadas eso se nota mucho, porque los polinomios están en el nivel difícil y los monomios en el
@@ -2296,14 +3394,24 @@ export function leccionBotonLSG({ query = "", seguimiento = "", contexto = "", c
   const CLAVE_NIVEL = "nivel:actual";
   const mNivel = cursorMapa(cursores);
   let nivel;
-  if (nivelPedido) {
-    nivel = nivelPedido;
-    if (mNivel) mNivel[CLAVE_NIVEL] = NIVELES.indexOf(nivel);
-  } else if ((esSeg || seguimiento) && mNivel && Number.isInteger(mNivel[CLAVE_NIVEL])) {
-    nivel = NIVELES[mNivel[CLAVE_NIVEL]] || "normal";      // seguimiento: se mantiene donde estaba
+  const idxGuardado = mNivel && Number.isInteger(mNivel[CLAVE_NIVEL]) ? mNivel[CLAVE_NIVEL] : null;
+  if (pasoPedido) {
+    // Un peldaño arriba o abajo desde donde estaba, sin salirse de la escalera.
+    const desde = idxGuardado != null ? idxGuardado : NIVELES.indexOf("normal");
+    const destino = Math.max(0, Math.min(NIVELES.length - 1, desde + pasoPedido));
+    nivel = NIVELES[destino];
+    if (mNivel) mNivel[CLAVE_NIVEL] = destino;
+  } else if ((esSeg || seguimiento) && idxGuardado != null) {
+    nivel = NIVELES[idxGuardado] || "normal";              // seguimiento: se mantiene donde estaba
   } else {
-    nivel = "normal";
-    if (mNivel) mNivel[CLAVE_NIVEL] = NIVELES.indexOf("normal");
+    // Tema NUEVO: se empieza en el escalón que le corresponde por su diagnóstico.
+    // Sin diagnóstico —y sin sesión— se empieza en "normal", como siempre. Que un
+    // alumno diagnosticado Avanzado abriera cada tema por el escalón medio
+    // dejaba el diagnóstico en una etiqueta sin consecuencias.
+    const dePerfil = NIVELES.indexOf(nivelDePartida);
+    const inicio = dePerfil >= 0 ? dePerfil : NIVELES.indexOf("normal");
+    nivel = NIVELES[inicio];
+    if (mNivel) mNivel[CLAVE_NIVEL] = inicio;
   }
   // En un seguimiento el tema es el ACTIVO (contexto); en una pulsación nueva, la propia consulta.
   const base = (esSeg && (contexto || currentTopic)) ? (contexto || currentTopic) : query;
@@ -2490,7 +3598,7 @@ export function leccionBotonLSG({ query = "", seguimiento = "", contexto = "", c
     const instancia = extraerFuncionDerivable(base);
     marcarAplicado(cursores, false);
     return commonRet("derivada", derivadaResueltaLSG({ evitar: previo, instancia, seguimiento: esSeg,
-      nivel: (reglaSuma && !instancia && !nivelPedido) ? "dificil" : nivel,
+      nivel: (reglaSuma && !instancia && !pasoPedido) ? "dificil" : nivel,
       concepto: conceptoOn, practica: pidePracticar, reglaSuma, cursores }));
   }
 
@@ -2807,4 +3915,240 @@ export function mockLSG(query, intent, opts = {}) {
 
   // 5) Tema no reconocido → honesto (no mostrar contenido de otro tema).
   return mockGenerico(query, intent);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// NIVELES GENERADOS — para que "más difícil" no se estanque
+//
+// La escalera terminaba en "experto": una vez arriba, pulsar otra vez no subía
+// nada y el alumno rotaba entre los mismos seis ejercicios. Aquí se añaden
+// cuatro peldaños más, generados en lugar de escritos a mano, con más términos,
+// grados mayores y término independiente.
+//
+// La regla que gobierna la generación: TODO lo generado tiene que poder
+// resolverlo el motor determinista. De nada sirve un ejercicio más difícil si
+// después no se puede calificar sin recurrir a la IA. Por eso las ecuaciones se
+// construyen a partir de su solución (entera por construcción) y las
+// factorizaciones a partir de dos cuadrados perfectos.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SUPER = ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"];
+const exponente = (n) => String(n).split("").map((d) => SUPER[Number(d)]).join("");
+
+/** Polinomio de grado creciente con término independiente. */
+function generarDerivada(k, i) {
+  const grado = 4 + k;                       // 5, 6, 7, 8…
+  const a = 2 + ((i + k) % 6);
+  const b = 1 + ((i * 2 + k) % 5);
+  const c = 1 + ((i * 3 + k) % 7);
+  const d = 1 + ((i + k * 2) % 9);
+  return `${a}x${exponente(grado)} - ${b}x${exponente(grado - 2)} + ${c}x - ${d}`;
+}
+
+/**
+ * CÓMO SE ESCRIBE UN COEFICIENTE.
+ *
+ * Nunca "1x" ni "-1x": en álgebra estándar el coeficiente unitario no se
+ * escribe. El cliente lo marcó sobre una captura —«las ecuaciones propuestas no
+ * deben tener "1x", corresponde sólo "x"»— y salía de aquí: la escalera
+ * generaba el lado derecho con un coeficiente que podía valer 1.
+ */
+const conCoeficiente = (k, v = "x") => (k === 1 ? v : k === -1 ? `-${v}` : `${k}${v}`);
+/** "+ 7" / "- 7", y nada cuando el término no está. */
+const conSigno = (n) => (n === 0 ? "" : n > 0 ? ` + ${n}` : ` - ${Math.abs(n)}`);
+
+/**
+ * LA ESCALERA DE ECUACIONES CAMBIA DE ESTRUCTURA, NO DE CIFRAS.
+ *
+ * «Al pulsar "Más difícil", el sistema únicamente reemplaza el ejercicio por
+ * otro de estructura idéntica (por ejemplo, cambiar 7x + 6 = 1x + 36 por
+ * 5x + 12 = 1x + 44, que tienen exactamente la misma estructura algebraica). La
+ * regla debe ser algorítmica: si el usuario pide "Más difícil", debe incrementar
+ * la complejidad del problema (por ejemplo: agregar coeficientes negativos,
+ * introducir paréntesis que requieran propiedad distributiva, términos
+ * fraccionarios o variables en ambos lados con mayor cantidad de pasos).»
+ *
+ * Tenía razón: los cuatro peldaños generados eran todos "ax + b = cx + d" con
+ * otros números. Ahora cada uno pide una TÉCNICA más —igual que ya hacía la
+ * escalera de factorización—, y en este orden:
+ *
+ *   k=0  x a los dos lados con COEFICIENTE NEGATIVO a la derecha
+ *   k=1  PARÉNTESIS a la izquierda: hay que repartir antes de despejar
+ *   k=2  TÉRMINO FRACCIONARIO: hay que quitar el denominador primero
+ *   k=3  PARÉNTESIS A LOS DOS LADOS: el mismo reparto, dos veces
+ *
+ * Y la regla que gobierna todo lo generado sigue en pie: se construye DESDE la
+ * solución, entera por construcción, para que el motor determinista pueda
+ * resolverlo y calificarlo sin recurrir a la IA. `qa/rigor.mjs` recalcula cada
+ * peldaño y comprueba que la solución salga exacta.
+ */
+function generarLineal(k, i) {
+  const solucion = 2 + ((i + k) % 9);        // la respuesta, entera por construcción
+  switch (k % 4) {
+    case 0: {
+      // x a los dos lados, con el coeficiente de la derecha NEGATIVO.
+      const a = 3 + ((i + k) % 5);
+      const c = -(1 + (i % 3));
+      const b = 2 + ((i * 2 + k) % 9);
+      const d = a * solucion + b - c * solucion;
+      return `${conCoeficiente(a)}${conSigno(b)} = ${conCoeficiente(c)}${conSigno(d)}`;
+    }
+    case 1: {
+      // Paréntesis a la izquierda: "3(x + 4) = 2x + 11".
+      const f = 2 + (i % 4);                 // el factor que se reparte
+      const p = 1 + ((i + k) % 6);           // lo que va dentro
+      // El coeficiente de la derecha NO puede igualar al de la izquierda: con
+      // f = c la ecuación se vuelve una identidad ("2(x + 6) = 2x + 12", que es
+      // verdad para cualquier x) y deja de tener solución que despejar.
+      const bruto = 1 + (i % 3);
+      const c = bruto === f ? bruto + 1 : bruto;
+      const d = f * (solucion + p) - c * solucion;
+      return `${f}(x + ${p}) = ${conCoeficiente(c)}${conSigno(d)}`;
+    }
+    case 2: {
+      // Término fraccionario: "x/3 + 5 = 9". Primero se quita el denominador.
+      const n = 2 + (i % 4);
+      const x = solucion * n;                // para que x/n sea entero
+      const b = 1 + ((i * 3 + k) % 8);
+      return `x/${n} + ${b} = ${x / n + b}`;
+    }
+    default: {
+      // Paréntesis a los DOS lados: "2(x + 3) = 4(x - 1)" con solución entera.
+      const f = 2 + (i % 3);
+      const g = f + 1 + (i % 2);
+      const p = 1 + ((i + k) % 5);
+      // g(x + q) = f(x + p)  ⇒  q = (f·(sol + p) − g·sol) / g
+      const resto = f * (solucion + p) - g * solucion;
+      if (resto % g !== 0) return `${f}(x + ${p}) = ${conCoeficiente(g)}${conSigno(f * (solucion + p) - g * solucion)}`;
+      const q = resto / g;
+      // Sin término dentro, el paréntesis sobra: "4x", no "4(x)".
+      if (q === 0) return `${f}(x + ${p}) = ${conCoeficiente(g)}`;
+      return `${f}(x + ${p}) = ${g}(x${conSigno(q)})`;
+    }
+  }
+}
+
+/** Diferencia de dos cuadrados perfectos, cada vez más grandes. */
+function generarFactorizacion(k, i) {
+  // La escalera cambia de TÉCNICA, no sólo de números: repetir diferencia de
+  // cuadrados con cifras más grandes no es un ejercicio más difícil, es el
+  // mismo ejercicio. Cada peldaño pide una factorización distinta, y todas las
+  // cubre el validador determinista con raíces enteras.
+  switch (k % 4) {
+    case 0: {
+      // Diferencia de cuadrados: "16x² - 25". Las raíces se toman primas entre
+      // sí: con factor común ("36x² - 100") la respuesta bonita exige sacarlo
+      // fuera, y eso ya es otro ejercicio distinto del que toca en este peldaño.
+      const mcd = (x, y) => { while (y) { [x, y] = [y, x % y]; } return x; };
+      let raizA = 2 + ((i + k) % 7);
+      let raizB = 3 + ((i * 2 + k) % 9);
+      while (mcd(raizA, raizB) > 1) raizB++;
+      return `${raizA * raizA}x² - ${raizB * raizB}`;
+    }
+    case 1: {
+      // Factor común: "3x² - 12x".
+      const comun = 2 + (i % 5);
+      const resto = 2 + ((i * 3 + k) % 9);
+      const signo = i % 2 === 0 ? "-" : "+";
+      return `${comun}x² ${signo} ${comun * resto}x`;
+    }
+    case 2: {
+      // Trinomio con raíces enteras: "x² + 5x + 6".
+      const p = 1 + (i % 6);
+      const q = 2 + ((i * 2 + k) % 7);
+      return `x² + ${p + q}x + ${p * q}`;
+    }
+    default: {
+      // Trinomio con raíces de distinto signo: "x² - 2x - 15".
+      const p = 2 + (i % 5);          // raíz positiva
+      const q = 3 + ((i + k) % 6);    // raíz negativa
+      const b = p - q;
+      const termino = b === 0 ? "" : ` ${b > 0 ? "+" : "-"} ${Math.abs(b)}x`;
+      return `x²${termino} - ${p * q}`;
+    }
+  }
+}
+
+/** Números cada vez más grandes, sin separadores: el motor parte por espacios. */
+const generarSuma = (k, i) => `${1000 * (k + 2) + i * 137} + ${900 * (k + 2) + i * 219}`;
+const generarResta = (k, i) => `${2000 * (k + 2) + i * 311} - ${700 * (k + 1) + i * 143}`;
+const generarMulti = (k, i) => `${100 + k * 90 + i * 17} × ${12 + k * 6 + i * 3}`;
+const generarDivi = (k, i) => {
+  const divisor = 12 + k * 6 + i * 2;
+  return `${divisor * (14 + k * 5 + i)} ÷ ${divisor}`;   // división exacta
+};
+
+/** Fracciones con denominadores mayores. Formato [n1, d1, n2, d2]. */
+function generarFraccion(k, i) {
+  const d1 = 8 + k * 3 + (i % 4);
+  const d2 = d1 + 2 + ((i + k) % 5);
+  return [1 + (i % (d1 - 1)), d1, 1 + ((i + k) % (d2 - 1)), d2];
+}
+
+// Cuatro peldaños por encima de "experto", con seis ejercicios cada uno.
+const PELDANOS_GENERADOS = 4;
+const EJERCICIOS_POR_NIVEL = 6;
+
+for (let k = 0; k < PELDANOS_GENERADOS; k++) {
+  const clave = `experto${k + 2}`;
+  NIVELES.push(clave);
+  const serie = (fn) => Array.from({ length: EJERCICIOS_POR_NIVEL }, (_, i) => fn(k, i));
+
+  FRACCIONES[clave] = serie(generarFraccion);
+  SUMAS[clave] = serie(generarSuma);
+  RESTAS[clave] = serie(generarResta);
+  MULTIS[clave] = serie(generarMulti);
+  DIVIS[clave] = serie(generarDivi);
+  LINEALES[clave] = serie(generarLineal);
+  DERIVADAS[clave] = serie(generarDerivada);
+  FACTORIZ[clave] = serie(generarFactorizacion);
+}
+
+// ── Banco de ejercicios, para sembrarlo en la base ───────────────────────────
+// Las listas de arriba son la fuente de verdad de los ejercicios deterministas,
+// pero viven en memoria: la tabla `ejercicios` de PostgreSQL estaba vacía, así
+// que el catálogo no se podía consultar ni analizar fuera del motor.
+//
+// Esto las expone TAL CUAL, sin copiarlas: si se copiaran, la base y el motor se
+// desincronizarían en cuanto una cambiara. La semilla calcula la respuesta con
+// el validador determinista y sólo guarda lo que puede verificar.
+export function bancoDeEjercicios() {
+  const bancos = [
+    ["ARITMETICA", SUMAS], ["ARITMETICA", RESTAS], ["ARITMETICA", MULTIS], ["ARITMETICA", DIVIS],
+    ["ECUACIONES_LINEALES", LINEALES],
+    ["DERIVADAS", DERIVADAS],
+    ["FACTORIZACION", FACTORIZ],
+  ];
+  const NIVEL_ACADEMICO = { facil: "BASICO", normal: "INTERMEDIO", dificil: "AVANZADO" };
+
+  const salida = [];
+  for (const [tema, banco] of bancos) {
+    for (const [nivel, lista] of Object.entries(banco)) {
+      // Los niveles generados ("experto2"…) son variaciones de los cuatro
+      // básicos; al banco van con el nivel académico más alto.
+      const academico = NIVEL_ACADEMICO[nivel] || "AVANZADO";
+      for (const enunciado of Array.isArray(lista) ? lista : []) {
+        if (typeof enunciado === "string" && enunciado.trim()) {
+          salida.push({ tema, nivel: academico, nivelMotor: nivel, enunciado: enunciado.trim() });
+        }
+      }
+    }
+  }
+
+  // Las fracciones se guardan como [n1, d1, n2, d2]: se escriben como suma.
+  for (const [nivel, lista] of Object.entries(FRACCIONES)) {
+    const academico = NIVEL_ACADEMICO[nivel] || "AVANZADO";
+    for (const f of Array.isArray(lista) ? lista : []) {
+      if (Array.isArray(f) && f.length === 4) {
+        salida.push({
+          tema: "FRACCIONES",
+          nivel: academico,
+          nivelMotor: nivel,
+          enunciado: `${f[0]}/${f[1]} + ${f[2]}/${f[3]}`,
+        });
+      }
+    }
+  }
+
+  return salida;
 }

@@ -1,0 +1,205 @@
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -298,6 +298,9 @@
+   actividadContenido ActividadContenido[]
+   logsComoAutor      LogAuditoria[]       @relation("AutorDeLog")
+ 
++  // T5 (propuesta A): paquetes curriculares que importó esta cuenta.
++  paquetesImportados PaqueteCurricular[] @relation("ImportadorDelPaquete")
++
+   @@index([rol])
+   @@index([institucionId])
+   @@map("usuarios")
+@@ -924,11 +927,16 @@
+   errores        RegistroError[]
+   tareas         Tarea[]
+ 
++  /// T5 (propuesta A): paquete v2.2 que CREÓ este tema (null = no importado).
++  paqueteId String?
++  paquete   PaqueteCurricular? @relation(fields: [paqueteId], references: [id], onDelete: Restrict)
++
+   @@index([materiaId, orden])
+   @@index([motor, nivel])
+   @@index([estado, actualizadoEn])
+   @@index([etapa, cursoMin])
+   @@index([institucionId])
++  @@index([paqueteId])
+   @@map("nodos_conocimiento")
+ }
+ 
+@@ -1043,6 +1051,14 @@
+ 
+   sesionesTutoria SesionTutoria[]
+ 
++  /// T5 (propuesta A): paquete v2.2 del que se importó (null = no importado).
++  paqueteId     String?
++  paquete       PaqueteCurricular? @relation(fields: [paqueteId], references: [id], onDelete: Restrict)
++  /// T5 (propuesta A): `capacidad_asociada` del contrato v2.2 (texto exacto CNEB).
++  capacidadCneb String?
++  /// T6.1 (B6): versiones importadas de las que forma parte este ejercicio.
++  enPaquetes    PaqueteEjercicio[]
++
+   /// UNICIDAD (PMV 3 · HITO 1). Hasta el PMV 2 había aquí un
+   /// `@@unique([motor, nivel, enunciado])` global. Con bancos privados esa
+   /// restricción FILTRARÍA información entre docentes —"ya existe un ejercicio
+@@ -1069,6 +1085,7 @@
+   @@index([etapa, cursoMin])
+   @@index([institucionId])
+   @@index([habilidadId])
++  @@index([paqueteId])
+   @@map("ejercicios")
+ }
+ 
+@@ -1151,9 +1168,16 @@
+   creadoEn      DateTime @default(now())
+   actualizadoEn DateTime @default(now()) @updatedAt
+ 
++  /// T5 (propuesta A): paquete v2.2 del que se importó (null = no importado).
++  paqueteId     String?
++  paquete       PaqueteCurricular? @relation(fields: [paqueteId], references: [id], onDelete: Restrict)
++  /// T5 (propuesta A): `capacidad_asociada` del contrato v2.2 (texto exacto CNEB).
++  capacidadCneb String?
++
+   @@index([nodoId, estado])
+   @@index([ambito, autorId])
+   @@index([institucionId])
++  @@index([paqueteId])
+   @@map("procedimientos")
+ }
+ 
+@@ -1742,3 +1766,135 @@
+ 
+   @@map("imagenes_contenido")
+ }
++
++// ── T5 (propuesta A) — Paquetes curriculares v2.2 ───────────────────────────
++
++/// Resultado de UN intento de importar un paquete v2.2.
++///   · IMPORTADO: la transacción se confirmó; el contenido cuelga de esta fila.
++///   · RECHAZADO: la validación (T1–T3) encontró errores; no se importó nada.
++///   · FALLIDO:   validado, pero la transacción falló y se revirtió entera.
++/// T6 · D2: origen del `capituloId` de una versión importada.
++///   · CATALOGO: id oficial, verificado contra `capitulos[]` del catálogo.
++///   · DERIVADA: clave `der.…` calculada de etapa, grado, rama y tema; NO es oficial.
++enum OrigenCapitulo {
++  CATALOGO
++  DERIVADA
++}
++
++enum EstadoPaquete {
++  IMPORTADO
++  RECHAZADO
++  FALLIDO
++}
++
++/// Registro de cada paquete curricular v2.2 (uno por intento). Sólo existe
++/// para el CATÁLOGO MAESTRO: el contrato fija `institucion_id = null`.
++/// Cada fila IMPORTADO es una VERSIÓN inmutable de una unidad lógica
++/// (capituloId, competenciaId); a lo sumo una es la vigente (T6 · D2, D4, N2).
++/// Las restricciones que Prisma no expresa viven en SQL (ver la migración):
++///   · `paquetes_curriculares_sha256_importado`: sha256 único entre IMPORTADO.
++///   · `paquetes_curriculares_vigente_unico`: una vigente por unidad.
++///   · `paquetes_curriculares_version_unica`: versión única por unidad.
++///   · `paquetes_curriculares_importado_completo`: un IMPORTADO trae su identificación.
++///   · RLS activada sin políticas + REVOKE a `anon`/`authenticated` (Supabase).
++model PaqueteCurricular {
++  id              String          @id @default(cuid())
++  /// SHA-256 de los bytes exactos del archivo (Anexo 3).
++  sha256          String
++  estado          EstadoPaquete
++  /// `metadata_catalogo.codigo_paquete`. NO es único: ver ESQUEMA_BD_T5.md (D2).
++  codigoPaquete   String?
++  /// T6 · D2: id oficial del capítulo verificado contra `capitulos[]` del catálogo
++  /// (origen CATALOGO) o, si el catálogo no trae `capitulos[]`, clave derivada
++  /// determinista `der.<etapa>-<grado>.<rama>.<tema>` (origen DERIVADA, no oficial).
++  capituloId      String?
++  /// T6 · D2 (Virrey): de dónde sale `capituloId`. Ver ingesta/T6_1_INTEGRACION.md §10.
++  origenCapitulo  OrigenCapitulo?
++  /// T6 · N2: número de versión dentro de la unidad (capituloId, competenciaId): 1, 2, 3…
++  version         Int?
++  /// T6 · N2: ¿es la versión vigente de su unidad? Se marca al FINAL de la transacción.
++  vigente         Boolean         @default(false)
++  /// T6 · N2: cuándo dejó de ser vigente porque otra versión la sustituyó.
++  reemplazadoEn   DateTime?
++  /// `unidad.tema` de esta versión (el tema conserva el de la vigente).
++  tema            String?
++  /// T6 · N1: `unidad.motor_id` tal como llegó y el motor de la app al que corresponde.
++  motorId         String?
++  motor           Tema?
++  /// `metadata_catalogo.version` ("2.2").
++  versionContrato String?
++  marcoCurricular String?
++  /// Identificación CNEB del paquete (`unidad.*`), tal como la validó T3.
++  etapa           EtapaEducativa?
++  /// Grado dentro de la etapa (`grado_minimo` "1.º Grado" → 1).
++  grado           Int?
++  /// Deducido del catálogo CNEB ("Ciclo VI"); el contrato no lo trae.
++  ciclo           String?
++  rama            String?
++  competencia     String?
++  /// Id de la competencia en el catálogo CNEB usado al validar.
++  competenciaId   String?
++  capacidades     String[]        @default([])
++  desempeno       String?
++  /// Conteos (métodos, procedimientos, ejercicios, errores, advertencias…).
++  resumen         Json            @default("{}")
++  /// Informe completo de la validación T1–T3 (hallazgos), sin el paquete.
++  informe         Json            @default("{}")
++
++  importadoPorId String?
++  importadoPor   Usuario? @relation("ImportadorDelPaquete", fields: [importadoPorId], references: [id], onDelete: SetNull)
++  creadoEn       DateTime @default(now())
++
++  temas          NodoConocimiento[]
++  ejercicios     Ejercicio[]
++  procedimientos Procedimiento[]
++  /// T6.1 (B6, N2): los ejercicios de ESTA versión (creados o reutilizados).
++  miembros       PaqueteEjercicio[]
++
++  @@index([codigoPaquete])
++  @@index([estado, creadoEn])
++  @@index([capituloId, competenciaId])
++  @@map("paquetes_curriculares")
++}
++
++/// T6.1 (B6): qué hizo una versión importada con cada ejercicio de su unidad.
++///   · CREADO:      ejercicio nuevo, creado por esta versión.
++///   · REUTILIZADO: idéntico al de la versión anterior; la MISMA fila sigue.
++///   · ACTUALIZADO: misma clave (nivel + enunciado) con otro contenido; la
++///                  fila se edita como en el editor (sube `Ejercicio.version`
++///                  y la anterior queda en `ejercicio_versiones`).
++///   · REACTIVADO:  la fila la archivó una versión anterior y ésta la recupera.
++enum AccionEjercicioPaquete {
++  CREADO
++  REUTILIZADO
++  ACTUALIZADO
++  REACTIVADO
++}
++
++/// T6.1 (B6, N2): pertenencia de los ejercicios a cada versión importada.
++/// Un ejercicio igual en dos versiones es UNA fila de `ejercicios` (así no
++/// choca con `ejercicios_maestro_unico` y conserva el progreso de los alumnos)
++/// y DOS filas aquí. `contenido` es la copia exacta de lo que importó esta
++/// versión: la historia no depende de ediciones posteriores.
++model PaqueteEjercicio {
++  id               String                 @id @default(cuid())
++  paqueteId        String
++  paquete          PaqueteCurricular      @relation(fields: [paqueteId], references: [id], onDelete: Restrict)
++  /// SetNull: si alguien borra el ejercicio, la copia de `contenido` queda.
++  ejercicioId      String?
++  ejercicio        Ejercicio?             @relation(fields: [ejercicioId], references: [id], onDelete: SetNull)
++  /// JSONPath del ítem en el paquete (`$.ejercicios[3]`).
++  ruta             String
++  accion           AccionEjercicioPaquete
++  /// `Ejercicio.version` que quedó tras importar esta versión.
++  versionEjercicio Int
++  contenido        Json
++  creadoEn         DateTime               @default(now())
++
++  @@unique([paqueteId, ruta])
++  /// T6.2: declarado para que Prisma no lo trate como deriva (`migrate diff`
++  /// contra PGlite proponía DROP INDEX). Mismo nombre que en el SQL.
++  @@unique([paqueteId, ejercicioId], map: "paquete_curricular_ejercicios_ejercicio_unico")
++  @@index([ejercicioId])
++  @@map("paquete_curricular_ejercicios")
++}

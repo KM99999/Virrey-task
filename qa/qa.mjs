@@ -1,7 +1,7 @@
 // QA — control de calidad de Math IA (correr ANTES de entregar al cliente).
 //
 //   npm run qa                 → prueba lógica + pruebas reales en producción
-//   QA_URL=http://localhost:3137 npm run qa   → contra otra URL
+//   BASE_URL=http://localhost:3137 npm run qa   → contra otra URL
 //
 // Verifica: (1) la lógica (clasificador, solver, saneo, una sola pregunta), y
 // (2) lecciones REALES generadas por Gemini para las 4 intenciones, comprobando
@@ -15,7 +15,7 @@ import { generateLSG } from "../src/geminiClient.js";
 import { checkAnswer, flattenLSG, PSELight, buildHint } from "../public/pseLight.js";
 import { normalizeForSpeech, chunkForSpeech } from "../public/tts.js";
 
-const BASE = process.env.QA_URL || "https://math-ia.onrender.com";
+import { BASE_URL as BASE } from "./base-url.mjs";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let pass = 0;
@@ -515,9 +515,21 @@ async function unitTests() {
         const r = correrBoton({ query: "otro ejemplo", seguimiento: "continuacion", contexto: abrir, currentTopic: abrir, cursores });
         if (!r) break;
         const pz = (r.pizarras || []).map((c) => String(c));
-        // Ninguna línea de pizarra puede repetirse dentro de la MISMA lección.
-        const limpias = pz.map((c) => c.replace(/\s/g, ""));
-        if (limpias.some((c, k) => limpias.indexOf(c) !== k)) duplicados++;
+        // Ninguna línea de pizarra puede repetirse dentro de la MISMA lección
+        // CON EL MISMO PAPEL. Lo que se prohíbe aquí es escribir dos veces lo
+        // mismo —"se duplica el contenido de la información"—, no los dos
+        // tiempos de una cancelación: "2x + 5 - 5 = 15 - 5" se escribe limpia
+        // bajo «Restamos 5:» y otra vez tachada bajo «Se cancelan:», que es
+        // como lo dibujó el cliente y lo que exige su regla de sólo agregar.
+        // Se distinguen por el gesto que las etiqueta, no por el texto.
+        // Los COMENTARIOS quedan fuera: son rótulos, y un ejercicio que cancela
+        // dos veces escribe «Se cancelan:» dos veces, cada una encima de SU
+        // renglón. Que ninguno se quede suelto ni sobre otro comentario lo
+        // comprueba la regla de "un comentario, un renglón" (qa/hito2.mjs).
+        const conGesto = (r.flat || [])
+          .filter((d) => d.tipo === "pizarra" && d.papel !== "explicacion")
+          .map((d) => `${String(d.contenido ?? "").replace(/\s/g, "")}|${d.operacion?.tipo ?? ""}`);
+        if (conGesto.some((c, k) => conGesto.indexOf(c) !== k)) duplicados++;
         const ej = pz.find((c) => !c.includes(":") && /\d|x/.test(c)) || "";
         const mq = (r.q?.texto || "").match(/de (.+?)\?|en (.+?)\?/);
         const pr = mq ? (mq[1] || mq[2]) : "";
@@ -1388,7 +1400,9 @@ async function unitTests() {
     check(`coma decimal: solveLinearSteps('0,5x = 4') muestra la ecuación íntegra (no '5x = 4')`,
       solveLinearSteps("0,5x = 4")?.original === "0.5x = 4", `→ ${solveLinearSteps("0,5x = 4")?.original}`);
     check(`coma decimal: '0,5x = 4' se ENSEÑA quitando el decimal (paso de multiplicar)`,
-      /multiplicamos ambos lados por 2/i.test((solveLinearSteps("0,5x = 4")?.steps || []).map((s) => s.explica).join(" ")),
+      /multiplicamos (ambos|los dos) lados por 2/i.test((solveLinearSteps("0,5x = 4")?.steps || []).map((s) => s.explica).join(" ")) &&
+        // Y ese paso se ESCRIBE en la pizarra, no sólo se dice (regla del cliente).
+        (solveLinearSteps("0,5x = 4")?.steps || []).some((s) => /^2 · /.test(String(s.escribe))),
       `→ ${(solveLinearSteps("0,5x = 4")?.steps || []).map((s) => s.explica).join(" | ")}`);
     check(`coma decimal en constante: '3x = 7,5' → 5/2 (correcto)`, checkAnswer(solveLinearFromText("3x = 7,5"), "5/2").correct === true, `→ ${solveLinearFromText("3x = 7,5")}`);
 
@@ -2137,6 +2151,21 @@ async function unitTests() {
   check("derivada: polinomio de grado 4 (3x⁴-6x²+9x-2 → 12x³-12x+9)", computeDerivative("derivada de g(x) = 3x⁴ - 6x² + 9x - 2") === "12x³ - 12x + 9");
   check("derivada: función NO polinómica (sen) sigue → null", computeDerivative("derivada de sen(x)") === null);
   check("derivada: computeAnswer también la calcula", computeAnswer("¿Cuál es la derivada de x³?") === "3x²");
+  // Reportado por el cliente (HITO 3 — corrección QA): "x³ - (5/2)x² + 10x" daba
+  // "3x² - 104x + 10". La causa era que, al aislar los caracteres matemáticos, se
+  // borraban "(", ")" y "/" sin dejar nada en su lugar, así que "(5/2)x²" quedaba
+  // "52x²" —el 5 y el 2 de la fracción pegados en una sola cifra— y la regla de la
+  // potencia multiplicaba 52×2 = 104 en vez de 2.5×2 = 5.
+  check(
+    "derivada: coeficiente fraccionario entre paréntesis ('(5/2)x² → -5x', no '-104x')",
+    computeDerivative("derivada de x^3 - (5/2)x^2 + 10x") === "3x² - 5x + 10",
+    `→ ${JSON.stringify(computeDerivative("derivada de x^3 - (5/2)x^2 + 10x"))}`,
+  );
+  check(
+    "derivada: otra fracción entre paréntesis ('x² + (1/3)x³ → x² + 2x', no dígitos pegados)",
+    computeDerivative("derivada de x^2 + (1/3)x^3") === "x² + 2x",
+    `→ ${JSON.stringify(computeDerivative("derivada de x^2 + (1/3)x^3"))}`,
+  );
   check("califica derivada: '2x' es INCORRECTO para 3x²", checkAnswer("2x", "3x²").correct === false);
   check("califica derivada: '3' NO cuela para 3x²", checkAnswer("3", "3x²").correct === false);
   check("califica derivada: '3x' NO cuela para 3x²", checkAnswer("3x", "3x²").correct === false);
@@ -2362,7 +2391,15 @@ async function unitTests() {
   check("calc: área rectángulo 7 y 4 = 28", computeAnswer("¿Área de un rectángulo con b = 7 y h = 4?") === "28");
   check("calc: velocidad 400 m / 8 s = 50", computeAnswer("Recorre 400 metros en 8 segundos, ¿velocidad?") === "50");
   check("calc: no inventa en pregunta no-matemática", computeAnswer("¿Entendiste la explicación?") === null);
-  check("calc: NO evalúa una ecuación como aritmética", computeAnswer("¿Cuánto vale x en 2x - 5 = 7?") === null);
+  // UNA ECUACIÓN SE RESUELVE COMO ECUACIÓN. Antes se exigía `null` para que no se
+  // evaluara a trozos; ahora la resuelve el solucionador exacto, que es lo que
+  // hacía falta: con denominador, el trozo suelto daba un número FALSO ("x/2 + 5
+  // = 12" lleva dentro "2 + 5", y respondía 7 donde vale 14), y con ese número se
+  // calificaba como error una respuesta correcta del alumno.
+  check("calc: una ecuación se resuelve como ecuación", computeAnswer("¿Cuánto vale x en 2x - 5 = 7?") === "6");
+  check("calc: con denominador también (x/2 + 5 = 12 → 14, no 7)", computeAnswer("¿Cuánto vale x en x/2 + 5 = 12?") === "14", computeAnswer("¿Cuánto vale x en x/2 + 5 = 12?"));
+  check("calc: con incógnita a los dos lados (5x/2 - 3 = 2x + 6 → 18)", computeAnswer("¿Cuánto vale x en 5x/2 - 3 = 2x + 6?") === "18", computeAnswer("¿Cuánto vale x en 5x/2 - 3 = 2x + 6?"));
+  check("calc: y nunca evalúa el trozo aritmético de dentro", computeAnswer("¿Cuánto vale x en x/3 + 7 = 12?") === "15", computeAnswer("¿Cuánto vale x en x/3 + 7 = 12?"));
   // ── Auditoría de calificación: fórmulas que "A por B" cortocircuitaba, y promedio con conteo ──
   check("calc: perímetro rectángulo 'de 5 por 3' = 16 (no 15/área)", computeAnswer("¿Cuál es el perímetro de un rectángulo de 5 por 3?") === "16");
   check("calc: área rectángulo 'de 5 por 3' = 15", computeAnswer("¿área de un rectángulo de 5 por 3?") === "15");
@@ -2495,6 +2532,79 @@ async function unitTests() {
       { tipo: "preguntar", texto: "¿Entendiste la explicación?" },
     ] });
     check("feedback COMPRENSIÓN ('¿entendiste?'): responde en positivo", !!compC.msg && /perfecto|bien|sigamos/i.test(compC.msg), `msg="${compC.msg}"`);
+  }
+
+  // "El avatar debe ceñirse estrictamente al número de intentos que el docente configuró al momento
+  // de asignar la tarea (no dar chances adicionales por su cuenta); si el docente definió 2 intentos,
+  // sólo deben permitirse esos 2" (corrección QA, HITO 3): antes el motor daba SIEMPRE 2 reintentos
+  // más por ejercicio —3 intentos en total—, sin mirar `Tarea.limiteReintentos`.
+  {
+    const intentosDePrueba = async (intentosPorEjercicio, respuestas) => {
+      let llamadas = 0;
+      let resuelto = null;
+      const ui = {
+        ...uiMock,
+        askAnswer: async () => {
+          const r = Array.isArray(respuestas) ? (respuestas[llamadas] ?? respuestas.at(-1)) : respuestas;
+          llamadas++;
+          return r;
+        },
+        onExerciseResolved(info) { resuelto = info; },
+      };
+      const pse = new PSELight({
+        avatar: { setState() {}, setSpeaking() {} },
+        tts: { speak: async () => {}, cancel() {} },
+        ui,
+        intentosPorEjercicio,
+      });
+      await pse.play({ escena: "t", intencion: "resolver", directivas: [
+        { tipo: "pizarra", contenido: "x + 2 = 6", id: 2 },
+        { tipo: "preguntar", texto: "¿Cuánto vale x en x + 2 = 6?", respuesta: "4", id: 3 },
+      ] });
+      return { llamadas, resuelto };
+    };
+
+    const dos = await intentosDePrueba(2, "0"); // siempre mal: la esperada es "4"
+    check(
+      "con 2 intentos configurados, el motor pide la respuesta EXACTAMENTE 2 veces (no 3)",
+      dos.llamadas === 2 && dos.resuelto?.acerto === false,
+      JSON.stringify(dos),
+    );
+
+    const uno = await intentosDePrueba(1, "0");
+    check(
+      "con 1 solo intento configurado, no se ofrece ningún reintento",
+      uno.llamadas === 1 && uno.resuelto?.acerto === false,
+      JSON.stringify(uno),
+    );
+
+    const sinConfigurar = await intentosDePrueba(undefined, "0");
+    check(
+      "sin tarea (lección libre, sin número que mirar), se conserva el tope de siempre: 3 intentos",
+      sinConfigurar.llamadas === 3 && sinConfigurar.resuelto?.acerto === false,
+      JSON.stringify(sinConfigurar),
+    );
+
+    const cuatro = await intentosDePrueba(4, "0");
+    check(
+      "con 4 intentos configurados, se dan los 4 —más de los 3 que daba el motor fijo—",
+      cuatro.llamadas === 4 && cuatro.resuelto?.acerto === false,
+      JSON.stringify(cuatro),
+    );
+
+    const sinLimite = await intentosDePrueba(0, ["0", "0", "0", "0", "0", "4"]);
+    check(
+      "con 0 intentos configurados ('sin límite', misma convención que el formulario), sigue reintentando más allá de 3 hasta acertar",
+      sinLimite.llamadas === 6 && sinLimite.resuelto?.acerto === true,
+      JSON.stringify(sinLimite),
+    );
+
+    const acierraAlPrimerReintento = await intentosDePrueba(3, ["0", "4"]);
+    check(
+      "…y acertar DENTRO del tope sigue cerrando como correcto, sin agotar los intentos restantes",
+      acierraAlPrimerReintento.llamadas === 2 && acierraAlPrimerReintento.resuelto?.acerto === true,
+      JSON.stringify(acierraAlPrimerReintento),
+    );
   }
 
   // Seguimiento "no entendí": reexplica de OTRA forma, DESDE CERO y DETALLADO (no repite, no genérico).

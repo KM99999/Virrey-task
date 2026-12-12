@@ -1,0 +1,1755 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// MentorIA Math — Modelo de datos
+//
+// MVP 2 · HITO 1 — Autoría docente y catálogo curricular DINÁMICO.
+//
+// El PMV 1 traía el currículo escrito en el código: cinco temas fijos en un
+// enum y un catálogo de reglas cargado por semilla. El HITO 1 invierte eso: el
+// currículo pasa a ser DATO que el docente crea, edita y publica desde la
+// aplicación, y el enum `Tema` deja de significar "los temas que existen" para
+// significar "los motores deterministas que saben calificar".
+//
+// Ese matiz es toda la arquitectura del hito: un tema creado por un docente
+// puede APOYARSE en un motor (y entonces sus ejercicios se corrigen solos, con
+// matemática garantizada) o no apoyarse en ninguno (y entonces se dice, en vez
+// de fingir una corrección que nadie puede respaldar).
+//
+// Del PMV 1 se conserva todo lo demás:
+// Cubre los tres bloques de persistencia acordados:
+//   a) Usuarios y roles (RBAC: ESTUDIANTE, DOCENTE, ADMIN)
+//   b) Perfil académico del estudiante (ciclo/grado, materias, historial de
+//      nivel y metadatos de contexto que se inyectan en cada consulta a la IA)
+//   c) Tablas base del Knowledge Tree (sesiones, progreso, banco de ejercicios
+//      y registro de errores/debilidades frecuentes)
+//
+// Nota sobre sesiones de autenticación: se usa NextAuth con estrategia JWT y
+// proveedor Credentials, que NO requiere las tablas Account/Session/
+// VerificationToken del adaptador de base de datos. Por eso no aparecen aquí:
+// no son tablas muertas, sencillamente no se usan en este esquema de auth.
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider      = "prisma-client-js"
+  // "native" cubre el desarrollo local. El segundo objetivo es el runtime de
+  // Vercel y de la mayoría de plataformas serverless (Amazon Linux 2023): sin
+  // declararlo, el despliegue compila pero revienta en la primera consulta con
+  // un "Query engine library for current platform could not be found", que es
+  // un error confuso de diagnosticar en producción.
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  // Supabase enruta la aplicación por el pooler (6543) y las migraciones por la
+  // conexión directa (5432). En PostgreSQL local ambas variables son iguales.
+  directUrl = env("DIRECT_URL")
+}
+
+// ── Enumeraciones ────────────────────────────────────────────────────────────
+
+/// Perfiles del sistema (RBAC), de menor a mayor alcance.
+///
+/// El MVP 2 abre la plataforma a instituciones, y con ellas aparece un mando
+/// intermedio: el DIRECTOR, que supervisa el currículo y los resultados de SU
+/// colegio sin administrar la plataforma entera. Lo que en el PMV 1 era ADMIN
+/// pasa a llamarse SUPERADMIN, que es lo que siempre fue: el administrador de
+/// la plataforma, por encima de cualquier institución.
+///
+/// La migración renombra el valor en lugar de añadir uno nuevo, de modo que no
+/// quedan dos roles con el mismo significado ni cuentas huérfanas.
+enum Rol {
+  ESTUDIANTE
+  DOCENTE
+  DIRECTOR
+  SUPERADMIN
+  /// GESTOR ACADÉMICO (observación del cliente): el administrativo de UN
+  /// colegio. Crea aulas, registra docentes y matricula o importa alumnos,
+  /// y NADA MÁS: no ve calificaciones, progreso ni libretas. Ver `lib/rbac.ts`.
+  GESTOR
+}
+
+/// ETAPA EDUCATIVA del sistema escolar.
+///
+/// Es distinta de `NivelAcademico`, y la diferencia es la que pidió el cliente:
+///
+///   · `EtapaEducativa` + curso dicen DÓNDE ESTÁ EL ALUMNO en el sistema
+///     educativo —Secundaria 3.er año, Superior 2.º ciclo—. Es un hecho
+///     administrativo: lo trae de su colegio.
+///   · `NivelAcademico` (Básico/Intermedio/Avanzado) dice CUÁNTO CUESTA un
+///     contenido dentro de su etapa. Es una gradación interna y relativa, y es
+///     la que mide el diagnóstico.
+///
+/// Confundirlas era la causa de que a un alumno de secundaria le llegaran
+/// derivadas: "avanzado" no significa "universitario", significa "lo más
+/// difícil de lo tuyo".
+enum EtapaEducativa {
+  PRIMARIA
+  SECUNDARIA
+  SUPERIOR
+}
+
+/// Nivel académico asignado por el diagnóstico inicial.
+enum NivelAcademico {
+  BASICO
+  INTERMEDIO
+  AVANZADO
+}
+
+/// Los cinco MOTORES deterministas de PRE Light.
+///
+/// En el PMV 1 esto era la lista cerrada de temas que existían. En el MVP 2 el
+/// currículo lo escriben los docentes (`NodoConocimiento`) y este enum queda
+/// como lo que de verdad es: el catálogo de familias que el motor sabe RESOLVER
+/// y, por tanto, CALIFICAR sin intervención de la IA.
+///
+/// Un tema del docente puede declarar uno de estos motores —y hereda la
+/// corrección automática— o no declarar ninguno. Lo segundo es legítimo: el
+/// tema se enseña igual, pero sus ejercicios se guardan sin verificar y la
+/// aplicación lo dice. Inventar un veredicto sería justo lo que este diseño
+/// evita.
+enum Tema {
+  ECUACIONES_LINEALES
+  DERIVADAS
+  FACTORIZACION
+  FRACCIONES
+  ARITMETICA
+}
+
+/// Intenciones que distingue el clasificador heredado del prototipo.
+enum Intencion {
+  RESOLVER
+  APRENDER
+  EXPLICAR
+  PRACTICAR
+}
+
+/// Quién produjo la lección o el ejercicio: el motor determinista (matemática
+/// garantizada, coste cero), la IA generativa (mejor esfuerzo) o —desde el
+/// MVP 2— el propio docente, que es el origen que da sentido al HITO 1.
+///
+/// La distinción no es decorativa: el panel filtra por ella para responder a
+/// "qué ha escrito mi claustro" frente a "qué venía de fábrica", y el informe
+/// de validación se interpreta distinto según quién haya escrito el ejercicio.
+enum OrigenContenido {
+  DETERMINISTA
+  IA
+  DOCENTE
+}
+
+/// Vía de enrolamiento de una matrícula (observación del cliente, cierre
+/// HITO 4: "en la tabla matrículas falta un campo creadoPorId [...] para
+/// auditar la vía de enrolamiento del estudiante"). `CODIGO_INVITACION` es
+/// el único origen que existía hasta esta corrección —el alumno se
+/// matricula solo, con el código que reparte el docente—; `ADMIN` es la
+/// matriculación directa de `POST /api/admin/matriculas`. `DOCENTE` queda
+/// reservado para el día que el panel docente matricule directamente —hoy
+/// ningún endpoint lo produce—, para no tener que ampliar el enum (y su
+/// migración) cuando exista.
+enum OrigenMatricula {
+  CODIGO_INVITACION
+  ADMIN
+  DOCENTE
+  /// La hizo (o la importó) el gestor académico del colegio.
+  GESTOR
+}
+
+/// A QUIÉN PERTENECE UN EJERCICIO (PMV 3 · HITO 1).
+///
+///   · `MAESTRO` es el CATÁLOGO MAESTRO: lo que alimenta el diagnóstico general
+///     y la práctica de cualquier alumno. Lo curan los SUPERADMIN (o, si lleva
+///     `institucionId`, el catálogo propio de ese colegio, como en el HITO 4).
+///   · `DOCENTE` es el BANCO PRIVADO de un docente: sólo lo ven su autor y un
+///     SUPERADMIN, nunca llega al diagnóstico general y sólo le llega a un
+///     alumno por una tarea que ese mismo docente le asigna.
+///
+/// La migración marca como `MAESTRO` TODO lo que ya existía: así los 400+
+/// ejercicios del PMV 2 siguen alimentando el diagnóstico exactamente igual, y
+/// los bancos docentes nacen vacíos.
+enum AmbitoContenido {
+  MAESTRO
+  DOCENTE
+}
+
+/// QUÉ CLASE DE CONTENIDO DIDÁCTICO ES UN PROCEDIMIENTO (PMV 3 · HITO 2).
+///
+///   · REGLA: una propiedad o regla que se enuncia y se ilustra ("regla de la
+///     cadena").
+///   · MÉTODO: una estrategia general de resolución ("resolver por sustitución").
+///   · PROCEDIMIENTO: una secuencia de pasos para llegar a un resultado ("sumar
+///     fracciones con distinto denominador").
+///
+/// Los tres comparten forma —un ejemplo resuelto en pasos— y por eso comparten
+/// tabla: lo que cambia es cómo lo presenta la pizarra, no cómo se guarda.
+enum TipoProcedimiento {
+  REGLA
+  METODO
+  PROCEDIMIENTO
+}
+
+/// Ciclo de vida del contenido de autoría docente.
+///
+/// El borrador es trabajo en curso y NO llega al alumno; publicado es lo que la
+/// lección puede usar; archivado se retira de la vista sin borrarse, porque el
+/// historial de quien ya practicó con ese contenido debe seguir teniendo
+/// sentido. Por eso no hay borrado real de contenido con historial: hay estado.
+enum EstadoContenido {
+  BORRADOR
+  PUBLICADO
+  ARCHIVADO
+}
+
+/// MODO DE APRENDIZAJE (PMV 3 · HITO 2): decide cuánta ayuda recibe el alumno.
+/// Ver `lib/tutoria/orquestador.ts`.
+enum ModoAprendizaje {
+  EXPLICACION
+  PRACTICA_GUIADA
+  PRACTICA_LIBRE
+  EVALUACION
+}
+
+/// Estado de un intento de tarea (PMV 3 · HITO 1): en curso mientras el alumno
+/// responde, entregado cuando el servidor ya calculó su nota.
+enum EstadoIntento {
+  EN_CURSO
+  ENTREGADO
+}
+
+/// Qué clase de regla pedagógica se está registrando.
+///
+/// No todo lo que un docente quiere fijar de un tema es una regla formal: hay
+/// propiedades, hay estrategias de resolución y hay, sobre todo, errores
+/// frecuentes ("cambiar de signo sólo un término al despejar"). Distinguirlos
+/// permite que la lección los presente donde corresponde —la regla al explicar,
+/// el error al corregir— en vez de amontonarlos en una sola lista.
+enum TipoRegla {
+  REGLA
+  PROPIEDAD
+  ESTRATEGIA
+  ERROR_FRECUENTE
+}
+
+/// Motivo por el que cambió el nivel de un estudiante.
+enum MotivoCambioNivel {
+  DIAGNOSTICO_INICIAL
+  AJUSTE_AUTOMATICO
+  AJUSTE_DOCENTE
+}
+
+// ── a) Usuarios y roles ──────────────────────────────────────────────────────
+
+model Usuario {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  passwordHash  String
+  nombre        String
+  rol           Rol      @default(ESTUDIANTE)
+  activo        Boolean  @default(true)
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @updatedAt
+
+  perfilEstudiante PerfilEstudiante?
+  cambiosDeNivel   HistorialNivel[]  @relation("DocenteQueAjusta")
+
+  // Autoría (HITO 1). El contenido conserva a su autor para que el panel pueda
+  // responder "quién escribió esto" sin cruzar tablas de auditoría, y para que
+  // borrar una cuenta no se lleve por delante el currículo del colegio: la
+  // relación es SetNull, no Cascade.
+  temasCreados        NodoConocimiento[] @relation("AutorDelTema")
+  reglasCreadas       ReglaMatematica[]  @relation("AutorDeLaRegla")
+  ejerciciosCreados   Ejercicio[]        @relation("AutorDelEjercicio")
+  ejerciciosRevisados Ejercicio[]        @relation("RevisorDelEjercicio")
+
+  // PMV 3 · HITO 4: tutoría adaptativa del alumno.
+  tutorias SesionTutoria[] @relation("TutoriaDelEstudiante")
+
+  // PMV 3 · HITO 2: procedimientos que escribe y revisa el docente.
+  procedimientosCreados   Procedimiento[] @relation("AutorDelProcedimiento")
+  procedimientosRevisados Procedimiento[] @relation("RevisorDelProcedimiento")
+
+  // PMV 3 · HITO 5A: fichas de método que escribe, revisa y aprueba el docente.
+  fichasCreadas   FichaMetodo[]        @relation("AutorDeLaFicha")
+  fichasRevisadas FichaMetodo[]        @relation("RevisorDeLaFicha")
+  fichasVersiones FichaMetodoVersion[] @relation("AutorDeLaVersion")
+
+  // Multi-tenant (HITO 3). A qué colegio pertenece este DOCENTE o DIRECTOR —un
+  // ESTUDIANTE no pertenece a ninguno por esta vía: entra en las aulas de sus
+  // profesores por matrícula, no por institución directamente, porque un mismo
+  // alumno puede estar matriculado en aulas de colegios distintos (clases
+  // particulares, refuerzo). SetNull: si el colegio se borra, el docente no
+  // desaparece con él, sólo queda sin institución asignada.
+  institucionId String?
+  institucion   Institucion? @relation(fields: [institucionId], references: [id], onDelete: SetNull)
+
+  intentosTarea         IntentoTarea[]       @relation("IntentosDelEstudiante")
+  practicasGuiadas      PracticaGuiada[]
+  decisionesPedagogicas DecisionPedagogica[]
+  aulasComoDocente      Aula[]               @relation("DocenteDeAula")
+  matriculas            Matricula[]          @relation("AlumnoDeLaMatricula")
+  tareasAsignadas       Tarea[]              @relation("DocenteDeTarea")
+  entregas              EntregaTarea[]
+
+  // Auditoría (observación del cliente, cierre HITO 4). Ambas son el lado
+  // "quién lo hizo" de una acción ajena —nunca de la propia cuenta del
+  // alumno, que ya se identifica con `estudianteId`/`entidadId`—, así que
+  // ninguna de las dos crece con el uso normal de la plataforma, sólo con
+  // lo que un ADMIN o un DOCENTE hacen en nombre de otro.
+  matriculasCreadas  Matricula[]          @relation("CreadorDeMatricula")
+  actividadContenido ActividadContenido[]
+  logsComoAutor      LogAuditoria[]       @relation("AutorDeLog")
+
+  @@index([rol])
+  @@index([institucionId])
+  @@map("usuarios")
+}
+
+// ── Multi-tenant: colegios, aulas y tareas programadas (HITO 3) ─────────────
+//
+// El PMV 1 y el HITO 1 sirven a un alumno suelto: se registra, declara su
+// etapa y aprende por su cuenta. El HITO 3 abre la plataforma a COLEGIOS: un
+// docente organiza a sus alumnos en AULAS (un grado y una sección concretos),
+// los alumnos se matriculan con un código que el docente reparte, y el docente
+// les programa TAREAS con fecha de inicio, de vencimiento y un límite de
+// reintentos. El DIRECTOR del colegio supervisa el conjunto sin entrar en el
+// currículo de nadie —ve, no edita, igual que en `puedeEditarCurriculo`—.
+//
+// La jerarquía es la que pidió el cliente: Institución → Aula (grado/sección)
+// → Docente titular → Estudiantes (por matrícula). `NodoConocimiento` sigue
+// siendo "el tema": una tarea puede enlazar uno, pero no lo necesita, porque no
+// toda tarea nace de un tema del currículo formal.
+
+/// Un colegio o academia. El techo de la jerarquía multi-institucional.
+model Institucion {
+  id            String   @id @default(cuid())
+  nombre        String
+  /// Código oficial del colegio (p. ej. un código del ministerio de
+  /// educación). Optativo porque una academia privada puede no tener uno.
+  codigoModular String?  @unique
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @updatedAt
+
+  /// UBICACIÓN (Ubigeo del INEI). `ubigeo` es el código del distrito
+  /// (DDPPdd); los tres nombres los deduce el servidor de ese código —ver
+  /// lib/ubigeo— y se guardan para imprimirlos tal cual en los reportes.
+  /// Optativos: los colegios creados antes de esta migración no los tienen.
+  ubigeo       String?
+  departamento String?
+  provincia    String?
+  distrito     String?
+  /// Dirección exacta: calle, avenida, manzana/lote o referencia.
+  direccion    String?
+  /// Logo institucional: la URL con que se muestra (pública de Supabase
+  /// Storage, o la ruta interna /api/instituciones/{id}/logo cuando el
+  /// proyecto no tiene Storage configurado y se guarda en `LogoInstitucion`).
+  logoUrl      String?
+  /// Versión en PNG/JPG del logo para los PDF (react-pdf no dibuja SVG): la
+  /// misma URL que `logoUrl` si el original ya es PNG o JPG.
+  logoPdfUrl   String?
+  logo         LogoInstitucion?
+
+  /// LICENCIA (IC §D «Control de Licencias», T11). Nombres de columna los del
+  /// cliente. Ambas NULL en los colegios que ya existían: nadie queda
+  /// bloqueado por la migración.
+  /// `max_alumnos`: tope de alumnos DISTINTOS matriculados en aulas del
+  /// colegio. NULL = sin límite; 0 = ninguna plaza; n > 0 = como máximo n.
+  /// Se aplica en las cinco vías de matrícula (ver lib/instituciones/capacidad.ts).
+  maxAlumnos      Int?      @map("max_alumnos")
+  /// `fecha_expiracion`: se GUARDA pero todavía NO se aplica (no bloquea
+  /// login, altas ni matrículas): falta la decisión de política del cliente.
+  fechaExpiracion DateTime? @map("fecha_expiracion") @db.Date
+
+  usuarios Usuario[]
+  aulas    Aula[]
+
+  // Aislamiento curricular (cierre HITO 4, observación del cliente): el
+  // currículo propio de ESTE colegio —ver el comentario de `institucionId`
+  // en `Materia`/`NodoConocimiento`/`Ejercicio` para el porqué es opcional
+  // en esos tres modelos, no aquí—.
+  materias       Materia[]
+  temas          NodoConocimiento[]
+  ejercicios     Ejercicio[]
+  procedimientos Procedimiento[]
+  fichasMetodo   FichaMetodo[]
+
+  @@map("instituciones")
+}
+
+/// El archivo del logo, cuando NO hay Supabase Storage configurado (ver
+/// lib/instituciones/logo.ts): así el logo funciona igual en local y en
+/// cualquier despliegue. En su tabla, y no como columna de `Institucion`,
+/// para que ninguna consulta de colegios arrastre los bytes sin pedirlos.
+model LogoInstitucion {
+  institucionId String      @id
+  institucion   Institucion @relation(fields: [institucionId], references: [id], onDelete: Cascade)
+  /// image/png | image/jpeg | image/svg+xml
+  tipo          String
+  datos         Bytes
+  /// Copia en PNG cuando el original es SVG (la dibuja el navegador al subirlo).
+  datosPdf      Bytes?
+  actualizadoEn DateTime    @updatedAt
+
+  @@map("logos_institucion")
+}
+
+/// Un salón: un grado y una sección concretos, con un docente titular.
+///
+/// «Un alumno no se matricula 2 veces en la misma aula» vive en `Matricula`,
+/// no aquí: esta tabla es el salón, no quién está dentro.
+model Aula {
+  id           String          @id @default(cuid())
+  nombre       String
+  /// ETAPA EDUCATIVA del aula (cierre HITO 4, a petición del cliente: sin
+  /// esto, `grado` era ambiguo —"grado 3" no dice si es primaria, secundaria
+  /// o superior—, así que no había con qué completar el perfil académico de
+  /// un alumno al matricularlo). Optativo porque las aulas creadas ANTES de
+  /// esta corrección no la tienen y no se migran con un valor inventado;
+  /// `null` simplemente significa que esa aula no participa del autocompletado
+  /// de grado al matricular (ver POST /api/admin/matriculas y
+  /// /api/estudiante/unirse). Toda aula NUEVA sí la exige: ver
+  /// `aulaAdminSchema` en lib/admin/aulas.ts.
+  etapa        EtapaEducativa?
+  /// Grado dentro de la etapa (p. ej. 3).
+  grado        Int
+  /// Sección dentro del grado (p. ej. "B").
+  seccion      String
+  /// EL CÓDIGO CON EL QUE SE MATRICULA UN ALUMNO. Alfanumérico, legible en voz
+  /// alta y corto a propósito: un alumno lo copia de la pizarra del aula física
+  /// o lo recibe por enlace (`/estudiante/unirse?codigo=…`). Ver
+  /// `generarCodigoAcceso` en `lib/docente/aulas.ts`.
+  codigoAcceso String          @unique
+  /// Un aula inactiva no admite matrículas nuevas, pero conserva las que ya
+  /// tenía: cerrar el curso no puede borrar el historial de quien ya estaba.
+  activa       Boolean         @default(true)
+  creadoEn     DateTime        @default(now())
+
+  institucionId String
+  institucion   Institucion @relation(fields: [institucionId], references: [id], onDelete: Cascade)
+
+  /// Opcional (HITO 4, checklist actualizado — "desacoplar el alta de la
+  /// estructura física/académica de la asignación de personas"): un aula se
+  /// crea primero como entidad independiente (nombre, grado, sección,
+  /// institución), y el docente titular se asigna DESPUÉS, desde
+  /// `/admin/aulas`. `SetNull` en vez de `Cascade`: borrar al docente no
+  /// debe arrastrarse el aula entera —con sus matrículas y tareas—, sólo
+  /// dejarla sin titular.
+  docenteId String?
+  docente   Usuario? @relation("DocenteDeAula", fields: [docenteId], references: [id], onDelete: SetNull)
+
+  matriculas Matricula[]
+  tareas     Tarea[]
+
+  @@index([institucionId])
+  @@index([docenteId])
+  @@map("aulas")
+}
+
+/// Un alumno matriculado en un aula: el enlace entre `Usuario` y `Aula`.
+///
+/// No lleva más datos que la fecha: la matrícula no es donde vive el progreso
+/// del alumno —eso sigue en `RegistroProgreso`/`SesionAprendizaje`—, es sólo el
+/// hecho de pertenecer al aula, que es lo que decide qué tareas le llegan.
+model Matricula {
+  id       String   @id @default(cuid())
+  creadoEn DateTime @default(now())
+
+  aulaId String
+  aula   Aula   @relation(fields: [aulaId], references: [id], onDelete: Cascade)
+
+  estudianteId String
+  estudiante   Usuario @relation("AlumnoDeLaMatricula", fields: [estudianteId], references: [id], onDelete: Cascade)
+
+  /// Vía de enrolamiento. Default CODIGO_INVITACION porque es, con
+  /// certeza, el origen real de TODA matrícula creada antes de esta
+  /// migración: la matriculación directa por el admin es nueva en este
+  /// mismo hito. Ver `OrigenMatricula`.
+  origen      OrigenMatricula @default(CODIGO_INVITACION)
+  /// Quién ejecutó la acción, cuando no fue el propio alumno (un admin que
+  /// lo matricula desde /admin/usuarios). `null` cuando `origen` es
+  /// CODIGO_INVITACION: ahí el autor YA es `estudianteId`, duplicarlo aquí
+  /// no añadiría información. SetNull: si esa cuenta de admin se borra, la
+  /// matrícula no desaparece con ella, sólo pierde el dato de quién la hizo.
+  creadoPorId String?
+  creadoPor   Usuario?        @relation("CreadorDeMatricula", fields: [creadoPorId], references: [id], onDelete: SetNull)
+
+  // Un alumno no se matricula dos veces en la misma aula: es el 409 que
+  // devuelve POST /api/estudiante/unirse cuando ya pertenece a ella.
+  @@unique([aulaId, estudianteId])
+  @@index([estudianteId])
+  @@map("matriculas")
+}
+
+/// Rastro de quién hizo qué sobre qué fila (observación del cliente, cierre
+/// HITO 4: "el sistema no registra qué usuario ejecuta las acciones
+/// administrativas... se sugiere incorporar una tabla de auditoría").
+///
+/// Genérica a propósito —`entidad`/`entidadId` en vez de una tabla nueva por
+/// cada cosa auditable—: el panel de administración sigue creciendo (aulas,
+/// contenido) y cada acción nueva no necesita su propio esquema, sólo
+/// escribir una fila aquí.
+model LogAuditoria {
+  id String @id @default(cuid())
+
+  /// Quién ejecutó la acción. SetNull: si esa cuenta se borra, el hecho
+  /// histórico sigue siendo cierto, sólo pierde a quién atribuírselo.
+  usuarioId String?
+  usuario   Usuario? @relation("AutorDeLog", fields: [usuarioId], references: [id], onDelete: SetNull)
+
+  /// Qué pasó (p. ej. "ROL_MODIFICADO", "CUENTA_SUSPENDIDA",
+  /// "CUENTA_ACTIVADA", "INSTITUCION_VINCULADA", "INSTITUCION_DESVINCULADA",
+  /// "MATRICULA_CREADA"). Texto libre, no enum: el catálogo de acciones
+  /// auditables crece con el panel, y forzar una migración por cada una
+  /// nueva costaría más fricción de la que un enum aquí vale la pena.
+  accion    String
+  /// Sobre qué modelo ("Usuario", "Matricula") y qué fila.
+  entidad   String
+  entidadId String
+
+  /// Estado antes/después, sólo de los campos que de verdad cambiaron —no
+  /// la fila entera—: es lo que hace legible el registro sin tener que
+  /// cruzarlo con otra consulta.
+  datosPrevios Json?
+  datosNuevos  Json?
+
+  creadoEn DateTime @default(now())
+
+  @@index([entidad, entidadId])
+  @@index([usuarioId])
+  @@map("logs_auditoria")
+}
+
+/// Una tarea que el docente programa para toda un aula, con su ventana de
+/// tiempo y cuánto se le permite reintentar.
+model Tarea {
+  id                 String            @id @default(cuid())
+  titulo             String
+  descripcion        String?
+  fechaInicio        DateTime          @default(now())
+  fechaVencimiento   DateTime
+  /// Cuántos ejercicios tiene que resolver el alumno para darla por completa.
+  cantidadEjercicios Int               @default(5)
+  /// Cuántas veces puede reintentar DESPUÉS del primer intento. 0 = sin límite
+  /// —"ilimitado" se dice con un número, no con null, para no tener que
+  /// distinguir "sin configurar" de "sin tope" en cada sitio que lo lee—.
+  limiteReintentos   Int               @default(3)
+  /// El tema del currículo del que trata, si lo hay: una tarea de refuerzo
+  /// libre no tiene por qué colgar de ningún nodo formal.
+  nodoId             String?
+  nodo               NodoConocimiento? @relation(fields: [nodoId], references: [id], onDelete: SetNull)
+  /// Dificultad de los ejercicios del banco que se le asignaron. `null` es
+  /// "Todos" (mixto): no filtra por nivel. Sólo aplica cuando la tarea se
+  /// arma desde el banco —ver `ejercicioIds`—; una tarea sin banco (el motor
+  /// conversacional decide la dificultad por su cuenta) no la usa.
+  dificultad         NivelAcademico?
+  /// LOS EJERCICIOS DEL BANCO que le tocan a esta tarea, en el orden en que
+  /// se armó —automático (aleatorio por tema/dificultad) o manual (elegidos
+  /// uno a uno por el docente)—. Vacío significa "esta tarea no viene del
+  /// banco": la practica el motor conversacional, generando sobre la marcha,
+  /// como hacía toda tarea antes de esta corrección. Es un arreglo y no una
+  /// tabla intermedia a propósito: el ORDEN en que se guardó no importa para
+  /// resolverla —la miga de pan es de navegación libre—, pero si importa para
+  /// que "Ver ejercicios de la tarea" liste siempre lo mismo.
+  ejercicioIds       String[]          @default([])
+  /// REGLA DE CALIFICACIÓN (PMV 3 · HITO 1), fijada al asignar y no editable
+  /// después: `{ pesos: "IGUALES", creditoParcial: false, nota: "ULTIMO_INTENTO",
+  /// escala: 100 }`. La nota la calcula SIEMPRE el servidor con esta regla.
+  reglaCalificacion  Json              @default("{\"pesos\":\"IGUALES\",\"creditoParcial\":false,\"nota\":\"ULTIMO_INTENTO\",\"escala\":100}")
+  creadoEn           DateTime          @default(now())
+
+  /// PMV 3 · Hito 5A (ampliación): ficha de método aplicada a la tarea. Se CONGELA al asignar
+  /// (la versión publicada en ese momento), igual que los ejercicios: editar o
+  /// archivar la ficha después no cambia cómo se corrige esta tarea.
+  fichaId        String?
+  fichaVersion   Int?
+  fichaTitulo    String?
+  fichaContenido Json?
+
+  /// Los ejercicios y rúbricas CONGELADOS al asignar (ver `TareaEjercicio`).
+  ejerciciosCongelados TareaEjercicio[]
+  intentos             IntentoTarea[]
+
+  aulaId String
+  aula   Aula   @relation(fields: [aulaId], references: [id], onDelete: Cascade)
+
+  docenteId String
+  docente   Usuario @relation("DocenteDeTarea", fields: [docenteId], references: [id], onDelete: Cascade)
+
+  entregas EntregaTarea[]
+
+  sesionesTutoria SesionTutoria[]
+
+  @@index([aulaId])
+  @@index([docenteId])
+  @@index([fechaVencimiento])
+  @@map("tareas")
+}
+
+/// El intento (o los intentos) de un alumno sobre una tarea.
+///
+/// Una fila por alumno y tarea —`@@unique`—, no una por intento: lo que cuenta
+/// de cada reintento es que SUBE `intentosUsados` y puede mejorar `puntaje`,
+/// no un historial línea a línea. El historial fino de cada respuesta sigue
+/// viviendo en `RegistroProgreso`, que ya lo llevaba antes de que existiera
+/// la tarea programada.
+model EntregaTarea {
+  id             String    @id @default(cuid())
+  /// Nota o porcentaje de aciertos del último intento registrado.
+  puntaje        Float?
+  intentosUsados Int       @default(0)
+  completada     Boolean   @default(false)
+  fechaEntrega   DateTime?
+  /// El desglose del ÚLTIMO intento: un array de {enunciado, respuestaDada,
+  /// respuestaCorrecta, correcto}, en el orden en que se resolvieron.
+  ///
+  /// Sin esto, "Ver resultado" sólo podía mostrar algo el mismo rato en que
+  /// el alumno terminaba la tarea —el desglose vivía nada más que en el
+  /// estado de React de esa sesión—; en cuanto volvía más tarde desde "Mis
+  /// tareas", no había NADA que recuperar. Guardar el texto resuelto en vez
+  /// de sólo ids es deliberado: a una tarea del motor conversacional no hay
+  /// `Ejercicio` al que volver a consultar después.
+  detalle        Json      @default("[]")
+  /// Quién calculó `puntaje`: "SERVIDOR" (con los ejercicios congelados y las
+  /// respuestas que el propio servidor corrigió) o "CLIENTE" (tareas del motor
+  /// conversacional anteriores al HITO 1, cuyos ejercicios no existen en la BD).
+  modoNota       String    @default("CLIENTE")
+  creadoEn       DateTime  @default(now())
+  actualizadoEn  DateTime  @updatedAt
+
+  tareaId String
+  tarea   Tarea  @relation(fields: [tareaId], references: [id], onDelete: Cascade)
+
+  estudianteId String
+  estudiante   Usuario @relation(fields: [estudianteId], references: [id], onDelete: Cascade)
+
+  @@unique([tareaId, estudianteId])
+  @@index([estudianteId])
+  @@map("entregas_tarea")
+}
+
+/// EL EJERCICIO TAL COMO ESTABA AL ASIGNAR LA TAREA (PMV 3 · HITO 1).
+///
+/// Copia INMUTABLE del enunciado, la respuesta, las pistas y la RÚBRICA que
+/// valían cuando el docente asignó: editar o archivar después el ejercicio del
+/// banco no cambia lo que los alumnos resuelven ni cómo se les califica, y la
+/// nota de una tarea anterior sigue siendo la que fue. La rúbrica es
+/// `{ puntos, creditoParcial, criterio }`: con la regla del piloto, `puntos: 1`,
+/// sin crédito parcial y criterio de equivalencia con la respuesta.
+model TareaEjercicio {
+  id                String   @id @default(cuid())
+  tareaId           String
+  tarea             Tarea    @relation(fields: [tareaId], references: [id], onDelete: Cascade)
+  /// Del que se copió. Si el ejercicio del banco se borra, la copia sigue.
+  ejercicioId       String?
+  /// La versión del ejercicio del banco en el momento de congelarlo.
+  version           Int      @default(1)
+  orden             Int
+  enunciado         String
+  /// La imagen del enunciado, congelada con él.
+  imagenUrl         String?
+  respuestaCorrecta String
+  pasos             Json     @default("[]")
+  pistas            String[] @default([])
+  rubrica           Json     @default("{\"puntos\":1,\"creditoParcial\":false,\"criterio\":\"EQUIVALENCIA\"}")
+  creadoEn          DateTime @default(now())
+
+  respuestas RespuestaIntento[]
+
+  @@unique([tareaId, orden])
+  @@index([ejercicioId])
+  @@map("tarea_ejercicios")
+}
+
+/// UN INTENTO DE UN ALUMNO SOBRE UNA TAREA (PMV 3 · HITO 1). `EntregaTarea`
+/// sigue siendo el resumen —el último intento—; aquí queda cada intento, con sus
+/// respuestas corregidas por el servidor.
+model IntentoTarea {
+  id           String        @id @default(cuid())
+  tareaId      String
+  tarea        Tarea         @relation(fields: [tareaId], references: [id], onDelete: Cascade)
+  estudianteId String
+  estudiante   Usuario       @relation("IntentosDelEstudiante", fields: [estudianteId], references: [id], onDelete: Cascade)
+  /// 1, 2, 3… dentro de (tarea, alumno).
+  numero       Int
+  estado       EstadoIntento @default(EN_CURSO)
+  puntaje      Float?
+  creadoEn     DateTime      @default(now())
+  entregadoEn  DateTime?
+
+  respuestas RespuestaIntento[]
+
+  @@unique([tareaId, estudianteId, numero])
+  @@index([estudianteId])
+  @@map("intentos_tarea")
+}
+
+/// La ÚLTIMA respuesta del alumno a un ejercicio congelado dentro de un intento,
+/// con el veredicto que dio el servidor. El navegador nunca manda el veredicto.
+model RespuestaIntento {
+  id               String         @id @default(cuid())
+  intentoId        String
+  intento          IntentoTarea   @relation(fields: [intentoId], references: [id], onDelete: Cascade)
+  tareaEjercicioId String
+  tareaEjercicio   TareaEjercicio @relation(fields: [tareaEjercicioId], references: [id], onDelete: Cascade)
+  respuesta        String
+  /// `null` cuando el motor no sabe corregirla (no cuenta como acierto ni como error).
+  correcto         Boolean?
+  actualizadoEn    DateTime       @default(now()) @updatedAt
+
+  @@unique([intentoId, tareaEjercicioId])
+  @@map("respuestas_intento")
+}
+
+/// HISTORIAL DE VERSIONES DE UN EJERCICIO (PMV 3 · HITO 1): cada edición de
+/// contenido sube `Ejercicio.version` y deja aquí la versión que se acaba de
+/// reemplazar, para poder reconstruir qué se enseñó y cuándo.
+model EjercicioVersion {
+  id                String    @id @default(cuid())
+  ejercicioId       String
+  ejercicio         Ejercicio @relation(fields: [ejercicioId], references: [id], onDelete: Cascade)
+  version           Int
+  enunciado         String
+  imagenUrl         String?
+  respuestaCorrecta String
+  pasos             Json      @default("[]")
+  pistas            String[]  @default([])
+  creadoPorId       String?
+  creadoEn          DateTime  @default(now())
+
+  @@unique([ejercicioId, version])
+  @@map("ejercicio_versiones")
+}
+
+// ── b) Perfil académico del estudiante ───────────────────────────────────────
+
+model PerfilEstudiante {
+  id        String  @id @default(cuid())
+  usuarioId String  @unique
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  /// Ciclo académico (p. ej. "Secundaria", "Bachillerato", "Ciclo IV").
+  /// ETAPA EDUCATIVA declarada por el alumno. Junto con `curso`, decide QUÉ
+  /// CONTENIDOS se le sirven: es un hecho administrativo que trae de su
+  /// colegio, no una medida de lo que sabe.
+  etapa EtapaEducativa?
+  /// Curso dentro de la etapa: grado en primaria (1-6), año en secundaria
+  /// (1-5), ciclo en superior (1-10).
+  curso Int?
+
+  ciclo       String?
+  /// Grado o curso dentro del ciclo (p. ej. "3º").
+  grado       String?
+  institucion String?
+
+  /// Nivel vigente. Queda en null hasta que se completa el diagnóstico inicial.
+  nivelActual     NivelAcademico?
+  nivelAsignadoEn DateTime?
+
+  /// Metadatos de contexto que se inyectan en cada consulta a la IA
+  /// (preferencias, notas del docente, ritmo, adaptaciones).
+  metadatos Json @default("{}")
+
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @updatedAt
+
+  materias            PerfilMateria[]
+  historialNivel      HistorialNivel[]
+  intentosDiagnostico IntentoDiagnostico[]
+  sesiones            SesionAprendizaje[]
+  progreso            RegistroProgreso[]
+  errores             RegistroError[]
+
+  @@index([nivelActual])
+  @@map("perfiles_estudiante")
+}
+
+/// Asignatura: el primer nivel de categorización del currículo.
+///
+/// Ya existía en el PMV 1 para registrar el nivel del alumno por materia; el
+/// HITO 1 la convierte además en el contenedor de los temas, que es el papel
+/// que pedía el pliego ("CRUD de asignaturas/temas"). Se amplía en vez de
+/// crear una tabla nueva: dos tablas para el mismo concepto acaban divergiendo
+/// y obligan a decidir, en cada consulta, cuál de las dos es la buena.
+model Materia {
+  id     String @id @default(cuid())
+  codigo String @unique
+  nombre String
+
+  descripcion String?
+  /// Color de acento en la interfaz (hex). Es decoración, no semántica.
+  color       String?
+  orden       Int     @default(0)
+  /// Una asignatura retirada deja de ofrecerse sin borrar sus temas.
+  activa      Boolean @default(true)
+
+  /// AISLAMIENTO CURRICULAR MULTIINSTITUCIONAL (observación del cliente,
+  /// cierre HITO 4: "cada institución tenga su propio currículo
+  /// independiente... impedir que un docente pueda visualizar, modificar o
+  /// eliminar contenido perteneciente a otra institución").
+  ///
+  /// `null` es el CATÁLOGO BASE de la plataforma —el que trae la semilla y
+  /// el que crea un SUPERADMIN directamente—, visible para CUALQUIER colegio
+  /// pero editable sólo por un SUPERADMIN: ningún colegio concreto puede
+  /// tocar lo que comparten todos. Con un valor, es el contenido PROPIO de
+  /// ese colegio: sólo sus DOCENTE/DIRECTOR lo ven, y sólo sus DOCENTE (o un
+  /// SUPERADMIN) lo editan. Ver `lib/docente/api.ts` (`puedeLeerDeInstitucion`,
+  /// `puedeEscribirEnInstitucion`, `institucionParaCrear`), que es donde se
+  /// hace cumplir esto —el esquema sólo deja el dato, no la regla—.
+  ///
+  /// SetNull: si el colegio se borra, su currículo no desaparece con él,
+  /// pasa a quedar sin institución —igual que ya hace `Usuario.institucionId`—.
+  institucionId String?
+  institucion   Institucion? @relation(fields: [institucionId], references: [id], onDelete: SetNull)
+
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @default(now()) @updatedAt
+
+  perfiles PerfilMateria[]
+  temas    NodoConocimiento[]
+
+  @@index([activa, orden])
+  @@index([institucionId])
+  @@map("materias")
+}
+
+/// Relación estudiante ↔ materia, con el nivel específico por materia.
+model PerfilMateria {
+  id        String           @id @default(cuid())
+  perfilId  String
+  perfil    PerfilEstudiante @relation(fields: [perfilId], references: [id], onDelete: Cascade)
+  materiaId String
+  materia   Materia          @relation(fields: [materiaId], references: [id], onDelete: Cascade)
+
+  nivel    NivelAcademico?
+  creadoEn DateTime        @default(now())
+
+  @@unique([perfilId, materiaId])
+  @@map("perfil_materias")
+}
+
+/// Historial de nivel: cada cambio queda registrado con su motivo y su origen.
+model HistorialNivel {
+  id       String           @id @default(cuid())
+  perfilId String
+  perfil   PerfilEstudiante @relation(fields: [perfilId], references: [id], onDelete: Cascade)
+
+  nivelAnterior NivelAcademico?
+  nivelNuevo    NivelAcademico
+  motivo        MotivoCambioNivel
+
+  /// Docente que forzó el ajuste, cuando el motivo es AJUSTE_DOCENTE.
+  ajustadoPorId String?
+  ajustadoPor   Usuario? @relation("DocenteQueAjusta", fields: [ajustadoPorId], references: [id], onDelete: SetNull)
+
+  detalle  String?
+  creadoEn DateTime @default(now())
+
+  @@index([perfilId, creadoEn])
+  @@map("historial_nivel")
+}
+
+// ── c) Knowledge Tree ────────────────────────────────────────────────────────
+
+/// EL TEMA DEL CURRÍCULO. Es el objeto central del HITO 1.
+///
+/// Sigue siendo un árbol —una asignatura se descompone en temas y éstos en
+/// subtemas— pero ahora lo escribe el docente desde /docente/crear-tema, no la
+/// semilla. Tres campos sostienen ese cambio:
+///
+///   · `materiaId` lo categoriza (la asignatura a la que pertenece).
+///   · `motor` declara con qué motor determinista se corrige, si con alguno.
+///   · `estado` separa el borrador del contenido que ya ve el alumno.
+///
+/// `clave` se mantiene única y estable: es la que citan la semilla, el motor y
+/// los enlaces, así que se genera a partir del título pero NO se reescribe al
+/// renombrar el tema, para no romper lo que ya apunta a ella.
+model NodoConocimiento {
+  id          String  @id @default(cuid())
+  clave       String  @unique
+  titulo      String
+  descripcion String?
+
+  /// Asignatura que lo contiene. Opcional porque el árbol del PMV 1 se sembró
+  /// antes de que existiera la categorización, y esos nodos siguen siendo
+  /// válidos: la semilla del MVP 2 los reengancha a "Matemáticas".
+  materiaId String?
+  materia   Materia? @relation(fields: [materiaId], references: [id], onDelete: SetNull)
+
+  /// Motor determinista que sabe resolver y calificar los ejercicios de este
+  /// tema. `null` significa exactamente lo que parece: no hay corrección
+  /// automática garantizada, y la interfaz lo advierte antes de guardar.
+  motor Tema?
+
+  /// DESDE QUÉ PUNTO DEL SISTEMA EDUCATIVO se puede plantear este contenido.
+  ///
+  /// Es la taxonomía curricular: dice para QUÉ ALUMNOS es, no cuánto cuesta
+  /// (eso lo dice `nivel`). Una derivada no es "difícil": es de Superior, y por
+  /// eso no puede aparecerle a un alumno de secundaria por muy avanzado que
+  /// vaya en lo suyo.
+  ///
+  /// Se lee como "A PARTIR DE": etapa SECUNDARIA con cursoMin 3 significa que
+  /// se plantea desde 3.º de secundaria en adelante —y también en Superior, que
+  /// viene después—. Es como funciona un temario: lo que se estudia antes sigue
+  /// valiendo después. `etapa` a null es contenido transversal, válido para
+  /// cualquiera, y es lo que heredó todo el catálogo del PMV 1.
+  etapa    EtapaEducativa?
+  cursoMin Int?
+
+  nivel NivelAcademico?
+  orden Int             @default(0)
+
+  padreId String?
+  padre   NodoConocimiento?  @relation("ArbolConocimiento", fields: [padreId], references: [id], onDelete: SetNull)
+  hijos   NodoConocimiento[] @relation("ArbolConocimiento")
+
+  /// AISLAMIENTO CURRICULAR MULTIINSTITUCIONAL — mismo campo, mismo porqué
+  /// que `Materia.institucionId` (ver ese comentario). Un subtema SIEMPRE
+  /// nace en la institución de quien lo crea (`institucionParaCrear`), sin
+  /// importar la de su padre: colgar un subtema propio de un tema base
+  /// compartido no vuelve propio al padre, ni comparte el subtema.
+  institucionId String?
+  institucion   Institucion? @relation(fields: [institucionId], references: [id], onDelete: SetNull)
+
+  estado                EstadoContenido  @default(BORRADOR)
+  /// ARCHIVADO (observación del cliente): cuándo se archivó y en qué estado
+  /// estaba, para que «Restaurar» lo devuelva tal cual —y, en un tema, a los
+  /// subtemas que se archivaron con él (mismo `archivadoEn`)—.
+  archivadoEn           DateTime?
+  estadoAntesDeArchivar EstadoContenido?
+
+  /// Objetivos de aprendizaje, en el orden en que se persiguen.
+  objetivos String[] @default([])
+  /// Etiquetas libres del docente, para buscar y agrupar transversalmente
+  /// ("selectividad", "refuerzo", "unidad 3").
+  etiquetas String[] @default([])
+
+  autorId String?
+  autor   Usuario? @relation("AutorDelTema", fields: [autorId], references: [id], onDelete: SetNull)
+
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @default(now()) @updatedAt
+
+  ejercicios     Ejercicio[]
+  procedimientos Procedimiento[]
+  fichasMetodo   FichaMetodo[]
+  reglas         ReglaMatematica[]
+  progreso       RegistroProgreso[]
+  errores        RegistroError[]
+  tareas         Tarea[]
+
+  @@index([materiaId, orden])
+  @@index([motor, nivel])
+  @@index([estado, actualizadoEn])
+  @@index([etapa, cursoMin])
+  @@index([institucionId])
+  @@map("nodos_conocimiento")
+}
+
+/// Banco de ejercicios: los que genera el motor y los que escribe el docente.
+///
+/// El HITO 1 añade dos cosas al banco del PMV 1:
+///
+///   1. AUTORÍA: autor, estado y nodo del currículo al que pertenece.
+///   2. PARAMETRIZACIÓN: un ejercicio puede ser una PLANTILLA —"{a}x + {b} =
+///      {c}"— con sus parámetros declarados y una fórmula de respuesta. De una
+///      plantilla salen tantos enunciados distintos como haga falta, lo que
+///      evita que toda un aula practique exactamente el mismo ejercicio.
+///
+/// `validado` sigue significando lo mismo que en el PMV 1 —el motor comprobó la
+/// respuesta— pero ahora lo escribe el validador del servidor, y deja su
+/// informe en `informeValidacion` para que el docente vea POR QUÉ.
+model Ejercicio {
+  id     String            @id @default(cuid())
+  nodoId String?
+  nodo   NodoConocimiento? @relation(fields: [nodoId], references: [id], onDelete: SetNull)
+
+  /// PMV 3 · H4: la habilidad que ejercita (opcional).
+  habilidadId String?
+  habilidad   Habilidad? @relation(fields: [habilidadId], references: [id], onDelete: SetNull)
+
+  /// Motor determinista con el que se corrige. Se hereda del tema al guardar.
+  motor    Tema?
+  /// DESDE QUÉ PUNTO DEL SISTEMA EDUCATIVO se puede plantear este contenido.
+  ///
+  /// Es la taxonomía curricular: dice para QUÉ ALUMNOS es, no cuánto cuesta
+  /// (eso lo dice `nivel`). Una derivada no es "difícil": es de Superior, y por
+  /// eso no puede aparecerle a un alumno de secundaria por muy avanzado que
+  /// vaya en lo suyo.
+  ///
+  /// Se lee como "A PARTIR DE": etapa SECUNDARIA con cursoMin 3 significa que
+  /// se plantea desde 3.º de secundaria en adelante —y también en Superior, que
+  /// viene después—. Es como funciona un temario: lo que se estudia antes sigue
+  /// valiendo después. `etapa` a null es contenido transversal, válido para
+  /// cualquiera, y es lo que heredó todo el catálogo del PMV 1.
+  etapa    EtapaEducativa?
+  cursoMin Int?
+
+  nivel NivelAcademico
+
+  /// AISLAMIENTO CURRICULAR MULTIINSTITUCIONAL — mismo campo, mismo porqué
+  /// que `Materia.institucionId` (ver ese comentario). SIEMPRE heredado del
+  /// tema (`nodo.institucionId`) al crear o al reasignar de tema: un
+  /// ejercicio nunca tiene una institución distinta a la de su propio tema,
+  /// igual que ya hereda `motor` de él.
+  institucionId String?
+  institucion   Institucion? @relation(fields: [institucionId], references: [id], onDelete: SetNull)
+
+  /// El enunciado. En una plantilla lleva los huecos: "{a}x + {b} = {c}".
+  enunciado         String
+  /// IMAGEN DEL ENUNCIADO (observación del cliente): un gráfico opcional
+  /// (PNG, JPG o WebP de hasta 2 MB) que el alumno ve encima del problema.
+  imagenUrl         String?
+  /// La respuesta esperada. En una plantilla es la de la primera muestra, para
+  /// que el listado enseñe algo concreto; la verdad-base la da `respuestaFormula`.
+  respuestaCorrecta String
+  /// Pasos de resolución tal como los produce el motor determinista.
+  pasos             Json    @default("[]")
+
+  /// ¿Es una plantilla parametrizada?
+  plantilla        Boolean @default(false)
+  /// Declaración de los parámetros: [{ nombre, min, max, paso, excluir }].
+  parametros       Json    @default("[]")
+  /// Fórmula de la respuesta en función de los parámetros: "({c} - {b}) / {a}".
+  respuestaFormula String?
+
+  /// Pistas del docente, de la más suave a la más concreta. Nunca la solución.
+  pistas String[] @default([])
+
+  origen            OrigenContenido @default(DETERMINISTA)
+  /// Sólo entra al banco como calificable lo que el PRE Light ha verificado.
+  validado          Boolean         @default(false)
+  /// Informe del validador: qué motor se usó, qué muestras se comprobaron y
+  /// qué avisos quedaron. Es lo que se le enseña al docente.
+  informeValidacion Json            @default("{}")
+  validadoEn        DateTime?
+
+  estado  EstadoContenido @default(BORRADOR)
+  autorId String?
+  autor   Usuario?        @relation("AutorDelEjercicio", fields: [autorId], references: [id], onDelete: SetNull)
+
+  /// CATÁLOGO MAESTRO o BANCO PRIVADO DEL DOCENTE (PMV 3 · HITO 1). Ver
+  /// `AmbitoContenido`. En un ejercicio `DOCENTE`, `autorId` es el dueño del
+  /// banco: no hay una tabla aparte porque el banco de un docente en un tema ES
+  /// "los ejercicios de ese tema cuyo ámbito es DOCENTE y cuyo autor soy yo".
+  ambito AmbitoContenido @default(MAESTRO)
+
+  /// REVISIÓN HUMANA de un borrador de IA. Un ejercicio de `origen: IA` nace
+  /// BORRADOR y sólo se publica cuando un docente lo revisa: estos dos campos
+  /// dejan constancia de quién y cuándo, para poder auditar que ninguna
+  /// generación automática llegó a un alumno sin que una persona la mirase.
+  revisadoPorId String?
+  revisadoPor   Usuario?  @relation("RevisorDelEjercicio", fields: [revisadoPorId], references: [id], onDelete: SetNull)
+  revisadoEn    DateTime?
+
+  /// VERSIÓN DEL CONTENIDO (PMV 3 · HITO 1): empieza en 1 y sube cada vez que se
+  /// edita el enunciado, la respuesta, las pistas o los pasos. Las tareas ya
+  /// asignadas no se enteran: llevan su copia congelada (`TareaEjercicio`).
+  version Int @default(1)
+
+  metadatos     Json     @default("{}")
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @default(now()) @updatedAt
+
+  versiones             EjercicioVersion[]
+  progreso              RegistroProgreso[]
+  respuestasDiagnostico RespuestaDiagnostico[]
+
+  sesionesTutoria SesionTutoria[]
+
+  /// UNICIDAD (PMV 3 · HITO 1). Hasta el PMV 2 había aquí un
+  /// `@@unique([motor, nivel, enunciado])` global. Con bancos privados esa
+  /// restricción FILTRARÍA información entre docentes —"ya existe un ejercicio
+  /// con ese enunciado" le diría a un docente que otro tiene el mismo en su
+  /// banco privado—, así que se sustituyó por dos índices PARCIALES que sólo
+  /// Postgres entiende y que viven en la migración
+  /// `20261117120000_pmv3_hito1_bancos_docentes`:
+  ///
+  ///   · `ejercicios_maestro_unico`: (motor, nivel, enunciado) donde ámbito =
+  ///     MAESTRO. La misma garantía de antes, pero sólo para el catálogo.
+  ///   · `ejercicios_banco_docente_unico`: (autorId, nodoId, enunciado) donde
+  ///     ámbito = DOCENTE. Un docente no repite enunciado en su banco de un
+  ///     tema, y dos docentes distintos no se estorban.
+  ///
+  /// Prisma no puede expresar índices parciales, por eso no aparecen aquí; la
+  /// semilla ya no usa `upsert` por la clave compuesta, usa `findFirst`.
+  ///
+  /// Ojo: PostgreSQL considera distintos dos NULL, así que ni el catálogo
+  /// maestro alcanza a los ejercicios sin motor. Para ésos, el duplicado se
+  /// comprueba en la API contra el nodo del currículo, que es su contexto real.
+  @@index([ambito, autorId])
+  @@index([motor, nivel, validado])
+  @@index([nodoId, estado])
+  @@index([etapa, cursoMin])
+  @@index([institucionId])
+  @@index([habilidadId])
+  @@map("ejercicios")
+}
+
+/// PROCEDIMIENTO DIDÁCTICO (PMV 3 · HITO 2): un ejemplo resuelto PASO A PASO que
+/// el docente define, prueba y publica desde su panel —sin tocar código— y que
+/// la pizarra interactiva proyecta al alumno.
+///
+/// La garantía que lo distingue de "texto libre" es la VERIFICACIÓN: el servidor
+/// comprueba cada paso contra el motor determinista (¿este paso equivale al
+/// anterior? ¿el resultado es el que calcula el motor?) y deja el informe en
+/// `informeVerificacion`. Un procedimiento que el servidor no ha podido
+/// verificar se guarda, pero no se publica: lo mismo que ya pasa con los
+/// borradores de IA del HITO 1.
+///
+/// El ámbito sigue la misma regla que `Ejercicio`: MAESTRO (catálogo, lo
+/// publica un SUPERADMIN) o DOCENTE (privado de su autor, y sólo llega a los
+/// alumnos matriculados en un aula suya).
+model Procedimiento {
+  id String @id @default(cuid())
+
+  nodoId String?
+  nodo   NodoConocimiento? @relation(fields: [nodoId], references: [id], onDelete: SetNull)
+
+  tipo        TipoProcedimiento @default(PROCEDIMIENTO)
+  titulo      String
+  descripcion String?
+
+  /// Motor determinista con el que se verifica. Se hereda del tema, igual que en
+  /// `Ejercicio`: el cliente no lo elige.
+  motor Tema?
+
+  /// El problema que se resuelve en los pasos ("1/2 + 1/3", "(3x+1)^5").
+  ejemplo          String
+  /// Su resultado según el motor, o el declarado por el autor si el motor no lo
+  /// resuelve.
+  respuestaEjemplo String?
+
+  /// [{ explica, escribe, tipo, regla?, terminos?: [{ texto, explica }] }]
+  pasos     Json     @default("[]")
+  /// IMÁGENES DE APOYO (observación del cliente): hasta 2 URLs (PNG, JPG o
+  /// WebP de hasta 2 MB) que se muestran junto a la pizarra 3D. Ver
+  /// `lib/imagenes/almacen.ts`.
+  imagenes  String[] @default([])
+  /// Preguntas de comprensión: [{ enunciado, respuesta?, pistas[] }]
+  preguntas Json     @default("[]")
+  /// Pistas generales del procedimiento, de la más suave a la más concreta.
+  pistas    String[] @default([])
+
+  origen OrigenContenido @default(DOCENTE)
+  ambito AmbitoContenido @default(DOCENTE)
+  estado EstadoContenido @default(BORRADOR)
+
+  /// ¿El servidor ha comprobado todos los pasos que sabe comprobar?
+  verificado            Boolean          @default(false)
+  /// ARCHIVADO (observación del cliente): cuándo se archivó y en qué estado
+  /// estaba, para que «Restaurar» lo devuelva tal cual.
+  archivadoEn           DateTime?
+  estadoAntesDeArchivar EstadoContenido?
+
+  informeVerificacion Json      @default("{}")
+  verificadoEn        DateTime?
+
+  /// Un repaso BREVE al que acudir cuando el alumno se bloquea en este tema
+  /// (PMV 3 · HITO 4): otro procedimiento, normalmente de un prerrequisito.
+  repasoId   String?
+  repaso     Procedimiento?  @relation("RepasoDe", fields: [repasoId], references: [id], onDelete: SetNull)
+  esRepasoDe Procedimiento[] @relation("RepasoDe")
+
+  autorId String?
+  autor   Usuario? @relation("AutorDelProcedimiento", fields: [autorId], references: [id], onDelete: SetNull)
+
+  institucionId String?
+  institucion   Institucion? @relation(fields: [institucionId], references: [id], onDelete: SetNull)
+
+  revisadoPorId String?
+  revisadoPor   Usuario?  @relation("RevisorDelProcedimiento", fields: [revisadoPorId], references: [id], onDelete: SetNull)
+  revisadoEn    DateTime?
+
+  metadatos     Json     @default("{}")
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @default(now()) @updatedAt
+
+  @@index([nodoId, estado])
+  @@index([ambito, autorId])
+  @@index([institucionId])
+  @@map("procedimientos")
+}
+
+/// FICHA DE MÉTODO (PMV 3 · HITO 5A): un método de resolución que el docente define
+/// SIN TOCAR CÓDIGO —cuándo se aplica (patrón de entrada), qué variables extrae,
+/// bajo qué condiciones, qué pasos sigue, qué operaciones usa, con qué ejemplos y
+/// qué pistas ofrece—. Ver `lib/docente/fichas-metodo.ts`.
+///
+/// VERSIONADA: `contenido` es la versión de trabajo; cada cambio de contenido
+/// sube `version` y guarda una copia en `FichaMetodoVersion`. A los alumnos sólo
+/// les llega `publicadaVersion`, así que editar una ficha publicada no cambia lo
+/// que ven hasta que el docente la vuelve a aprobar.
+///
+/// El ámbito sigue la regla de los ejercicios y procedimientos: privada de su
+/// autor (banco privado) o del catálogo maestro.
+model FichaMetodo {
+  id String @id @default(cuid())
+
+  nodoId String?
+  nodo   NodoConocimiento? @relation(fields: [nodoId], references: [id], onDelete: SetNull)
+
+  titulo String
+  /// Motor determinista con el que se verifica; se hereda del tema.
+  motor  Tema?
+
+  /// La ficha tal como la define el docente (validada con Zod).
+  contenido        Json
+  version          Int  @default(1)
+  /// Versión que ven los alumnos; null = nunca publicada.
+  publicadaVersion Int?
+
+  origen OrigenContenido @default(DOCENTE)
+  ambito AmbitoContenido @default(DOCENTE)
+  estado EstadoContenido @default(BORRADOR)
+
+  /// Informe de la verificación de la versión de trabajo (ver `InformeFicha`).
+  validacion            Json             @default("{}")
+  /// ¿Todo lo comprobable está comprobado por el motor?
+  verificada            Boolean          @default(false)
+  /// ¿Quedan casos que el motor no puede validar automáticamente?
+  pendienteValidacion   Boolean          @default(false)
+  /// ARCHIVADO (observación del cliente): cuándo se archivó y en qué estado
+  /// estaba, para que «Restaurar» lo devuelva tal cual.
+  archivadoEn           DateTime?
+  estadoAntesDeArchivar EstadoContenido?
+
+  autorId String?
+  autor   Usuario? @relation("AutorDeLaFicha", fields: [autorId], references: [id], onDelete: SetNull)
+
+  institucionId String?
+  institucion   Institucion? @relation(fields: [institucionId], references: [id], onDelete: SetNull)
+
+  /// Quién aprobó la publicación (la aprobación docente) y cuándo.
+  aprobadaPorId String?
+  aprobadaPor   Usuario?  @relation("RevisorDeLaFicha", fields: [aprobadaPorId], references: [id], onDelete: SetNull)
+  aprobadaEn    DateTime?
+
+  metadatos     Json     @default("{}")
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @default(now()) @updatedAt
+
+  versiones FichaMetodoVersion[]
+
+  @@index([nodoId, estado])
+  @@index([ambito, autorId])
+  @@index([institucionId])
+  @@map("fichas_metodo")
+}
+
+/// Cada versión de una ficha. Inmutable: se añade, no se edita.
+model FichaMetodoVersion {
+  id      String      @id @default(cuid())
+  fichaId String
+  ficha   FichaMetodo @relation(fields: [fichaId], references: [id], onDelete: Cascade)
+
+  version             Int
+  contenido           Json
+  validacion          Json    @default("{}")
+  verificada          Boolean @default(false)
+  pendienteValidacion Boolean @default(false)
+  /// Qué cambió o por qué: «creada», «editada», «restaurada de la v2», «borrador de IA».
+  nota                String?
+
+  autorId String?
+  autor   Usuario? @relation("AutorDeLaVersion", fields: [autorId], references: [id], onDelete: SetNull)
+
+  creadoEn DateTime @default(now())
+
+  @@unique([fichaId, version])
+  @@index([fichaId, creadoEn])
+  @@map("fichas_metodo_versiones")
+}
+
+/// Sesión de aprendizaje: una unidad de trabajo del estudiante.
+model SesionAprendizaje {
+  id       String           @id @default(cuid())
+  perfilId String
+  perfil   PerfilEstudiante @relation(fields: [perfilId], references: [id], onDelete: Cascade)
+
+  tema          Tema?
+  intencion     Intencion?
+  nivelEnSesion NivelAcademico?
+
+  iniciadaEn   DateTime  @default(now())
+  finalizadaEn DateTime?
+  metadatos    Json      @default("{}")
+
+  progreso RegistroProgreso[]
+
+  @@index([perfilId, iniciadaEn])
+  @@map("sesiones_aprendizaje")
+}
+
+/// Registro de progreso: una fila por intento de respuesta calificado.
+model RegistroProgreso {
+  id       String           @id @default(cuid())
+  perfilId String
+  perfil   PerfilEstudiante @relation(fields: [perfilId], references: [id], onDelete: Cascade)
+
+  sesionId    String?
+  sesion      SesionAprendizaje? @relation(fields: [sesionId], references: [id], onDelete: SetNull)
+  nodoId      String?
+  nodo        NodoConocimiento?  @relation(fields: [nodoId], references: [id], onDelete: SetNull)
+  ejercicioId String?
+  ejercicio   Ejercicio?         @relation(fields: [ejercicioId], references: [id], onDelete: SetNull)
+
+  tema              Tema
+  acierto           Boolean
+  intentos          Int     @default(1)
+  tiempoRespuestaMs Int?
+  respuestaDada     String?
+
+  creadoEn DateTime @default(now())
+
+  @@index([perfilId, tema, creadoEn])
+  @@map("registros_progreso")
+}
+
+/// Catálogo de errores y debilidades frecuentes. Se acumula por perfil y tipo,
+/// de modo que "cuántas veces falla el alumno en esto" es una consulta directa.
+model RegistroError {
+  id       String           @id @default(cuid())
+  perfilId String
+  perfil   PerfilEstudiante @relation(fields: [perfilId], references: [id], onDelete: Cascade)
+
+  nodoId String?
+  nodo   NodoConocimiento? @relation(fields: [nodoId], references: [id], onDelete: SetNull)
+
+  tema      Tema
+  /// Clave estable del tipo de error (p. ej. "signo_al_despejar").
+  tipoError String
+  detalle   String?
+
+  ocurrencias Int      @default(1)
+  primeraVez  DateTime @default(now())
+  ultimaVez   DateTime @updatedAt
+
+  @@unique([perfilId, tema, tipoError])
+  @@index([perfilId, ocurrencias])
+  @@map("registros_error")
+}
+
+// ── Catálogo formal de reglas ────────────────────────────────────────────────
+
+/// Reglas y propiedades de cada tema, tal como se presentan en la fase
+/// "Reglas y propiedades" de la lección.
+///
+/// Vive en la base de datos, y no en el código, para que ampliar el temario sea
+/// cargar contenido y no tocar la aplicación: el motor pedagógico decide CÓMO
+/// se enseña, pero QUÉ reglas existen es currículo.
+model ReglaMatematica {
+  id    String @id @default(cuid())
+  clave String @unique
+
+  /// Motor determinista de la regla. Es lo que usa la lección del alumno para
+  /// filtrar el catálogo, y por eso se conserva: al guardar una regla desde el
+  /// panel docente se HEREDA del tema, de modo que lo que escribe el profesor
+  /// aparece en la lección del motor correspondiente sin tocar nada más.
+  tema Tema?
+
+  /// Tema del currículo al que pertenece. Es el vínculo de autoría: las reglas
+  /// del catálogo base del PMV 1 lo tienen a null, las que escribe el docente
+  /// cuelgan siempre de su tema.
+  nodoId String?
+  nodo   NodoConocimiento? @relation(fields: [nodoId], references: [id], onDelete: Cascade)
+
+  tipo  TipoRegla @default(REGLA)
+  orden Int
+
+  nombre      String
+  /// Enunciado formal en LaTeX, para componerlo con KaTeX.
+  enunciado   String
+  /// Explicación en castellano, en prosa.
+  descripcion String
+  /// Ejemplo breve de aplicación, también en LaTeX.
+  ejemplo     String?
+
+  nivel NivelAcademico?
+
+  /// ¿El motor determinista sabe CALIFICAR ejercicios de esta regla?
+  ///
+  /// No todas las reglas que conviene ENSEÑAR se pueden corregir hoy con
+  /// garantía: el motor cubre la regla de la potencia sobre polinomios, pero no
+  /// la del producto ni la de la cadena. Marcarlo aquí permite mostrar el
+  /// catálogo completo sin prometer una práctica que después no se podría
+  /// calificar sin recurrir a la IA, que es justo lo que el PRE Light evita.
+  practicable Boolean @default(false)
+
+  estado  EstadoContenido @default(PUBLICADO)
+  autorId String?
+  autor   Usuario?        @relation("AutorDeLaRegla", fields: [autorId], references: [id], onDelete: SetNull)
+
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @default(now()) @updatedAt
+
+  @@index([tema, orden])
+  @@index([nodoId, orden])
+  @@map("reglas_matematicas")
+}
+
+// ── Diagnóstico inicial ──────────────────────────────────────────────────────
+
+/// Banco de preguntas del diagnóstico. El banco oficial trae una pregunta por
+/// cada tema de PRE Light, pero ni `tema` ni `orden` son únicos a propósito:
+/// si lo fueran, sustituir una pregunta obligaría a BORRAR la anterior, y con
+/// ella se irían en cascada las respuestas históricas de los alumnos que ya la
+/// contestaron. Al no serlo, la pregunta vieja se desactiva y su historial se
+/// conserva. Lo que está vigente lo marca `activa`, no el esquema.
+model PreguntaDiagnostico {
+  id    String @id @default(cuid())
+  clave String @unique
+  orden Int
+  tema  Tema
+
+  /// Nivel de contenido al que corresponde la pregunta.
+  ///
+  /// Es lo que impide que a un alumno de 3.º de secundaria se le pregunte por
+  /// derivadas. El banco del PMV 1 era uno solo —una pregunta por cada tema del
+  /// motor— y se le servía entero a todo el mundo; con el nivel, cada alumno
+  /// recibe las preguntas de SU nivel de partida, deducido de su curso.
+  ///
+  /// `null` significa "vale para cualquier nivel", no "sin clasificar": es el
+  /// comodín para preguntas transversales cuando un nivel se queda corto.
+  /// DESDE QUÉ PUNTO DEL SISTEMA EDUCATIVO se puede plantear este contenido.
+  ///
+  /// Es la taxonomía curricular: dice para QUÉ ALUMNOS es, no cuánto cuesta
+  /// (eso lo dice `nivel`). Una derivada no es "difícil": es de Superior, y por
+  /// eso no puede aparecerle a un alumno de secundaria por muy avanzado que
+  /// vaya en lo suyo.
+  ///
+  /// Se lee como "A PARTIR DE": etapa SECUNDARIA con cursoMin 3 significa que
+  /// se plantea desde 3.º de secundaria en adelante —y también en Superior, que
+  /// viene después—. Es como funciona un temario: lo que se estudia antes sigue
+  /// valiendo después. `etapa` a null es contenido transversal, válido para
+  /// cualquiera, y es lo que heredó todo el catálogo del PMV 1.
+  etapa    EtapaEducativa?
+  cursoMin Int?
+
+  nivel NivelAcademico?
+
+  enunciado         String
+  /// Opciones en formato [{ id, texto }]. El diagnóstico es de respuesta
+  /// directa: se compara contra respuestaCorrecta, sin intervención de la IA.
+  opciones          Json
+  /// Identificador de la opción correcta (no su texto), para que la corrección
+  /// no dependa de espacios ni de cómo esté escrita la fórmula.
+  respuestaCorrecta String
+  /// Expresión matemática asociada, para renderizar con KaTeX en la SmartBoard.
+  expresion         String?
+
+  activa   Boolean  @default(true)
+  creadoEn DateTime @default(now())
+
+  respuestas RespuestaDiagnostico[]
+
+  @@index([activa, orden])
+  @@index([tema])
+  @@index([nivel, activa])
+  @@index([etapa, cursoMin])
+  @@map("preguntas_diagnostico")
+}
+
+/// Un intento de diagnóstico. El nivel resultante se calcula con la regla de
+/// corte acordada: 0–2 aciertos BASICO · 3–4 INTERMEDIO · 5 AVANZADO.
+model IntentoDiagnostico {
+  id       String           @id @default(cuid())
+  perfilId String
+  perfil   PerfilEstudiante @relation(fields: [perfilId], references: [id], onDelete: Cascade)
+
+  aciertos        Int             @default(0)
+  totalPreguntas  Int             @default(5)
+  nivelResultante NivelAcademico?
+  completado      Boolean         @default(false)
+
+  iniciadoEn   DateTime  @default(now())
+  finalizadoEn DateTime?
+
+  respuestas RespuestaDiagnostico[]
+
+  @@index([perfilId, iniciadoEn])
+  @@map("intentos_diagnostico")
+}
+
+/// Una respuesta del diagnóstico.
+///
+/// Desde el MVP 2 la prueba se compone de dos fuentes —el catálogo de preguntas
+/// y el banco de ejercicios del docente—, así que la respuesta apunta a una o a
+/// otro. Exactamente a uno de los dos: la API no acepta ninguna respuesta que no
+/// venga de la prueba que ella misma compuso.
+model RespuestaDiagnostico {
+  id        String             @id @default(cuid())
+  intentoId String
+  intento   IntentoDiagnostico @relation(fields: [intentoId], references: [id], onDelete: Cascade)
+
+  preguntaId String?
+  pregunta   PreguntaDiagnostico? @relation(fields: [preguntaId], references: [id], onDelete: Cascade)
+
+  /// Cuando la pregunta salió del banco del profesor.
+  ejercicioId String?
+  ejercicio   Ejercicio? @relation(fields: [ejercicioId], references: [id], onDelete: SetNull)
+
+  respuestaDada String
+  correcta      Boolean
+  tiempoMs      Int?
+  creadoEn      DateTime @default(now())
+
+  @@unique([intentoId, preguntaId])
+  @@unique([intentoId, ejercicioId])
+  @@map("respuestas_diagnostico")
+}
+
+// ── PMV 3 · HITO 4: tutoría adaptativa ───────────────────────────────────────
+
+/// En qué punto de la tutoría está un alumno con un ejercicio. Es el estado de la
+/// máquina de `lib/tutoria/motor.ts`, que es quien decide las transiciones.
+enum FaseTutoria {
+  INICIAL
+  AYUDA
+  REPASO
+  REGRESO
+  EQUIVALENTE
+  RESUELTO
+}
+
+enum TipoEventoTutoria {
+  RESPUESTA_CORRECTA
+  RESPUESTA_INCORRECTA
+  PISTA
+  REPASO_ABIERTO
+  REPASO_CERRADO
+  EQUIVALENTE_PROPUESTO
+  EQUIVALENTE_RESPONDIDO
+}
+
+/// La tutoría de UN alumno con UN ejercicio de una tarea: dónde está (`fase`) y
+/// cuánto ha costado (errores, pistas, repasos, equivalentes). Es lo que el
+/// docente revisa en el informe de progreso, y por eso guarda contadores y no
+/// sólo el estado actual: «este alumno se bloqueó dos veces en fracciones» es
+/// información, «este alumno está en la fase RESUELTO» no lo es.
+model SesionTutoria {
+  id String @id @default(cuid())
+
+  estudianteId String
+  estudiante   Usuario @relation("TutoriaDelEstudiante", fields: [estudianteId], references: [id], onDelete: Cascade)
+
+  tareaId String
+  tarea   Tarea  @relation(fields: [tareaId], references: [id], onDelete: Cascade)
+
+  ejercicioId String?
+  ejercicio   Ejercicio? @relation(fields: [ejercicioId], references: [id], onDelete: SetNull)
+
+  /// El tema del ejercicio, copiado: el informe sigue teniendo sentido aunque el
+  /// ejercicio se archive o se borre.
+  nodoId      String?
+  tema        String?
+  /// PMV 3 · H4: habilidad del ejercicio al abrirse la sesión (copia, para el informe).
+  habilidadId String?
+
+  fase            FaseTutoria @default(INICIAL)
+  erroresSeguidos Int         @default(0)
+  erroresTotales  Int         @default(0)
+  pistasDadas     Int         @default(0)
+  repasos         Int         @default(0)
+  equivalentes    Int         @default(0)
+  resuelta        Boolean     @default(false)
+
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @default(now()) @updatedAt
+
+  eventos EventoTutoria[]
+
+  @@unique([estudianteId, tareaId, ejercicioId])
+  @@index([tareaId])
+  @@index([estudianteId, actualizadoEn])
+  @@map("sesiones_tutoria")
+}
+
+model EventoTutoria {
+  id       String            @id @default(cuid())
+  sesionId String
+  sesion   SesionTutoria     @relation(fields: [sesionId], references: [id], onDelete: Cascade)
+  tipo     TipoEventoTutoria
+  /// Qué pasó exactamente: la pista dada, el repaso abierto, el ejercicio
+  /// equivalente propuesto (`equivalenteId`)…
+  detalle  Json              @default("{}")
+  creadoEn DateTime          @default(now())
+
+  @@index([sesionId, creadoEn])
+  @@map("eventos_tutoria")
+}
+
+/// UNA PRÁCTICA GUIADA (PMV 3 · HITO 2): el alumno resuelve una ecuación paso a
+/// paso y el servidor valida cada paso. Guarda el estado que lee el orquestador
+/// pedagógico: el paso activo y los intentos.
+model PracticaGuiada {
+  id               String          @id @default(cuid())
+  estudianteId     String
+  estudiante       Usuario         @relation(fields: [estudianteId], references: [id], onDelete: Cascade)
+  enunciado        String
+  modo             ModoAprendizaje @default(PRACTICA_GUIADA)
+  /// Los pasos del alumno ya aceptados, en orden.
+  pasos            Json            @default("[]")
+  /// El último paso válido (al empezar, el enunciado): contra él se compara el siguiente.
+  pasoActual       String
+  /// Fallos seguidos en el paso activo.
+  fallosEnPaso     Int             @default(0)
+  pistasEnPaso     Int             @default(0)
+  pistasTotales    Int             @default(0)
+  solucionMostrada Boolean         @default(false)
+  resuelta         Boolean         @default(false)
+  creadoEn         DateTime        @default(now())
+  actualizadoEn    DateTime        @updatedAt
+
+  decisiones DecisionPedagogica[]
+
+  @@index([estudianteId, actualizadoEn])
+  @@map("practicas_guiadas")
+}
+
+/// CADA DECISIÓN DEL ORQUESTADOR, con su motivo y la entrada que la provocó.
+model DecisionPedagogica {
+  id           String          @id @default(cuid())
+  practicaId   String
+  practica     PracticaGuiada  @relation(fields: [practicaId], references: [id], onDelete: Cascade)
+  estudianteId String
+  estudiante   Usuario         @relation(fields: [estudianteId], references: [id], onDelete: Cascade)
+  modo         ModoAprendizaje
+  evento       String
+  accion       String
+  /// Código estable de la razón (ver `Razon` en el orquestador).
+  razon        String
+  /// La razón en palabras.
+  motivo       String
+  nivelAyuda   Int             @default(0)
+  revelaHasta  String
+  pasoIndice   Int
+  /// La entrada completa (modo, paso, intentos) y, si la hubo, la causa del error.
+  entrada      Json            @default("{}")
+  /// Cuántas piezas retuvo la política de revelación.
+  retenidas    Int             @default(0)
+  creadoEn     DateTime        @default(now())
+
+  @@index([practicaId, creadoEn])
+  @@index([estudianteId])
+  @@map("decisiones_pedagogicas")
+}
+
+/// PMV 3 · H4 — HABILIDADES Y PRERREQUISITOS. Un grafo dirigido SIN CICLOS
+/// (lo garantiza el servidor al guardar cada arista): «Reducir términos
+/// semejantes» requiere «Ley de los signos». Cada habilidad puede enlazar el
+/// procedimiento que sirve de REPASO; el tutor, ante errores repetidos en un
+/// ejercicio de una habilidad, abre el repaso de sus prerrequisitos.
+model Habilidad {
+  id            String   @id @default(cuid())
+  clave         String
+  nombre        String
+  descripcion   String?
+  nodoId        String?
+  /// Procedimiento publicado que sirve de repaso breve de esta habilidad.
+  repasoId      String?
+  autorId       String
+  institucionId String?
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @default(now()) @updatedAt
+
+  requiere     PrerrequisitoHabilidad[] @relation("HabilidadQueRequiere")
+  requeridaPor PrerrequisitoHabilidad[] @relation("HabilidadRequerida")
+  ejercicios   Ejercicio[]
+  registros    RegistroHabilidad[]
+
+  @@unique([autorId, clave])
+  @@index([nodoId])
+  @@map("habilidades")
+}
+
+model PrerrequisitoHabilidad {
+  habilidadId String
+  habilidad   Habilidad @relation("HabilidadQueRequiere", fields: [habilidadId], references: [id], onDelete: Cascade)
+  requiereId  String
+  requiere    Habilidad @relation("HabilidadRequerida", fields: [requiereId], references: [id], onDelete: Cascade)
+
+  @@id([habilidadId, requiereId])
+  @@index([requiereId])
+  @@map("prerrequisitos_habilidad")
+}
+
+/// Errores, pistas, intentos y aciertos de un alumno en una habilidad.
+model RegistroHabilidad {
+  id            String    @id @default(cuid())
+  estudianteId  String
+  habilidadId   String
+  habilidad     Habilidad @relation(fields: [habilidadId], references: [id], onDelete: Cascade)
+  intentos      Int       @default(0)
+  errores       Int       @default(0)
+  aciertos      Int       @default(0)
+  pistas        Int       @default(0)
+  repasos       Int       @default(0)
+  actualizadoEn DateTime  @default(now()) @updatedAt
+
+  @@unique([estudianteId, habilidadId])
+  @@index([habilidadId])
+  @@map("registros_habilidad")
+}
+
+/// PMV 3 · H5B — CONSUMO DE IA Y VOZ. Una fila por llamada REAL a un proveedor
+/// de pago (Gemini, síntesis de voz) o por acierto de caché de voz (coste 0).
+/// No guarda el texto de la consulta: sólo cuánto se gastó, dónde y con qué modelo.
+model ConsumoServicio {
+  id            String   @id @default(cuid())
+  /// IA | VOZ
+  servicio      String
+  /// Qué parte de la app lo pidió: leccion, borradores-ejercicios, fichas-metodo, procedimientos, voz…
+  origen        String
+  proveedor     String
+  modelo        String?
+  tokensEntrada Int      @default(0)
+  tokensSalida  Int      @default(0)
+  tokensTotales Int      @default(0)
+  /// Caracteres sintetizados (voz).
+  caracteres    Int      @default(0)
+  cacheado      Boolean  @default(false)
+  ok            Boolean  @default(true)
+  usuarioId     String?
+  creadoEn      DateTime @default(now())
+
+  @@index([servicio, creadoEn])
+  @@index([origen, creadoEn])
+  @@map("consumo_servicios")
+}
+
+/// QUÉ CONTENIDO HA USADO CADA ALUMNO (observación del cliente: «si un
+/// Procedimiento o Método no tiene actividad de alumnos, permitir eliminarlo;
+/// si ya la tiene, archivarlo»). Las clases de la pizarra y las fichas de
+/// método no dejaban rastro de quién las abría; esto lo deja, una fila por
+/// alumno y contenido. Ver `lib/docente/uso-contenido.ts`.
+model ActividadContenido {
+  id           String             @id @default(cuid())
+  tipo         TipoContenidoUsado
+  contenidoId  String
+  estudianteId String
+  estudiante   Usuario            @relation(fields: [estudianteId], references: [id], onDelete: Cascade)
+  veces        Int                @default(1)
+  primeraVez   DateTime           @default(now())
+  ultimaVez    DateTime           @default(now()) @updatedAt
+
+  @@unique([tipo, contenidoId, estudianteId])
+  @@index([tipo, contenidoId])
+  @@map("actividad_contenido")
+}
+
+enum TipoContenidoUsado {
+  PROCEDIMIENTO
+  FICHA
+}
+
+/// IMÁGENES DE LOS CONTENIDOS cuando el proyecto no tiene Supabase Storage
+/// configurado: se guardan aquí y se sirven desde GET /api/imagenes/{id}.
+/// Con Supabase, esta tabla queda vacía. Ver `lib/imagenes/almacen.ts`.
+model ImagenContenido {
+  id            String   @id @default(cuid())
+  tipo          String
+  datos         Bytes
+  autorId       String?
+  institucionId String?
+  creadoEn      DateTime @default(now())
+
+  @@map("imagenes_contenido")
+}

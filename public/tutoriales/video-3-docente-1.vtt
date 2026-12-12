@@ -1,0 +1,262 @@
+WEBVTT
+
+1
+00:00:00.938 --> 00:00:05.317
+En este video, el docente Carlos Rivas
+prepara su curso de Geometría Analítica:
+
+2
+00:00:05.337 --> 00:00:09.373
+el tema del currículo, una clase con
+inteligencia artificial para la pizarra 3D
+
+3
+00:00:09.393 --> 00:00:11.448
+y una ficha de método verificada.
+
+4
+00:00:13.276 --> 00:00:16.333
+Carlos entra con su cuenta de
+docente y llega a su panel.
+
+5
+00:00:23.051 --> 00:00:27.308
+Primero, el tema. En Crear
+tema escribimos el título,
+
+6
+00:00:27.353 --> 00:00:29.218
+una descripción y la asignatura.
+
+7
+00:00:33.577 --> 00:00:37.142
+Indicamos a quién va dirigido,
+Secundaria desde cuarto año,
+
+8
+00:00:37.162 --> 00:00:39.016
+y un objetivo de aprendizaje.
+
+9
+00:00:44.262 --> 00:00:46.906
+Lo dejamos publicado y pulsamos Crear tema.
+
+10
+00:00:48.981 --> 00:00:51.236
+Ahora el subtema Pendiente de una recta:
+
+11
+00:00:51.293 --> 00:00:54.101
+como tema padre elegimos
+Geometría Analítica.
+
+12
+00:01:03.456 --> 00:01:05.664
+Añadimos la fórmula de la pendiente.
+
+13
+00:01:06.236 --> 00:01:08.114
+No hace falta saber LaTeX:
+
+14
+00:01:08.170 --> 00:01:12.478
+los botones rápidos, junto al título del
+campo, insertan la notación y dejan el
+
+15
+00:01:12.498 --> 00:01:14.092
+cursor listo para escribir.
+
+16
+00:01:15.589 --> 00:01:16.937
+Pulsamos Fracciones:
+
+17
+00:01:16.957 --> 00:01:19.011
+el cursor queda en el numerador.
+
+18
+00:01:19.572 --> 00:01:23.668
+Escribimos la diferencia de las y, pasamos
+al denominador y escribimos la de las
+
+19
+00:01:23.688 --> 00:01:27.181
+x. Debajo vemos cómo la verá el alumno.
+
+20
+00:01:28.305 --> 00:01:33.190
+Y elegimos el motor de corrección Aritmética,
+que comprobará cada cálculo de pendiente.
+
+21
+00:01:35.130 --> 00:01:38.022
+Del mismo modo creamos el
+subtema Ecuación de la recta,
+
+22
+00:01:38.055 --> 00:01:40.191
+con el motor de ecuaciones lineales.
+
+23
+00:01:41.318 --> 00:01:46.719
+Ahora la clase. En Procedimientos se escribe
+a mano o se pide un borrador a la IA.
+
+24
+00:01:47.294 --> 00:01:49.761
+Elegimos el tema Pendiente de una recta.
+
+25
+00:01:50.891 --> 00:01:53.641
+En la tarjeta de IA escribimos
+qué queremos enseñar,
+
+26
+00:01:53.686 --> 00:01:57.297
+la dificultad, los ejercicios de
+práctica y unas indicaciones.
+
+27
+00:02:04.391 --> 00:02:06.139
+Pulsamos Generar borrador.
+
+28
+00:02:08.070 --> 00:02:11.964
+En segundos, la IA redacta la
+teoría, el ejemplo paso a paso,
+
+29
+00:02:12.009 --> 00:02:16.115
+los términos tocables con sus
+analogías, las preguntas y las pistas.
+
+30
+00:02:18.736 --> 00:02:20.177
+Todo se edita a mano:
+
+31
+00:02:20.234 --> 00:02:23.196
+reescribimos la teoría con
+nuestras palabras y la fórmula.
+
+32
+00:02:26.558 --> 00:02:29.368
+Y añadimos a mano un término
+tocable en el resultado,
+
+33
+00:02:29.388 --> 00:02:31.963
+con su explicación y una analogía cotidiana:
+
+34
+00:02:31.983 --> 00:02:34.237
+el alumno podrá tocarlo en la pizarra.
+
+35
+00:02:41.419 --> 00:02:44.393
+Pulsamos Probar: el motor
+comprueba cada paso.
+
+36
+00:02:48.599 --> 00:02:51.512
+Todo verificado. Guardamos.
+
+37
+00:02:52.629 --> 00:02:55.923
+Como viene de la IA, el botón
+dice Revisar y publicar:
+
+38
+00:02:55.943 --> 00:02:58.716
+nada llega al alumno sin
+la revisión del docente.
+
+39
+00:02:59.849 --> 00:03:04.059
+Ya está publicada. Con Vista
+previa la vemos como el alumno,
+
+40
+00:03:04.092 --> 00:03:06.004
+con el profesor virtual en 3D.
+
+41
+00:03:14.768 --> 00:03:18.393
+Profesor: Planteamos la fórmula con
+las coordenadas de los puntos A(1,
+
+42
+00:03:18.493 --> 00:03:21.156
+Profesor: 1) y B(3, 7).
+
+43
+00:03:25.985 --> 00:03:30.787
+Si prefieres crearla desde cero, el mismo
+formulario permite escribir todo a mano.
+
+44
+00:03:31.160 --> 00:03:33.135
+Profesor: Diferencia de las coordenadas y.
+
+45
+00:03:34.333 --> 00:03:34.933
+Profesor: Diferencia de las coordenadas x.
+
+46
+00:03:34.934 --> 00:03:39.370
+Por último, la ficha de método, que
+guía al alumno en un tipo de problema.
+
+47
+00:03:39.943 --> 00:03:42.658
+En Métodos pedimos un
+borrador a la IA con el tema,
+
+48
+00:03:42.679 --> 00:03:47.092
+el método y un problema de muestra, que
+también se escribe con los botones rápidos.
+
+49
+00:03:56.123 --> 00:03:59.840
+La IA rellena el patrón, las
+variables, las condiciones,
+
+50
+00:03:59.873 --> 00:04:01.644
+los pasos y las pistas.
+
+51
+00:04:02.799 --> 00:04:05.290
+A mano, añadimos una pista más.
+
+52
+00:04:08.621 --> 00:04:11.620
+Probar con el motor resuelve
+los ejemplos y casos nuevos,
+
+53
+00:04:11.640 --> 00:04:13.164
+y comprueba cada paso.
+
+54
+00:04:16.420 --> 00:04:19.261
+Verificada. La guardamos.
+
+55
+00:04:20.375 --> 00:04:22.229
+La aprobamos y la publicamos:
+
+56
+00:04:22.262 --> 00:04:24.340
+ya se puede vincular a las tareas.
+
+57
+00:04:27.138 --> 00:04:29.016
+Clase y ficha publicadas.
+
+58
+00:04:29.588 --> 00:04:35.145
+En el siguiente video, Carlos crea ejercicios,
+asigna una tarea y revisa los resultados.
